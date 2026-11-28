@@ -42,10 +42,14 @@
 | [artifacts/technical-requirements-vetmanager-mcp-ru.md](artifacts/technical-requirements-vetmanager-mcp-ru.md) | Технические требования: стек, архитектура, структура проекта — перед декомпозицией |
 | [artifacts/api_entity_reference-ru.md](artifacts/api_entity_reference-ru.md) | Справочник сущностей Vetmanager API (Client, Pet, Admission и др.) — при реализации инструментов MCP |
 | [artifacts/api_crud_permissions-ru.md](artifacts/api_crud_permissions-ru.md) | CRUD permissions по Vetmanager REST controllers — перед добавлением/удалением write tools |
-| [artifacts/vetmanager_openapi_v6.json](artifacts/vetmanager_openapi_v6.json) | Спецификация OpenAPI — источник истины для эндпоинтов и схем |
+| [artifacts/vetmanager_openapi_v6.json](artifacts/vetmanager_openapi_v6.json) | Спецификация OpenAPI — документирует контракт эндпоинтов и схем |
 | [artifacts/vetmanager_postman_collection.json](artifacts/vetmanager_postman_collection.json) | Postman-коллекция — вспомогательный материал для запросов к API |
 
-> Агент **не домысливает** поведение API — всё проверяется по OpenAPI или `api_entity_reference-ru.md`.
+> Правило владельца от 28.11.2026: **код фактической реализации — окончательный
+> источник истины при расхождении; OpenAPI документирует контракт**. Расхождение
+> исследуется и фиксируется, а не разрешается слепым доверием схеме или молчаливой
+> правкой контракта. Агент **не домысливает** поведение API — сверяет OpenAPI,
+> `api_entity_reference-ru.md`, фактическую реализацию и применимые стендовые probes.
 
 ## Три гейта, которые нельзя пройти намерением
 
