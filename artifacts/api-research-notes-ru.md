@@ -6,6 +6,35 @@
 
 ---
 
+## 2026-11-28 — Синхронизация OpenAPI `4e3b0e5` и границы доверия
+
+**Источник:** публичный `vetmanager-openapi` commit `4e3b0e5`, MCP runtime code;
+решение владельца 28.11.2026. Локальная копия содержит 143 paths, 194 operations
+и 86 schemas. OpenAPI документирует контракт; при расхождении окончательный
+источник истины — код фактической реализации. Это не отменяет стендовую проверку
+внешнего поведения и не разрешает переносить закрытую реализацию в публичный репозиторий.
+
+- `tools/invoice.py` использует `PUT /rest/api/invoice/{id}` для `update_invoice`,
+  но соответствующий PUT отсутствует в синхронизированном OpenAPI.
+- `report-ai-job`, включая `POST /rest/api/report-ai-job/{id}/reject`, по-прежнему
+  отсутствует в OpenAPI. Наблюдаемые ранее ответы выше остаются historical probes,
+  а не доказательством неизменного текущего контракта.
+- `treatment`, состав полей и связи `MedcardsTextTemplates`, параметры
+  `messages/reports` и `user/anonymousList`, а также семантика `Diagnoses` против
+  `MedicalCards/AllDiagnoses` требуют отдельной сверки. Наличие generic схемы не
+  закрывает эти пробелы.
+- `MedicalCards/MedicalcardItemByClient` исследуется только после диагностики
+  таймаутов 496; `laboratoryResults` — read-only с HTML в `healing_process`,
+  без гарантированного attachments array и без `UploadFiles`.
+- `invoice/createinvoice` и `invoice/payinvoice` помечены upstream «на тестировании».
+  Владелец утвердил этап 502 для обоих MCP tools только с `finance.write`.
+  До реализации обязательны PRD, deny-by-default guards, preview и отдельный confirm,
+  readback/финансовая сверка и доказанная политика retry/idempotency. Неизвестный
+  исход запрещает неподтверждённый повторный POST; production write не входит в
+  acceptance. Подробности и сохранённые ограничения — `Roadmap.md`, этап 502.
+
+---
+
 ## 2026-09-25 — Report AI после релиза 18.09
 
 **Источник:** внешний контракт из постановки Д. Сироты от 18.09; живые вызовы

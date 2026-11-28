@@ -640,8 +640,8 @@
     "sha256": "62c6f69f1c6c5c36ec6659cab8edb39f926b812cf536528267d580a5888b264c"
   },
   "tests/test_stage293_timestamp_field_guard.py": {
-    "count": 27,
-    "sha256": "7c4a0203e0b36b47f9275bd65a302161d10691f27981c06a96c6efacaf86027a"
+    "count": 28,
+    "sha256": "f5ddd745f39ab6ebd1f9cdf001152734675daadbcff686f40ee98ccbb0218223"
   },
   "tests/test_stage293_whole_day_date_ranges.py": {
     "count": 8,
@@ -1510,6 +1510,10 @@
   "tests/test_stage484_match_suitability.py": {
     "count": 25,
     "sha256": "4fe379fafdbd810d476dbdad228cb7355e6d2cc427b9f9df859ed202ffc19d25"
+  },
+  "tests/test_stage490_invoice_diagnostics.py": {
+    "count": 8,
+    "sha256": "bcfef65f90c51a745e157910577864edcbf1d8c0ba52f009f6393771f60fcaad"
   },
   "tests/test_stage492_audit_policy.py": {
     "count": 15,

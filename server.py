@@ -27,6 +27,7 @@ from tools.feedback import FeedbackValidationMiddleware
 from prompt_metrics import PromptMetricsMiddleware
 from tool_descriptions import enhance_tool_descriptions, enhance_raw_clause_descriptions
 from identifier_aliases import IdentifierAliasMiddleware, public_text
+from tools.invoice_failure_diagnostics import InvoiceFailureDiagnosticsMiddleware
 from placeholder_resolution_guidance import AGENT_RESOLUTION_GUIDANCE
 from vetmanager_client import reset_breakers, reset_shared_http_client
 from web import register_web_routes
@@ -362,6 +363,7 @@ mcp = FastMCP(
     lifespan=_runtime_lifespan,
 )
 mcp.add_middleware(OAuthChallengeMiddleware())
+mcp.add_middleware(InvoiceFailureDiagnosticsMiddleware())
 # Must remain after OAuth middleware: its call_next executes inside the
 # request-local RuntimeCredentials context, which supplies account_id safely.
 mcp.add_middleware(ToolErrorTrackingMiddleware())
