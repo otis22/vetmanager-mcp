@@ -126,7 +126,7 @@ reachability части проблем и не заменяет патчи. На
   491.2; эта проверка не разрешает начать пакетные шаги.
 - 491.2 Выполнить согласованный host security maintenance отдельными
   пакетными шагами и post-checks после каждого затронутого сервиса. Не
-  смешивать с application dependency release или kernel reboot. — `in_progress`
+  смешивать с application dependency release или kernel reboot. — `stop`
   [PRD подготовки и gates](PRD/этап-491.2-подготовка-host-security-maintenance.md).
   SSH-группа выполнена 23.11: `openssh-server`, `openssh-client` и
   `openssh-sftp-server` обновлены с `1:9.6p1-3ubuntu13.14` до
@@ -139,10 +139,19 @@ reachability части проблем и не заменяет патчи. На
   Остаются nginx (2 пакета), host Python (5) и host OpenSSL (2). Для каждой
   следующей группы заново обязательны окно, console observer, backup и isolated
   restore не старше 30 минут, свежие прямая/обратная APT-симуляции и
-  service-control gates. Docker и kernel/reboot в этот шаг не входят.
+  service-control gates. Решение владельца 29.11.2026 — только read-only
+  подготовка: в новом окне console observer не будет, пакетные работы и
+  restart запрещены, production не менять. Поэтому оставшиеся группы
+  остановлены, а 491.2 не находится в активном ожидании окна. Исторические
+  console/backup/restore/monitoring evidence SSH-группы не закрывают новые
+  входные gates A/B/D/E; gate C требует доказательства RPO при recovery switch.
+  Возобновление пакетных работ возможно только по новому решению владельца
+  и с повторным закрытием всех применимых gates. Docker и kernel/reboot в
+  этот шаг не входят.
 - 491.3 Обновление kernel и reboot выполнять только после отдельного решения
   владельца, подтверждённого console-доступа и окна недоступности; проверить
   загрузку, автозапуск контейнеров и повторные public/worker checks. — `todo`
+  Отдельный owner-gate; stop 491.2 не разрешает запуск 491.3.
 
 ## Этап 492. Воспроизводимые Python dependencies и security audit — `done`
 
