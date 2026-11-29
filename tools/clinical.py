@@ -139,12 +139,31 @@ def register(mcp: FastMCP) -> None:
         limit: LimitParam = 20,
         offset: int = 0,
     ) -> dict:
-        """List all diagnoses recorded across all medical cards.
+        """List diagnoses recorded across medical cards.
 
         Args:
-            limit: Max records to return.
-            offset: Pagination offset.
+            limit: Legacy query parameter; not an enforced maximum.
+            offset: Legacy query parameter; not an enforced skip.
         """
         return await crud_list(
             "/rest/api/MedicalCards/AllDiagnoses", limit=limit, offset=offset,
         )
+
+    @mcp.tool
+    async def list_diagnosis_catalog(limit: LimitParam = 20, offset: int = 0) -> dict:
+        """Get one upstream-paginated page of the full diagnosis catalog.
+
+        Args:
+            limit: Maximum records on this page.
+            offset: Number of records to skip.
+        """
+        return await crud_list("/rest/api/Diagnoses", limit=limit, offset=offset)
+
+    @mcp.tool
+    async def get_diagnosis_catalog_by_id(diagnosis_id: int) -> dict:
+        """Get one diagnosis from the full catalog by ID.
+
+        Args:
+            diagnosis_id: ID of the diagnosis in the full catalog.
+        """
+        return await crud_get_by_id("/rest/api/Diagnoses", diagnosis_id)
