@@ -592,6 +592,8 @@ TOOL_ENTITY_MAP: dict[str, str] = {
     "get_hospital_blocks": "hospital_block",
     "get_hospital_block_by_id": "hospital_block",
     "get_diagnoses": "diagnosis",
+    "get_diagnosis_catalog_by_id": "diagnosis",
+    "list_diagnosis_catalog": "diagnosis",
     "get_clinics": "clinic",
     "get_clinic_by_id": "clinic",
     "get_timesheets": "timesheet",
@@ -640,6 +642,23 @@ REPORT_AI_PRIVACY_GUIDANCE = (
 
 
 SPECIAL_TOOL_DESCRIPTIONS: dict[str, str] = {
+    "get_diagnoses": (
+        "List diagnoses recorded in medical cards. Limit and offset are ignored "
+        "by the upstream endpoint, which provides no totalCount; do not treat this as a "
+        "paginated or complete diagnosis catalog. Use list_diagnosis_catalog "
+        "for bounded pages of the full catalog. Domain synonyms: диагноз, "
+        "диагнозы, МКБ, заболевание, болезнь, diagnosis."
+    ),
+    "list_diagnosis_catalog": (
+        "List one upstream-paginated page of the full diagnosis catalog with "
+        "data.diagnoses and totalCount. Pass limit and offset to browse pages; "
+        "use get_diagnosis_catalog_by_id for one ID. Domain synonyms: диагноз, "
+        "диагнозы, МКБ, заболевание, болезнь, diagnosis."
+    ),
+    "get_diagnosis_catalog_by_id": (
+        "Fetch one diagnosis from the full diagnosis catalog by exact ID. "
+        "Domain synonyms: диагноз, диагнозы, МКБ, заболевание, болезнь, diagnosis."
+    ),
     "update_pet": (
         "Update an existing pet's ordinary details. A nonempty status is rejected. "
         "For status or death date changes, use change_pet_status: obtain an explicit "
