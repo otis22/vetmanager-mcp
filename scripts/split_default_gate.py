@@ -58,7 +58,8 @@ def ci_fast_shards(nodes: list[str]) -> list[list[str]]:
     for file, target in (("tests/test_stage384_retuning.py", 2),
                          ("tests/test_stage111_blocker_cleanup.py", 2),
                          ("tests/test_stage159_feedback_product_metrics.py", 4),
-                         ("tests/test_stage389_inactive_pets_cursor.py", 7)):
+                         ("tests/test_stage389_inactive_pets_cursor.py", 7),
+                         ("tests/test_stage490_invoice_diagnostics.py", 3)):
         own = [node for shard in shards[:8] for node in shard if node.split("::", 1)[0] == file]
         if not own:
             raise ValueError(f"missing fast shard file: {file}")
