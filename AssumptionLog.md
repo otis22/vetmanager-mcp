@@ -25000,3 +25000,52 @@ Committed-diff release gate на `609a24e5fb8248e5992520dab08362696a9cb14d` (п�
   отклонён до REST. Spark pre-freeze прочёл все 15 файлов PR и дал
   пустой список замечаний. Окончательный committed review привязан
   к SHA в рабочем журнале интеграции.
+
+## Кураторская приёмка релизов и актуализация очереди (29.11.2026)
+
+**494.3 и production PR #98.** PR #98 принят с head
+`266e13fd028a6a214a88af86e21fac3fdec8a768`, 20/20 checks и влит merge
+`fb31e3ec25323d31aca5f37aed223edadd47d868`. Deploy Prod run 46259439197
+завершился success, включая авторизованный MCP smoke. Production release-state
+и новый image `sha256:9554e31ac598bea3187d5345e41d56f98507856da4f8941cd557649b621b0291`
+совпали на mcp/mcp2/mcp3; все workers healthy, local/public health/readiness
+вернули HTTP 200. Тридцать минут мониторинга дали 31/31 успешных выборок.
+Повтор исходного `get_diagnoses` на тестовом контуре показал прежнее игнорирование
+offset и отсутствие totalCount; новый каталог вернул разные страницы по 10,
+`totalCount=181` и правильный by-id, все пять GET — HTTP 200. Поэтому #186
+переведён в `linked`, known issue #104 — `workaround_available`, не `fixed`.
+Read-back показал изменение только status, playbook сохранён. Этап 494 закрыт.
+
+**Dependency audit PR #98.** Первый audit run 46262398256 не засчитан:
+при 3/3 snapshots и нуле advisories ожидаемый image оставался от 493.
+После read-only сверки фактического image на всех workers несекретная
+`PROD_AUDIT_EXPECTED_IMAGE_ID` обновлена и прочитана обратно; identity guard
+не отключался. Повторный run success; artifact подтверждает 3×82 пакета,
+scanner_exit=0, ноль advisories и точный image `sha256:9554e31a…`.
+
+**491.** 491.2 остаётся `stop` по решению владельца: только read-only
+подготовка, пакетные операции и restart запрещены. 491.3 требует отдельного
+решения владельца, console-доступа, окна и новых gates. Родительский этап
+переведён в `supervisor_pending`; никаких host/package/reboot действий нет.
+
+**502.1 и допуск 502.2.** Документационный PRD и 10 read-only GET HTTP 200
+приняты; POST create/pay и production write не выполнялись. Это не допуск
+записи. 502.2 остаётся `supervisor_pending`: нужны подтверждение deployed-
+профиля, целевой read-only контракт финансовых фактов под Finance, серверная
+привязка сотрудника и веб-согласие, денежная точность/атрибуция и upstream-
+защита согласованного эффекта от гонок. Fixtures не заменяют внешние допуски;
+502.3 не запускается.
+
+**498 production и feedback gate.** PR #99 влит merge
+`e61127da5bb4663ca0b45aa5f627aa0d9a21290b` после 20/20 PR checks;
+main Tests 46265385031 success. Deploy Prod 46266910572 success, авторизованный
+MCP smoke прошёл. Production image
+`sha256:bfa3ad35821bad6b4336b8805872ff2f0b56a4813ed79434d285831d038bbc26`
+совпал на всех трёх healthy workers, local/public health/readiness HTTP 200;
+rollback bundle и pre-deploy PGDMP присутствуют. Повтор 498.2 на merge SHA:
+первый результат, следующая страница, базовая карта и деперсонализированный
+вызов успешны с HTTP 200, недостаточный scope отклонён до REST. Самостоятельный
+документ и исходные аргументы #187 не подтверждены, поэтому `fixed` не выставлен:
+#187 остаётся `triaged`, known issue #110 `acknowledged`, playbook сохранён.
+После синхронизации ожидаемого image audit 46267313792 success; artifact —
+3×82 пакета, scanner_exit=0, ноль advisories и точный image `sha256:bfa3ad35…`.
