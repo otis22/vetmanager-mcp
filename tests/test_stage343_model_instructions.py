@@ -26,7 +26,7 @@ def check_visual_contract(text: str) -> list[str]:
     block = text.split(VISUAL_START, 1)[1].split(VISUAL_END, 1)[0] if VISUAL_START in text and VISUAL_END in text else ""
     return [part for part in VISUAL_REQUIRED if part not in block]
 REQUIRED = (
-    "gpt-6-sol",
+    "gpt-6.2-sol",
     "gpt-6-luna",
     "gpt-6-astra",
     "одновременно",

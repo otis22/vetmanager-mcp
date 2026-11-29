@@ -109,7 +109,7 @@ timeout 1200 codex exec -m gpt-6-luna -s danger-full-access -C "$PWD" -
 Prompt: `Review only. Do not edit files. Do not run write commands.` и обязательный `files_read`; `[]` без прочитанных файлов невалиден. Fallback на другую модель — только при явной model/provider failure. Итог Spark — в AssumptionLog.
 
 <!-- stage-343-model-contract:start -->
-Постоянная схема моделей (обновление владельца 16.11.2026): исполнитель этапа Codex `gpt-6-sol`; Spark/scout `gpt-6-luna` (candidate-only); сильное ревью — `gpt-6-astra` и Kimi K3. Требуется Codex CLI ≥ 0.155. Слаги семейства 5.6 устарели; Terra в GPT-6 нет.
+Постоянная схема моделей (обновление владельца 29.11.2026): исполнитель этапа Codex `gpt-6.2-sol`; Spark/scout `gpt-6-luna` (candidate-only); сильное ревью — `gpt-6-astra` и Kimi K3. Требуется Codex CLI ≥ 0.155. Слаги семейства 5.6 устарели; Terra в GPT-6 нет.
 
 - Перед каждым сильным PRD, Architecture Critique, визуальным и committed diff гейтом выполнить Spark-review; затем запустить Astra и Kimi одновременно и дождаться обоих. Spark-бюджет — не более 3 запусков перед конкретным гейтом; если он исчерпан, повтор сильной пары допускается с записанным rationale без четвёртого Spark. Scout для проверки правок после сильного бюджета не тратит предгейтовый Spark-бюджет.
 - У Astra и Kimi отдельные бюджеты: 2 валидных запуска на каждый гейт у каждого и не более 3 infrastructure attempts у каждого. Architecture Critique делит PRD-бюджет, визуальный гейт имеет отдельный бюджет. Валидный запуск — разбираемый verdict `findings` (включая `[]`). Невалидный ответ не тратит валидный слот. Если любая сторона не дала валидного ответа после трёх неуспешных попыток, гейт blocked и push запрещён. Оба результата обязательны даже на визуальном гейте.
