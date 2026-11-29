@@ -24659,6 +24659,33 @@ PR #86 вмержен (`91169ad4d1d59bcf3bb187d4edfc4ee33bb7e7a5`), Deploy Prod 
   подтверждает жизнеспособность пути и оставляет проверку исходного случая
   на 495.2.
 
+## Этап 495.2 — Закрытие feedback #185 (29.11.2026)
+
+- Куратор опубликовал документацию в PR #92, merge
+  `db54b198ba1c271651a178525a24456012b7928f`. На main Tests и Docs Check
+  прошли. В Deploy Prod классификация изменений прошла, job deploy пропущен
+  для Markdown.
+- Куратор принял живой сценарий 495.1. Расписание вернуло HTTP 200 и
+  одинаковую адресную метку для одного `doctor_id` в обоих bearer-режимах.
+  Отдельное REST-чтение вернуло HTTP 200. Сборка имени из заполненных полей
+  проверена вне сессии агента. Основание закрытия — подтверждённый workaround.
+- Production `show 185` и `show-known-issue-config 105` перед изменением
+  подтвердили `triaged` и `acknowledged`. Штатный
+  `resolve-report 185 --status workaround_available` вернул exit 0.
+  Повторные `show 185` и `show-known-issue-config 105` подтвердили #185
+  `linked` с known issue #105 и статус #105 `workaround_available`.
+  Playbook и остальные поля снимка known issue совпали.
+- Документационный closure основан на `09d30661703570ff59792846b8de0b1de2958286`
+  после #93. Статусы этапа 495 и 495.2 — `done`. Runtime и тестовые входы
+  совпадают с базой. Исходные production-снимки сохранены в закрытом контуре.
+- Проверки документации и инвентарей прошли. Default inventory 5248,
+  PostgreSQL inventory 8. Spark, Astra и Kimi проверили полный рабочий diff,
+  все verdict без findings. Astra и Kimi CLI/validator 0/0. Kimi
+  `kimi-code/k3` 07:36:30–07:36:51 UTC,
+  `outcome=valid_verdict`, `len(result)=15`. Evidence в
+  `run-495-2-20261129/`, включая `astra-working-attempt-1-of-3.metadata.json`
+  и `review-working/kimi-working_diff-20261129T073630Z-3d25bf3f-attempt-1-of-3/kimi-review.metadata.json`.
+
 ## Документная синхронизация OpenAPI и этапы 501–502 — 28.11.2026
 
 - Attestation: ветка `dev/stage-490-491-diagnostics-host-security`, base `fabfa8a`; применимы `AGENTS.md` и `AGENT_ONBOARDING.md` v1.2. Ранее незакоммиченные изменения других этапов сохранены. Runtime, commit/push/deploy, production feedback и known issues не изменялись.
