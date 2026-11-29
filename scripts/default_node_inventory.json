@@ -504,8 +504,8 @@
     "sha256": "863f1b37d43a448f26f0c0c03bb5ad768c7c06d25e06fd28e492428dd48cbeb6"
   },
   "tests/test_stage265_denial_reaches_the_agent.py": {
-    "count": 132,
-    "sha256": "8a7c428431e05adbc8895585dcfa93a8974d6e679cd512fc147b5eae8444db33"
+    "count": 134,
+    "sha256": "6ad650514766a325a9b087d0cd3c404fd223b3d2fbf99632392fb2cf204ed9e4"
   },
   "tests/test_stage265_error_text_matching.py": {
     "count": 19,
@@ -1530,6 +1530,10 @@
   "tests/test_stage493_security_release.py": {
     "count": 2,
     "sha256": "5425fd5ce296f378691db89b3d6dc6bc53131c71de4be39e773b823de2eafc73"
+  },
+  "tests/test_stage494_diagnosis_catalog.py": {
+    "count": 5,
+    "sha256": "ba6b878e7224d4ac59a1c18cbe54a4e4eddd70b6c59a432b770e9e1a18333bfe"
   },
   "tests/test_stage498_laboratory_results.py": {
     "count": 15,

@@ -206,6 +206,7 @@ _READ_SCOPE_BY_ENTITY = {
     "closingofinvoices": SCOPE_FINANCE_READ,
     "combomanualitem": SCOPE_REFERENCE_READ,
     "combomanualname": SCOPE_REFERENCE_READ,
+    "diagnoses": SCOPE_MEDICAL_CARDS_READ,
     "good": SCOPE_INVENTORY_READ,
     "goodgroup": SCOPE_INVENTORY_READ,
     "goodsaleparam": SCOPE_INVENTORY_READ,
