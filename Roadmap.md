@@ -461,7 +461,8 @@ readback и финансовая сверка. До реализации исс�
   фактической реализацией и стендовым поведением без production writes; определить
   точные MCP contracts, preview/confirm binding, readback/reconciliation, матрицу
   ошибок и защиту от дублей/неопределённого исхода. Идемпотентность и retry принимать
-  только по доказанному контракту. — `todo`
+  только по доказанному контракту. [PRD и read-only evidence](PRD/этап-502-создание-и-оплата-счёта.md).
+  502.2 и 502.3 ожидают приёмки 502.1 куратором. — `supervisor_pending`
 - 502.2 Сначала показать красные guards `finance.write`, tools/list, deny-by-default,
   preview без POST и обязательного confirm, затем реализовать оба узких tool и второй
   fail-closed REST-слой. Добавить readback, финансовую сверку и запрет повторного POST
