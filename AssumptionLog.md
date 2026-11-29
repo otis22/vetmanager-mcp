@@ -2,6 +2,22 @@
 
 Журнал допущений, неясностей и архитектурных решений по проекту vetmanager-mcp.
 
+## Этап 502.1. Контракт создания и оплаты счёта — 29.11.2026
+
+- База `ea8c79456b320fd9dff64200e09cf09a3a05531f`, onboarding v1.2, исполнитель по назначению владельца `gpt-6.2-sol`. Объект работы — [PRD 502.1](PRD/этап-502-создание-и-оплата-счёта.md). 502.1 передаётся куратору, 502.2 и 502.3 остаются `todo`.
+- OpenAPI `4e3b0e5` сверен с основной и доработанной ревизиями фактического upstream. В основной версии create связывает автора с врачом и возвращает часть входа. В доработанной версии обоим POST нужен проверенный актор, create возвращает сохранённые поля, pay возвращает `payment_status`, различает 404/409/422. OpenAPI create игнорирует `user_id` и жёстче описывает `pa/pac`; выбор подтверждённого профиля нельзя сделать по GET. Закрытые детали и сведения о пациентах не входят в опубликованные документы.
+- Живая проверка 502.1. Тестовый контур `TEST_DOMAIN` / `TEST_API_KEY`, только HTTPS GET. HTTP 200, `success:true` для invoice list/detail, client detail, пользователь/разрешённые клиники, `closingOfInvoices`, payment detail/by invoice. Проверены типы денежных полей, наличие вложенных строк счёта и совпадение концов одной связи invoice/payment. Обезличенные проекции тела — в PRD и evidence `stage502/probe.jsonl`, `stage502/probe-auth.jsonl`. Живой gate изменённого инструмента §6.1 неприменим: инструментов и runtime в этом diff нет. Поведение записи на тестовом стенде не установлено.
+- Выбраны одноразовое подтверждение канонического плана и один постоянный журнал финансовых операций. После потенциальной отправки возможна только сверка. Стабильный ключ клиента удерживает неопределённый исход между воркерами и учётными записями. Атомарная защита от изменения внешнего состояния нужна для обеих операций до включения в клиниках. Привязка актора, ограниченные чтения под Finance, допуск ключей, сквозная сверка и ручной путь восстановления — отдельные условия выпуска. У уже выданных ключей в этом документационном изменении трактовка и возможности не меняются.
+- Architecture Critique. Spark 1/3 прочёл PRD и публичные источники, 3 high и 2 medium приняты: допуск старых ключей, гонка с внешней записью, независимое действие подтверждения, порядок проверки профиля, ручное закрытие барьера. Astra `gpt-6-astra` 1/2, 07:28:59–07:29:31 UTC (CLI/validator 0/0) дала `findings=[]`. Kimi `kimi-code/k3` 1/2, 07:28:59–07:33:10 UTC, CLI/validator 0/0, `valid_verdict`, `len(result)=5866`, 4 high и 3 medium. Приняты уточнения по гонке и режиму оплаты, несовместимому автору в основной версии, порядку работы с source/deployed профилями, обязательному источнику Finance, эскалации неизвестного исхода и отдельному доказательству повторяющегося хозяйственного события. Общие с Spark темы — гонка, порядок профилей и восстановление. Общих findings Astra и Kimi нет. Evidence: `stage502/arch.object.sha`, `stage502/arch/astra-attempt-1-of-3.metadata.json`, `stage502/arch/kimi-file-20261129T072859Z-d035de1d-attempt-1-of-3/kimi-review.metadata.json` и соседние verdict/stream.
+- PRD-review, кандидатный проход. Spark прочёл PRD и шесть публичных источников, 1 high и 2 medium. High о публикации сведений из исходника отклонён по §6.2: описаны только проверяемые извне формы запроса и ответа, статус и атрибуция, с явной пометкой source-only и оговоркой о непроверенном стендовом поведении POST. Закрытые механизмы и ссылки на исходник отсутствуют. Medium о provenance и переносе десятичных сумм приняты: добавлены обезличенные доказательства с digest и условие совпадения денежного смысла на всём пути сериализации, разбора и округления. Evidence: `stage502/prd/spark-attempt-1-of-3.result.json`.
+- PRD-review, сильная пара. Astra 2/2, `gpt-6-astra`, 07:36:46–07:37:47 UTC, CLI/validator 0/0, 1 medium. Kimi 2/2, `kimi-code/k3`, 07:36:46–07:38:14 UTC, CLI/validator 0/0, `valid_verdict`, `len(result)=3249`, 5 medium. Совпавшее замечание о привязке фактов к ревизии принято: добавлены идентификаторы профилей и digest манифеста. Остальные замечания Kimi приняты: сквозное авторство и связь `user_id` выделены отдельным условием допуска, определены независимые критерии dedup/Finance, расчёт долга и ссылка на 434, наблюдаемость и эскалация барьера. Critical/high не было. Evidence: `stage502/prd.object.sha`, `stage502/prd/astra-attempt-2-of-3.metadata.json`, `stage502/prd/kimi-file-20261129T073646Z-26db6aad-attempt-2-of-3/kimi-review.metadata.json` и соседние verdict/stream. Оба валидных слота PRD/Architecture Critique использованы. Итоговые уточнения входят целиком в полный рабочий diff-review.
+- Оценка простоты: один постоянный журнал вместо stateless-подтверждения, процесса в памяти и отдельных механизмов для двух инструментов. Его состояния сохраняют различие между неподтверждённым, потенциально применённым, подтверждённым и разошедшимся исходами. Повтор POST, универсальный CRUD, автоматическая компенсация и фоновые записи не входят в дизайн. Риски, которые не снимаются этой схемой, закреплены как условия отдельного допуска.
+- Spark перед полным рабочим diff-review прочёл все три файла. Замечание об отсутствии Architecture Critique опровергнуто проверкой секции 502.1 и двумя валидными verdict, указанными выше. Обозначение тестового контура обобщено; оно не требовалось для воспроизводимости проекции. Evidence: `stage502/working/spark-attempt-1-of-3.result.json`.
+- Полный рабочий diff-review охватил все три файла. Astra и Kimi — по 1/2 валидному verdict, CLI/validator 0/0, `findings=[]` у обеих, Kimi `valid_verdict`, `len(result)=15`. Запуск 07:41:12 UTC. Совпавших, принятых и отклонённых strong findings нет. Evidence: `stage502/working.diff.sha`, `stage502/working/astra-attempt-1-of-3.metadata.json`, `stage502/working/kimi-working_diff-20261129T074112Z-c1787dcf-attempt-1-of-3/kimi-review.metadata.json` и соседние verdict/stream.
+- Аудит перед commit: только три Markdown-файла, ссылки на источники разрешаются, новых секретов, внутренних адресов и сырых данных в diff нет. `python3 scripts/archive_roadmap.py` (0 переносов), `python3 scripts/check_roadmap_structure.py` и `git diff --check` прошли. В тестовом контейнере детерминированные inventory совпали: default 5248, PostgreSQL 8. Оба исходных fingerprint совпали с базой. Сбор в локальной venv не прошёл из-за отсутствия `fakeredis`; повтор в штатном тестовом образе прошёл. Runtime suites и red guards относятся к последующей реализации.
+- При проверке слияния с актуальным main параллельные дополнения в конец журнала дали конфликт. Запись 502.1 размещена рядом с записью синхронизации OpenAPI и этапов 501–502. База ветки сохранена.
+- Committed-diff review содержательного коммита `99f56add562f702ed9dcaa0bd5fd2585d31b8d31`: Spark 2/3 прочёл все файлы, замечание о конфиденциальности повторяло PRD-кандидат и отклонено по §6.2 и аудиту опубликованных полей, статусов и условий без внутреннего кода. Astra `gpt-6-astra` 1/2 и Kimi `kimi-code/k3` 1/2, обе CLI/validator 0/0 и `findings=[]`, Kimi `valid_verdict`, `len(result)=15`. Запуски 07:44:29–07:45:33 UTC. Блокеров, общих или принятых замечаний от сильных моделей нет. Evidence: `stage502/release.content.diff.sha`, `stage502/release/astra-attempt-1-of-3.metadata.json`, `stage502/release/kimi-git_range-20261129T074429Z-60047eac-attempt-1-of-3/kimi-review.metadata.json` и соседние verdict/stream. Эта строка фиксируется отдельным docs-only коммитом; его и исходный документ покрывает финальное ревью диапазона от заданной базы.
+
 ## Очередь 452–454: подготовка; блокер коммита снят — 2026-11-10
 
 По заданию владельца добавлены этапы 452–454; реализация и выпуск назначены
@@ -24589,6 +24605,103 @@ PR #86 вмержен (`91169ad4d1d59bcf3bb187d4edfc4ee33bb7e7a5`), Deploy Prod 
 - Docs-only проверки: `python3 scripts/check_roadmap_structure.py` exit 0, `git diff --check` exit 0. JSON валиден, генератор собрал оба существующих комплекта HTML/MD; четыре HTML распарсены, содержат `noindex, nofollow, noarchive`, а feedback HTML — связи #185–#190 и этапы 495–500. Runtime suites не инвалидированы и не запускались.
 
 
+## Этап 495.1 — Имя врача в дневном расписании (29.11.2026)
+
+- Старт: onboarding 1.2, назначенный владельцем исполнитель `gpt-6.2-sol`, base
+  `ea8c79456b320fd9dff64200e09cf09a3a05531f`, ветка `dev/roadmap-495`.
+  Обработан только назначенный этап.
+- Исходный feedback gate: production `show 185` и `show-feedback-fingerprint
+  185` дали `new` без известной проблемы и fingerprint. #18 описывает
+  пагинацию. `promote` создал #105 (`acknowledged`) с валидным playbook,
+  `mark-report` перевёл #185 в `triaged`. Повторные read-only команды
+  подтвердили оба статуса и связь. Широкое правило матчинга по одному имени
+  инструмента не вводилось.
+- Выбран README рядом с описанием пагинации. В расписании адресуется
+  `first_name`, а в отчёте уполномоченный сотрудник может собрать ФИО по
+  одобренному ID отдельным REST-доступом вне сессии агента. Отдельное чтение
+  User и чтение расписания имеют разные права. Трактовка ранее выданных
+  ключей, права, форматы ответов и число upstream-запросов не менялись.
+- PRD review и оценка простоты: достаточно существующих инструкций и одного
+  места в README. Architecture Critique не требуется для Markdown.
+  Spark `gpt-6-luna` exit 0, `files_read` подтверждены, findings 0.
+  Astra `gpt-6-astra` 07:17:38–07:17:59 UTC, CLI/validator 0/0, findings 0.
+  Kimi `kimi-code/k3` CLI 2.8.0, 07:17:38–07:19:12 UTC, CLI/validator 0/0,
+  `outcome=valid_verdict`, `len(result)=15`, findings 0. Объект — PRD на
+  базовом SHA. Общих и отклонённых findings нет. После пробы уточнили
+  внешний `doctor_id` и порядок локальной подстановки, решение сохранилось.
+- Живая проверка на стенде `TEST_DOMAIN`/`TEST_API_KEY` с локальным MCP на
+  коде базы: `get_daily_schedule` HTTP 200 в обоих bearer-режимах
+  (`read_only`, с персональными данными и без них). Обезличенная выдержка
+  тела в обоих случаях:
+  `{"success":true,"data":{"admission":[{"doctor_id":"<id>","doctor_name":"[user:<id>:first_name]"}]}}`.
+  Ответы непустые, ID и метки совпали. Отдельный REST `GET /rest/api/user/{ID}`,
+  HTTP 200, выдержка `{"data":{"user":{"id":"<id>","last_name":"<redacted>","first_name":"<redacted>","middle_name":""}}}`.
+  ID совпал. Локально проверили подстановку имени и сборку ФИО из заполненных
+  компонент. Стендовый ключ использован в двух независимых протокольных
+  контекстах. Проба не читала записи клиники автора обращения.
+- При подготовке пробы harness сначала не провёл коллекцию. Две попытки
+  выбрать запись через MCP `get_admissions` упёрлись в обращение к REST-имени
+  `user_id` вместо MCP-имени `doctor_id`. После адресного REST-снимка с
+  подтверждённой активной записью зонд использовал её дату и ID. Ассерт
+  выходного поля приведён к внешнему контракту `doctor_id`.
+- Проверки: 60 существующих тестов расписания, каталога и privacy guidance
+  прошли с `-W error`; живая проверка — 1 passed. Offline preflight через
+  изолированный Docker подтвердил default inventory (5248) и PostgreSQL
+  inventory (8). Хостовый venv не содержит `fakeredis`; Compose run исчерпал
+  пул сетей Docker. Для проверок использован существующий test image без
+  изменения общих сетей. Runtime suites не повторялись для Markdown по
+  CLAUDE.md §5.5 и правилам инвалидации.
+- Закрытое evidence в
+  `/home/otis/myprojects/LiveHelperAgent/scratchpad/run-495-20261129/`:
+  `feedback-185.*`, `live-redacted.jsonl`, `targeted.log`,
+  `docker-inventory-isolated.log`, `spark-prd.result.txt`,
+  `astra-prd-attempt-1-of-3.metadata.json`,
+  `review-prd/kimi-file-20261129T071738Z-de3faa61-attempt-1-of-3/kimi-review.metadata.json`.
+- Spark по рабочему diff: один medium принят. README ограничивает REST-чтение
+  одобренными ID, извлечение — нужными полями имени, а вывод — доверенным
+  окружением вне сессии агента.
+- Полный pre-freeze diff `sha256:e88a5622dc5d8098427a8e52e35fb961f651cb818aca6f3105a1789f020272df`.
+  Spark после уточнения README прочёл четыре файла diff и вернул 0 findings.
+  Astra `gpt-6-astra` 07:27:38–07:28:16 UTC, CLI/validator 0/0, findings 0,
+  `astra-working-attempt-1-of-3.metadata.json`.
+  Kimi `kimi-code/k3` CLI 2.8.0,
+  07:27:39–07:28:05 UTC, CLI/validator 0/0,
+  `outcome=valid_verdict`, `len(result)=15`, findings 0,
+  `review-working/kimi-working_diff-20261129T072739Z-60a0b52e-attempt-1-of-3/kimi-review.metadata.json`.
+  Общих findings и открытых блокеров нет. Инвентари и fingerprints проверены.
+- 495.2 ждёт публикации и повтора сценария куратором. При подтверждении
+  штатный `resolve-report 185 --status workaround_available` переводит
+  #105 в `workaround_available`, #185 в `linked`. Стендовый результат
+  подтверждает жизнеспособность пути и оставляет проверку исходного случая
+  на 495.2.
+
+## Этап 495.2 — Закрытие feedback #185 (29.11.2026)
+
+- Куратор опубликовал документацию в PR #92, merge
+  `db54b198ba1c271651a178525a24456012b7928f`. На main Tests и Docs Check
+  прошли. В Deploy Prod классификация изменений прошла, job deploy пропущен
+  для Markdown.
+- Куратор принял живой сценарий 495.1. Расписание вернуло HTTP 200 и
+  одинаковую адресную метку для одного `doctor_id` в обоих bearer-режимах.
+  Отдельное REST-чтение вернуло HTTP 200. Сборка имени из заполненных полей
+  проверена вне сессии агента. Основание закрытия — подтверждённый workaround.
+- Production `show 185` и `show-known-issue-config 105` перед изменением
+  подтвердили `triaged` и `acknowledged`. Штатный
+  `resolve-report 185 --status workaround_available` вернул exit 0.
+  Повторные `show 185` и `show-known-issue-config 105` подтвердили #185
+  `linked` с known issue #105 и статус #105 `workaround_available`.
+  Playbook и остальные поля снимка known issue совпали.
+- Документационный closure основан на `09d30661703570ff59792846b8de0b1de2958286`
+  после #93. Статусы этапа 495 и 495.2 — `done`. Runtime и тестовые входы
+  совпадают с базой. Исходные production-снимки сохранены в закрытом контуре.
+- Проверки документации и инвентарей прошли. Default inventory 5248,
+  PostgreSQL inventory 8. Spark, Astra и Kimi проверили полный рабочий diff,
+  все verdict без findings. Astra и Kimi CLI/validator 0/0. Kimi
+  `kimi-code/k3` 07:36:30–07:36:51 UTC,
+  `outcome=valid_verdict`, `len(result)=15`. Evidence в
+  `run-495-2-20261129/`, включая `astra-working-attempt-1-of-3.metadata.json`
+  и `review-working/kimi-working_diff-20261129T073630Z-3d25bf3f-attempt-1-of-3/kimi-review.metadata.json`.
+
 ## Документная синхронизация OpenAPI и этапы 501–502 — 28.11.2026
 
 - Attestation: ветка `dev/stage-490-491-diagnostics-host-security`, base `fabfa8a`; применимы `AGENTS.md` и `AGENT_ONBOARDING.md` v1.2. Ранее незакоммиченные изменения других этапов сохранены. Runtime, commit/push/deploy, production feedback и known issues не изменялись.
@@ -24597,6 +24710,70 @@ PR #86 вмержен (`91169ad4d1d59bcf3bb187d4edfc4ee33bb7e7a5`), Deploy Prod 
 - Очередь уточнена: **490 → 491 → 501(done) → 494 → 495 → 496 → 497 → 498 → 499 → 502**; 500 остаётся `supervisor_pending` вне активной очереди. Границы 494, 496, 498 и 499 уточнены без расширения реализации.
 - Этап 502 добавлен по отдельному разрешению владельца для create/pay invoice. Выбран существующий `finance.write`: он уже входит в Finance и Full Access и имеет REST mapping `invoice -> finance.write`; новый scope не вводится. Обязательны отдельные research/PRD, red guards, preview без POST, отдельное подтверждение, readback/сверка и стендовая приёмка. Retry/idempotency — только по доказанному контракту; неизвестный исход требует read/reconcile. Production write не входит в acceptance. Запреты `add_invoice_document`, удаления и generic financial CRUD сохранены.
 - Проверки: штатный `archive_roadmap.py` перенёс закрытые 481/482, выпавшие из окна после добавления 502; `check_roadmap_structure.py` после архивации exit 0. Внешний `feedback-roadmap.json` валиден, генератор `build.py` скомпилирован, обе пары HTML/MD дашбордов пересобраны успешно. Runtime suites не запускались: diff documentation-only.
+
+## Этап 497.1 — контракт чтения медкарты, 29.11.2026
+
+- Onboarding v1.2, base `ea8c79456b320fd9dff64200e09cf09a3a05531f`.
+  Задача клиники из #190 — получить сведения о лечении из медкарты по датам
+  и по ID. Роль и точные аргументы исходного запроса неизвестны. Перед PRD
+  production `show` и `show-feedback-fingerprint` подтвердили `new`, отсутствие
+  связи и отпечатка. Через `promote` и `mark-report` создана #108
+  (`acknowledged`, с playbook), #190 переведён в `triaged`. Связь, статус
+  и playbook прочитаны повторно. Автоматическое сопоставление не настроено:
+  у отчёта нет отпечатка, а широкой привязкой к инструменту нельзя распознать
+  отсутствие поля в успешном ответе. Финальный feedback gate остаётся на 497.2.
+- Живая сверка read-only с `TEST_DOMAIN` / `TEST_API_KEY`: REST 200 за один
+  день, диапазон и пять ID. MCP tools/call success в каждом сценарии через
+  in-memory transport, с тем же живым upstream и правом `medical_cards.read`.
+  По дате ответ содержал 2 карты из 2, по диапазону 7 из 7. ID и порядок
+  совпали, по ID возвращалась та же карта. В проверенных клинических полях
+  REST и MCP совпали. `treatment`, `healing_process`, `recommendation`
+  отсутствовали, `description` содержал HTML, `recomendation` был пуст.
+  Адресная выборка подтвердила доступ к формулировке назначения с термином
+  лечения в одной фразе по дню, диапазону и ID. REST 200 и MCP success во
+  всех трёх чтениях, содержимое `description` совпало. Отдельного вывода о
+  выполнении назначения из этого текста не делали.
+- Выбор: описать существующий путь чтения через `description` в README
+  и [PRD](PRD/этап-497-контракт-чтения-медкарты.md). Создание проекции потребовало
+  бы угадать значение по свободному тексту или выдать рекомендации за запись
+  о лечении. Доказательств, что отдельное поле можно вывести из API, нет.
+  Выгрузки карт и текст фидбека в публичные артефакты не включены. Runtime,
+  схемы выдачи и входы тестов побайтно совпадают с base. Тесты изменений
+  MCP, новая проверка privacy, browser/DB и полный suite не применяются
+  к документационному diff. Применимость workaround к исходной клинике
+  не установлена, `fixed` не заявлен.
+- Детерминированные проверки: архивирование Roadmap перенесло 0 этапов,
+  проверка структуры и diff check прошли. CI классифицирует diff как
+  docs-only. В test image инвентари collect-only совпали: default 5248,
+  PostgreSQL 8. Контурные fingerprints совпали с base в том же образе.
+- PRD Spark: замечание о формах ответов принято, добавлены обезличенные
+  фрагменты. Повторный Spark подтвердил их наличие. Третьему Spark не хватило
+  протокола адресного чтения, он приложен к материалам сильного ревью и
+  передаче куратору. Первый Astra PRD вернул `findings=[]`. Kimi указал
+  пять medium. Уточнены контур и пределы вывода из выборки, источник
+  параметров сортировки и границы, handoff feedback и ссылки на протоколы.
+  Успешный первичный triage остаётся действительным при пересмотре
+  документации. Повторный Astra вернул `findings=[]`. После трёх medium
+  второго Kimi задокументированы отличия ключей пациента, граница проверки
+  `recomendation` и добавлен встроенный протокол сравнения. Изменения
+  закрываются полным ревью Markdown diff. PRD Kimi 2.8.0, первая и вторая
+  попытки CLI/validator 0/0, `valid_verdict`, длины 3173 и 1674.
+  Evidence хранится во внешнем журнале этапа 497.
+- Первый круг полного diff-review: Astra без findings. Kimi выявил два high
+  и три medium. Простого совпадения HTML с заголовком было недостаточно для
+  проверки условного обходного пути. Найдена другая стендовая карта с фразой
+  назначения и термином лечения. Она прочитана по дню, диапазону и ID.
+  Уточнены границы наблюдаемого контракта, приёмки и пользовательской подсказки.
+- Второй круг полного diff-review: Astra `findings=[]`, Kimi четыре medium.
+  Приняты уточнения об отключённой деперсонализации, границе сверки вложенного
+  `patient` и лексическом характере адресного evidence. Вывод о типичной
+  частоте наличия текста отклонён: выборка для этого не предназначена. README
+  описывает условный путь. После исчерпания бюджета сильного рабочего ревью
+  отдельный Spark scout прочёл все четыре изменённых файла и вернул
+  `findings=[]`. Итоговые границы проверяются на committed diff.
+  CLI/validator Astra и Kimi 0/0 в обоих кругах, длины Kimi 2779 и 2449.
+  Путь к протоколам и метаданным записан во внешнем журнале.
+
 
 ## Этап 490. Диагностика отказов `get_invoices` — кандидат 28.11.2026
 
@@ -24636,3 +24813,40 @@ Real aggregate: `/home/otis/myprojects/private-agent-workspace/scratchpad/run-49
 Production feedback повторно прочитан read-only перед передачей: #186 `triaged`, known issue #104 `acknowledged`, playbook присутствует. `fixed` не выставлялся; 494.3 и release относятся к куратору. Статус 494.2 в Roadmap `done`, весь этап `in_progress` до 494.3.
 
 **Committed-diff release review, первый проход.** Коммит `26866d839c9b0dac8d8cdfe9c7816312733f7de3` относительно base `ea8c79456b320fd9dff64200e09cf09a3a05531f`: структура Roadmap и validator exit 0, inventory 5255 match, рабочий diff чист. Spark 1/3 прочёл 17 файлов, `findings=[]`, evidence `/home/otis/myprojects/private-agent-workspace/scratchpad/run-494-20261129/review/committed-spark.out.txt`. Astra 1/2 valid `findings=[]`, CLI/validator 0/0, metadata `/home/otis/myprojects/private-agent-workspace/scratchpad/run-494-20261129/review/committed-astra.metadata.json`. Kimi K3 1/2 valid `findings=[]`, CLI/validator 0/0, `len(result)=15`, metadata `/home/otis/myprojects/private-agent-workspace/scratchpad/run-494-20261129/review/kimi-committed/kimi-git_range-20261129T091645Z-f9c85001-attempt-1-of-3/kimi-review.metadata.json`. Общих, принятых и отклонённых release findings нет; открытых блокеров нет. Эта запись только документирует evidence; runtime/tests не менялись. После amend обязателен второй review финального committed SHA перед push.
+
+## Этап 491.2 — read-only stop по решению владельца (29.11.2026)
+
+Base `ea8c79456b320fd9dff64200e09cf09a3a05531f`, onboarding v1.2. Владелец выбрал для 491.2 **только подготовку**: console observer в новом окне не будет, пакетные работы и restart запрещены, production не менять. Статус `stop` обоснован открытыми входными gates, а не означает завершённое обновление nginx/Python/OpenSSL или активное ожидание ночного окна. Возобновление host package maintenance требует нового решения владельца и свежей проверки gates. Этап 491.3 остаётся отдельным owner-gate без запуска.
+
+Read-only снимок production 29.11.2026, 07:01–07:02 UTC: production SSH target сверен с проектным скриптом и закрытым target-файлом без публикации адреса; SSH, nginx и Docker active; PostgreSQL, Redis и 3/3 MCP workers healthy; внешние `/healthz` и `/readyz` дали HTTP 200. APT jobs 0, оба daily timer enabled+active, `policy-rc.d` и reboot marker отсутствуют; последний timestamp локальных APT lists — 28.11.2026 05:51:39 UTC. Установленные версии оставшихся групп совпали с прежним PRD snapshot: nginx/nginx-common `1.24.0-2ubuntu7.6`, пять host Python пакетов `3.12.3-1ubuntu0.10`, openssl/libssl3t64 `3.0.13-0ubuntu3.7`. Локальный cache показывает candidates `.21`, `.17` и `.16` соответственно; это не финальные транзакции окна. Уже выполненная SSH-группа остаётся на `1:9.6p1-3ubuntu13.20`. Разовый health snapshot не равен непрерывному мониторингу.
+
+Sanitized gate matrix: A — живой независимый console-вход подтверждён только для SSH-окна 23.11, для нового окна не подтверждён; B — старый зашифрованный off-host bundle и isolated restore evidence доступны, новая копия и restore ≤30 минут перед каждой группой отсутствуют; C — при возможном recovery switch ещё потребуется доказать RPO ≤1 часа по UTC с учётом новых записей; D — старые signed `.deb`, bundle и симуляции доступны, но свежие indexes, точные forward/reverse транзакции и контроль service actions/timers для нового окна не подтверждены; E — исторические 164 успешные выборки внешнего монитора доступны, но новое окно и console observer не подтверждены. Ни один из старых A/B/D/E evidence не переносится как разрешение на следующую группу. Пробел отдельного authenticated MCP tools/call smoke после SSH-группы сохраняется: выделенного credential тогда не было.
+
+Закрытые recovery и monitoring материалы на otis-home проверены на наличие, без чтения секретов и данных клиник. Точные приватные пути, размеры и read-only результаты — во внешнем work log `2026-11-29-stage-4912-stop.md`; исходные acceptance evidence SSH-группы и PRD 491.1/491.2 доступны. Никаких `apt update/install/upgrade`, backup/restore, restart/reload, изменения timers/service policies, production writes и 491.3 в этом ходе не выполнялось. Diff только документационный; длинные suites не инвалидированы.
+
+Документальные gates: `check_roadmap_structure.py` и `git diff --check` exit 0; collect-only inventory в существующем test image — default 5248/5248 и PostgreSQL 8/8, exit 0. Локальный host Python не имел test dependencies (`offline_gate_manifest.py` завершился exit 1 с collection exit 4); в test image тот же gate прошёл, mismatch не было. Только Markdown diff: `Roadmap.md`, `AssumptionLog.md`, PRD 491.2. Spark candidate pass 1 и 2 указали на противоречие старого PRD с новым stop; замечание принято, PRD явно помечает прежний handoff историческим и убирает текущую инструкцию идти к console. Pass 3 прочёл полный актуальный diff, `files_read` не пуст, `findings=[]`. Полный working-diff SHA-256 до этой evidence-строки `e5723a6ded386316da8040dd932015c745360b249ad9fb012806ab341c5bde4a`: Astra `gpt-6-astra` CLI/validator 0/0, `findings=[]`; Kimi K3 через существующий изолированный home CLI/validator 0/0, `outcome=valid_verdict`, `len(result)=15`, `findings=[]`. Общих и открытых findings нет. Приватные metadata и prompt/результаты — во внешнем work log и закрытом evidence каталоге этапа; эта строка меняет только документацию и попадёт в полный committed-diff review.
+
+Committed-diff release gate на `609a24e5fb8248e5992520dab08362696a9cb14d` (полный `HEAD^..HEAD`): Roadmap structure, diff check и collect-only default 5248/5248, PostgreSQL 8/8 — exit 0; Spark `files_read` включает все три изменённых документа и PRD 491.1, `findings=[]`. Astra CLI/validator 0/0, `findings=[]`, metadata `astra-committed.metadata.json`; Kimi K3 CLI/validator 0/0, `outcome=valid_verdict`, `len(result)=15`, `findings=[]`, metadata `kimi-review.metadata.json` в закрытом committed evidence каталоге. Общих findings и release blockers нет. Эта строка — только документационное свидетельство после review, без изменения проверенных правил, runtime или входов тестов; полный путь metadata находится во внешнем work log.
+
+## Этап 496. Read-only разбор таймаутов медкарт (#182/#183) — 29.11.2026
+
+- База `ea8c79456b320fd9dff64200e09cf09a3a05531f`, onboarding v1.2. Раздельный разбор и критерий возобновления в [PRD 496](PRD/этап-496-таймауты-чтения-медкарт.md). #182: дневной и недельный списки завершились обёрнутым таймаутом, отдельная история питомца — сообщением об исчерпании логического бюджета GET. #183: обёрнутый таймаут дневного списка при другом пороге страницы. Первичная фаза обоих отказов списка и причина исчерпания бюджета истории неизвестны. Совпадение класса сообщения не доказывает общий корень.
+- Production `show` и `show-feedback-fingerprint` дали два разных fingerprints, без HTTP-статуса и ID исходных вызовов. Audit связал только отправку самих обращений. Docker logs доступных воркеров не покрывают инцидент. Prometheus не связывает агрегаты с вызовами, авторизованный Sentry недоступен в этой сессии. Контракт OpenAPI сопоставлен с MCP runtime и тестовой наблюдаемой формой REST. Одна попытка имеет read timeout до 20 с, логический GET — бюджет 30 с. Оснований менять их нет.
+- Живая диагностика на заранее выбранном тестовом контуре `TEST_DOMAIN`/`TEST_API_KEY`: пять REST GET/200, MCP success, количество карт соответственно 2/2/7/6/10, 70–74 мс на REST-круг. В wire query отсутствовал `fields`, в REST-теле присутствовал `description`, из проекции MCP он исключён. Это контроль формы, исходные таймауты не воспроизведены. Адресный набор 398/403/443/444 — 32 passed.
+- 496.2 остановлен. У точечного маршрута на входе обязательны оба известных ID, исходные сценарии требуют поиска списка. Доказательств причинной связи для реализации нет. Права, ключи, маски и runtime не менялись, миграция не применима. Доказательные условия для возобновления указаны в PRD.
+- Production triage подтверждён повторным `show`, `show-feedback-fingerprint` и `show-known-issue-config`: #182 `triaged` → known issue #106 `acknowledged`; #183 `triaged` → #107 `acknowledged`. У каждой проблемы свой fingerprint и playbook. Послерелизная отметка требует отдельной проверки исходного сценария. Документационный stop принят куратором. База публикации — `b56c33e13799681f164199521e7125c479c5bb4b`.
+- Ревью первого документационного коммита `e4fbbeb`: Spark и Astra без замечаний, Kimi K3 указал на дату активной очереди. Дата обновлена до 29.11.2026 в соответствии с закрытием 496.
+
+## Этап 499.1 — чтение текстовых шаблонов медкарт, 29.11.2026
+
+- Онбординг v1.2 и применимый workflow прочитаны. База `ea8c79456b320fd9dff64200e09cf09a3a05531f`, исполнитель назначен владельцем `gpt-6.2-sol`. Работа ограничена 499.1, приватные данные и закрытая реализация исключены из публичных артефактов.
+- Снимки `show 189` и `show-feedback-fingerprint 189` показали `new`, `missing_tool`, без fingerprint и связи. #39 и #64 относятся к другим операциям. Штатный triage создал known issue #109 с playbook и перевёл #189 в `triaged`. Readback подтвердил связь и `acknowledged` для #109. Матчер без fingerprint не расширялся.
+- [PRD 499.1](PRD/этап-499-medical-card-text-templates.md) сверяет заявленный OpenAPI `4e3b0e5` с реализацией и живым контрактом. HTTP 200, `success: true`, `data.medicalcards`, 86 строк с полями `id` (integer), `title` и `full_text` (string), без `totalCount`. Все семь вариантов GET с заявленными параметрами дали те же данные и порядок, что базовый запрос. Сохранены только форма и агрегаты. Живой вызов MCP отложен до реализации инструмента. Точная GET-маршрутизация REST-слоя требует `medical_cards.read`.
+- Upstream-пагинация, сортировка и фильтр блокируют согласованный дизайн. Полная выборка с обрезкой в MCP меняет предел чтения upstream, для неё нужно решение владельца. Roadmap 499 и 499.1 переведены в `supervisor_pending`. PRD описывает архитектурные варианты и границу приёмки. Architecture Critique и сильное PRD-review остаются гейтами после решения по контракту. Изменений runtime, зарегистрированных инструментов и смысла выданных учётных данных нет. 499.2 остаётся задачей куратора после release.
+- Куратор принял `supervisor_pending` как паузу 499.1 без нового решения в этом ходе и поручил оформить документальный PR. Интегрирована база `b56c33e13799681f164199521e7125c479c5bb4b`, правила онбординга v1.2 сверены, документы main сохранены. После первичного triage production не менялся. #189 остаётся `triaged`, #109 — `acknowledged`; статус `fixed` возможен только после проверки в 499.2 после выпуска.
+- Документальная сдача: за время review main дошёл до `db54b198ba1c271651a178525a24456012b7928f` с PR #92. Сохранены оба журнала, diff этапа 499 перенесён поверх новой базы. Roadmap structural gate и diff check прошли. В test image подтверждены default inventory 5248/5248 и PostgreSQL 8/8. Входы fingerprint для default, PostgreSQL и real не затронуты. Утилита workflow указывает прежние замечания к другим этапам, те же замечания воспроизведены на базе.
+- Working diff поверх `b56c33e` (SHA-256 после правок `5d77afeb0c6cbe80675cfd87878f97ed0c0d2485eb24133acb5a02727583180d`): три Spark-прохода прочли все изменённые файлы. Приняты уточнения цели, текущего статуса работ и проверки scope. Замечание о сортировке отклонено: ASC и DESC не могут дать один и тот же порядок 86 разных ID. Astra в двух проходах вернула `findings=[]`. Kimi K3 в первом проходе указал на заголовок блока Roadmap, заголовок исправлен, во втором `findings=[]`. CLI/validator 0/0 для обеих моделей в обоих проходах. Kimi metadata: `838abb67` и `82609f2c`, `outcome=valid_verdict`, `len(result)=457/15`. Четвёртый Spark на рабочем diff не запускался по бюджету. После мержа PR #93 интегрирован `09d30661703570ff59792846b8de0b1de2958286`. Объект финального committed review включает только документацию 499 поверх этой базы.
+
+**Committed-diff release review, финал исходной ветки и интеграция main.** После docs-only amend SHA `a07c9d0dc92a5866fd78ebc692602393ef7c0e4a` повторно проверен: Spark 2/3 прочёл 16 файлов, `findings=[]`, evidence `/home/otis/myprojects/private-agent-workspace/scratchpad/run-494-20261129/review/committed-spark2.out.txt`; Astra 2/2 valid `findings=[]`, CLI/validator 0/0, metadata `/home/otis/myprojects/private-agent-workspace/scratchpad/run-494-20261129/review/committed-astra2.metadata.json`; Kimi K3 2/2 valid `findings=[]`, CLI/validator 0/0, `len(result)=15`, metadata `/home/otis/myprojects/private-agent-workspace/scratchpad/run-494-20261129/review/kimi-committed/kimi-git_range-20261129T091831Z-1e207f97-attempt-2-of-3/kimi-review.metadata.json`. Этот SHA был pushed и стал head PR #98 до интеграции main.
+
+Актуальный `origin/main=6bd9055` содержит соседние этапы и дал append-conflict только в `AssumptionLog.md`; оба хвоста HEAD и main сохранены побайтными подстроками. Из main не пришли изменения runtime/tests/default inventory; после merge структура Roadmap, `git diff --check`, inventory 5255 и адресный README guard 1 passed. Первое интеграционное ревью SHA `6c1e026d073e47e8f708800fcd46a864dae8b64c` относительно `origin/main`: Spark прочёл 12 файлов и дал `findings=[]`, Astra valid `findings=[]`, CLI/validator 0/0, metadata `/home/otis/myprojects/private-agent-workspace/scratchpad/run-494-20261129/review/integrated-astra.metadata.json`; Kimi K3 valid, CLI/validator 0/0, `len(result)=540`, metadata `/home/otis/myprojects/private-agent-workspace/scratchpad/run-494-20261129/review/kimi-integrated/kimi-git_range-20261129T092147Z-63fe624e-attempt-1-of-3/kimi-review.metadata.json`. Kimi medium о незаписанном втором committed review принят и закрыт предыдущим абзацем; Astra совпадающих findings не имела. Это только документальная запись. Окончательный integrated SHA после её включения требует повторного release review перед push; evidence финального прохода передаётся куратору отдельно, чтобы не менять reviewed SHA записью о нём.
