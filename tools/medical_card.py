@@ -21,6 +21,7 @@ from filters import (
 from exceptions import HostResolutionTimeoutError, ToolInputError, VetmanagerTimeoutError, reportable_error
 from service_metrics import record_tool_call
 from tools.crud_helpers import crud_get_by_id, crud_create, crud_update, unwrap_single_record
+from tools.laboratory_results import register as register_laboratory_results
 from validators import (
     DiagnosisIdParam,
     DiagnosisTypeParam,
@@ -166,6 +167,7 @@ def _extract_medical_cards(data: dict) -> list[dict]:
 
 
 def register(mcp: FastMCP) -> None:
+    register_laboratory_results(mcp)
 
     @mcp.tool
     async def get_medical_cards(

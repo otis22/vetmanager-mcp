@@ -14,7 +14,7 @@ DOCUMENTS = (
 RETIRED = ("/codex rescue", "gpt-5.6-", "-s read-only", "### 9. Codex review")
 PUSH_MAIN = re.compile(r"\bgit\s+push\b[^\n`]*(?:\bmain\b|HEAD:main)")
 REQUIRED = (
-    "gpt-6-sol",
+    "gpt-6.2-sol",
     "gpt-6-luna",
     "gpt-6-astra",
     "Kimi K3",

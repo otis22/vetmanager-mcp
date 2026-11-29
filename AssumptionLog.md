@@ -24854,3 +24854,149 @@ Committed-diff release gate на `609a24e5fb8248e5992520dab08362696a9cb14d` (п�
 **CI integration failure и адресная коррекция.** PR #98 на `ff867f8`: GitHub `build-image`, inventory-preflight, 11/12 fast shards и PostgreSQL passed; `fast (1)` дал 3 failed в `tests/test_stage343_model_instructions.py`, потому что актуальный main обновил только модель исполнителя в `AGENTS.md` на `gpt-6.2-sol` от 29.11.2026, а зеркальные блоки `CLAUDE.md`/`.cursor/rules/agent-workflow.mdc` и обязательный guard остались на `gpt-6-sol`. Это один причинный класс upstream integration, не ошибка диагноза. Синхронизированы две копии действующего owner contract и guard, inventory сохранил 5255 nodes с обновлённым hash одного файла. Исходные три красных CI node, focused файл 90 passed; fast на исправленном дереве 3821 passed / 1591 deselected / exit 0. Правка не меняет runtime; полный default и post-budget Spark scout обязательны до следующего push. Первый CI run не объявляется зелёным.
 
 **Закрытие CI integration failure.** После синхронизации model contract Spark scout полного актуального PR diff прочёл 17 связанных файлов, `findings=[]`, evidence `/home/otis/myprojects/private-agent-workspace/scratchpad/run-494-20261129/review/post-budget-contract-scout.out.txt`. Повторный полный default на исправленном test input: `COMPOSE_PROJECT_NAME=vetmanager-mcp-494-home docker compose --profile test run --rm -T test`, exit 0, 5255 passed / 157 deselected, coverage 88%, 2182.95 с; лог `/home/otis/myprojects/private-agent-workspace/scratchpad/run-494-20261129/default-after-main-contract.log`. Манифест `.stage465-default-gate.json` complete, fingerprint `bd0a01dea862a46f9953eee65f24595f5633d23c6603eb965c5889ee640280dc`, SHA-256 `8079281c86c333419b40d3e8c37c0cfea405e1d4ba8d1a6478b61fe2515a2446`; `--verify-manifest` и inventory 5255 в test image exit 0. Host verify без зависимостей дал exit 4 и не использован как gate. Real aggregate и живой вызов остаются применимы: runtime и test API не менялись; browser/PostgreSQL-local неприменимы к этой синхронизации. Следующий шаг — commit/push и повтор CI на финальном SHA.
+
+## Этап 498.1. Записанные лабораторные результаты (#187) — 29.11.2026
+
+- Onboarding v1.2, исполнитель `gpt-6.2-sol`, база
+  `57b0568994786b810c3650cc6203eb920e0b4b51` с контрактом 497.
+  [PRD](PRD/этап-498-лабораторные-результаты.md) ограничивает задачу
+  чтением результатов, уже записанных на активных медкартах клиента.
+  Исходный production-снимок #187 был `new`, без fingerprint и связи.
+  После triage подтверждены #187 `triaged` и #110 `acknowledged` с playbook.
+- В обеих ступенях доступа действует существующее `medical_cards.read`.
+  Трактовка выданных токенов, масок и скоупов не меняется, миграция не нужна.
+  Выдача строится из allowlist, raw REST не кешируется. Деперсонализированный
+  контекст получает метаданные и явный признак скрытия свободного текста,
+  обычный контекст — текстовую проекцию без анкоров и HTML-тегов.
+- Architecture Critique: Spark прочёл PRD и связанные исходники, два
+  замечания о достижимости следующей страницы и скрытом содержимом приняты.
+  Astra `findings=[]`; Kimi пять medium о лимите REST-пробы, потолке
+  offset, границах исходного сценария, видимости HTML и сыром ответе
+  в логах. Приняты ограниченная проба длины страницы, явный `next_offset`,
+  формулировка о недоступности вёрстки отдельного протокола, список
+  пропускаемых элементов и инвариант отсутствия сырого материала в логах.
+  Ограничение offset оставлено в пределах общего list-контракта.
+- PRD: Spark нашёл рассогласование Roadmap и декомпозиции, принято.
+  По назначению владельца подзадачи выпуска относятся к 498.1,
+  послерелизная проверка куратора к 498.2. Astra `findings=[]`; Kimi
+  два medium о происхождении privacy-контекста и нумерации, оба приняты
+  как уточнения. Чтение nullable полей уточнено по контракту реализации.
+  Проверка простоты: один модуль и один scope, без токенов страниц,
+  новых зависимостей или самостоятельного механизма прав.
+- Architecture и PRD сильные вердикты валидны, CLI/validator 0/0.
+  Astra `gpt-6-astra`, codex-cli 0.172.0, 07:55:27–07:56:11 и
+  07:58:47–07:59:22 UTC. Kimi `kimi-code/k3`, CLI 2.8.0, длины 3171
+  и 1155, `valid_verdict`. Закрытый каталог evidence — `stage-498/review`,
+  `astra-{architecture,prd}-attempt-1-of-3.metadata.json` и
+  `kimi-{architecture,prd}/*/kimi-review.metadata.json`. Точные пути и
+  fingerprint PRD находятся во внешнем рабочем журнале.
+- Guard evidence: 15 focused red из-за отсутствия инструмента, затем
+  все 15 зелёные по одному. Отдельно внесены семь мутаций: право клиента
+  вместо `medical_cards.read` в обоих слоях по очереди, снятие проверок
+  клиента и активного статуса, проброс сырой разметки, выдача текста
+  деперсонализированному контексту и разрешение кеша. Каждая мутация
+  дала конкретный failed node, после восстановления каждый node зелёный.
+  Схемный сторож выявил отсутствующее описание `limit`; переиспользован
+  общий `LimitParam`. Этот node прошёл отдельно, затем 251 тест смежных
+  файлов. Inventory изменился добавлением 15 тестов и двух динамических
+  проверок реестра и timestamp-контрактов.
+- Первый fast дал 3827 passed и четыре failed. Незадокументированный
+  inline import снят: регистрация остаётся внутри группы медкарт,
+  пакетная ленивая загрузка сохранена. Три ошибки контракта модели
+  воспроизведены на чистом архиве базы: `AGENTS.md` уже требовал
+  `gpt-6.2-sol`, а копии правил и тест ждали прежний слаг.
+  Копии и существующий сторож синхронизированы с правилом владельца
+  без изменения бюджетов, моделей ревью или условий гейта.
+  Повторный fast остановлен после обнаружения той же устаревшей строки
+  в шаблоне релиза и его стороже. Адресный red воспроизведён и закрыт
+  изменением слага исполнителя в шаблоне и стороже. После исправления
+  семейство workflow-тестов и тесты 498 прошли, 111 passed.
+- Финальный fast 3831 passed, 1591 deselected. Аудит: Ruff,
+  API-contract lint, inline imports, Roadmap structure, diff check и
+  inventory 5265 default / 8 PostgreSQL прошли. Предупреждение о суммарном
+  diff не является лимитом подзадачи: PRD разбивает работу по времени.
+  `missing_assumption_bulk` для исторических этапов воспроизведён
+  на базе без отличий. Аудит закрепил существующий заголовок цели PRD
+  явным именем раздела. Runtime после аудита не менялся.
+- Рабочий diff, раунд 1. Spark прочёл 16 изменённых файлов, findings пусты.
+  Astra medium принят: пропущенные закрывающие теги ячеек склеивали
+  соседние показатели. Тест на две строки, включая пустую ячейку, был red.
+  Разделители перенесены на открытие ячеек, строки сохраняют пустые
+  граничные ячейки. Адресный тест восстановлен. Kimi medium о лимите
+  upstream offset отклонён: максимум 10000 относится к MCP, OpenAPI его
+  для REST не задаёт. Адресные REST GET с `limit=1` и `offset=10099`,
+  `10100` оба вернули HTTP 200 и `{"success":true,"data":{"medicalcards":[]}}`.
+  Граница описана в PRD. Совпавших findings нет.
+  Astra и Kimi валидны, CLI/validator 0/0. Astra
+  `astra-working-1-attempt-1-of-3.metadata.json`, 08:26:37–08:27:21 UTC.
+  Kimi `kimi-working-1/*/kimi-review.metadata.json`, `valid_verdict`,
+  длина 767. SHA рабочего объекта в `working-1-strong.sha256`.
+- Рабочий diff, раунд 2 после red/green и fast 3831 passed. Spark прочёл
+  все 16 изменённых файлов и дал пустой список. Astra `gpt-6-astra`
+  и Kimi `kimi-code/k3` просмотрели полный diff, обе дали
+  `findings=[]`, CLI/validator 0/0. Astra 08:37:21–08:38:00 UTC,
+  `astra-working-2-attempt-1-of-3.metadata.json`. Kimi 08:37:22–08:39:37 UTC,
+  `kimi-working-2/*/kimi-review.metadata.json`, `valid_verdict`,
+  длина 15. Отпечаток рабочего объекта в `working-2.sha256`. Блокеров
+  рабочего ревью нет.
+- Живой вызов `get_laboratory_results` на `TEST_DOMAIN`/`TEST_API_KEY`
+  через FastMCP in-memory с тестовым bearer-контекстом и реальным upstream.
+  С `medical_cards.read` получены HTTP 200 и MCP success на первой и
+  следующей странице. Обезличенный фрагмент первого тела:
+  `{"success":true,"limit":1,"offset":0,"has_more":false,"next_offset":null,"result_text_withheld":false,"laboratory_results":[{"medical_card_id":"<id>","client_id":"<id>","pet_id":"<id>","medical_card_status":"active","date_edit":"<timestamp>","healing_process":"<clinical text removed>"}]}`.
+  При `offset=1` массив пуст. В режиме деперсонализации тот же запрос дал
+  HTTP 200 с `result_text_withheld:true` и `healing_process:null`. С одним
+  `clients.read` MCP отказал до REST. Положительная ветка `has_more`
+  проверена локальным сторожем на многострочной выдаче.
+- Стендовый повтор доступной части #187: `get_medical_card_by_id` вернул
+  HTTP 200 и MCP success по найденному ID. Исходный HTML совпал между
+  `description` базовой карты 497 и `healing_process` лабораторного REST.
+  Сохранённая форма подтверждает поиск и чтение результата. Для
+  самостоятельного документа и исходных аргументов #187 доказательств
+  нет. `fixed` не выставлялся, послерелизный 498.2 передаётся куратору.
+- Полный real aggregate на тестовом контуре: 134 passed, 0 failed,
+  15 skipped-not-configured, 0 skipped-error. Существующие сценарии
+  контура API key и login/password активны. URL для второго контура
+  взят из действующей настройки CI. Fingerprint real совпал на входе
+  и выходе, подробный протокол хранится в закрытом evidence.
+- Заморозка: полный default `docker compose --profile test run --rm test`
+  завершился успешно, 5265 passed, 157 deselected. Инвентарь и
+  `.stage465-default-gate.json` проверены в test image. Storage/UI не
+  изменялись. Повторный production readback сохранил `triaged` у #187
+  и `acknowledged` у #110, playbook на месте. Итоговые verdict и CI
+  для точного SHA коммита привязаны во внешнем рабочем журнале этапа.
+- PR #99, CI первого коммита: fast (5) прошёл 479 тестов дважды, но
+  превысил wall-порог 180 с (189 и 196 с). Новый набор изменил разбиение,
+  и `test_stage490_invoice_diagnostics.py` перешёл из шарда 3 в 5.
+  Восемь общих тестов заняли 51,8 с против 1,3 с в последнем зелёном
+  продуктовом CI. Возвращаем этот файл целиком в шард 3 существующим
+  правилом балансировки. Порог, инвентарь, guards и состав всех тестов
+  сохраняются. Для изменённого правила показан focused red, потом green.
+  Сильный бюджет рабочего diff исчерпан двумя валидными раундами, эта
+  точечная правка проходит отдельный Spark scout и инвалидированные контуры.
+  Оба локальных CI-шарда с новым разбиением прошли: 475 тестов в 3 и 471
+  в 5. Сравнение JUnit подтвердило перенос ровно восьми узлов и отсутствие
+  пересечения. Spark scout прочёл все три изменённых файла без findings.
+  Fast — 3831 passed. Повторные полный default 5265 passed и real
+  aggregate 134 passed подтвердили новые fingerprints. Живой MCP повторил
+  те же четыре HTTP 200 и отказ до REST без требуемого права. Runtime
+  инструмента совпадает с первым коммитом. Точное release-review и
+  результат CI для обновлённого SHA фиксируются во внешнем журнале.
+- Интеграция main после PR #98 (`fb31e3ec25323d31aca5f37aed223edadd47d868`)
+  поверх проверенного `de7b37cac79ea6bafa5dab99d0c1a03e82f3e91e`.
+  В `AssumptionLog.md` сохранены обе записи, в README итоговые 135
+  инструментов сверены с реестром, inventory пересчитан из объединённой
+  коллекции (5272 default, 8 PostgreSQL). Код и отдельные тесты инструмента
+  498 побайтно совпадают с прежним head, код и тесты каталога 494
+  совпадают с main. Изменились fingerprints default, PostgreSQL и real,
+  прежние результаты этих контуров не переносятся. Публикуемый diff
+  проверяется относительно нового main, отчёты хранятся в закрытом
+  `stage-498/main-fb31e3e`.
+  На объединённом дереве fast 3838 passed, default 5272 passed и
+  real aggregate 134 passed, 15 skipped-not-configured, 0 failed,
+  0 skipped-error. Default и real fingerprints проверены. Контрольный
+  живой MCP-вызов 498 повторил HTTP 200 на первой и следующей странице,
+  сверку с базовой картой и деперсонализацию. Недостаточный scope
+  отклонён до REST. Spark pre-freeze прочёл все 15 файлов PR и дал
+  пустой список замечаний. Окончательный committed review привязан
+  к SHA в рабочем журнале интеграции.

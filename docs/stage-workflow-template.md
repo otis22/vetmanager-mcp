@@ -13,7 +13,7 @@
 ## 2. PRD-гейт
 
 - [ ] Spark-review (`gpt-6-luna`) по узкому prompt: объект PRD, severity, формат ответа и запрет правок. Требовать `files_read`; пустой verdict без прочитанных файлов не засчитывать. Spark — candidate-only, принять лишь важные проверенные находки.
-- [ ] Запустить сильную пару параллельно: Astra (`gpt-6-astra`) и Kimi K3. Исполнитель этапа — `gpt-6-sol`. Требуется Codex CLI ≥ 0.155.
+- [ ] Запустить сильную пару параллельно: Astra (`gpt-6-astra`) и Kimi K3. Исполнитель этапа — `gpt-6.2-sol`. Требуется Codex CLI ≥ 0.155.
 - [ ] Для Astra использовать `codex exec` с `-s danger-full-access`, `--output-schema`, `-o`, review-only prompt и валидатор `scripts/validate_review_result.py --plain` по result JSON. Сохранять prompt, result, stderr и metadata с временем, моделью, объектом, exit codes и SHA для diff.
 - [ ] Для Kimi использовать `scripts/run_kimi_review.py` с `--file` для PRD, `--attempt N/3` и evidence вне checkout; default runner — Kimi K3. Runner проверяет один непустой assistant JSON без tool calls через `scripts/validate_review_result.py --plain`; `outcome=valid_verdict` подтверждается metadata. В `AssumptionLog.md` указать stream/metadata, `cli_exit`, `outcome`, `validator_exit`, `model`, `len(result)`.
 - [ ] Свести findings Astra и Kimi в `AssumptionLog.md`: общие/раздельные, принятое/отклонённое с причиной. После существенных правок повторить review в рамках бюджета.
