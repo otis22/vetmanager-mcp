@@ -227,6 +227,9 @@ REPORT_AI_OBSERVED_CODES = frozenset({
     "REPORT_AI_CREATE_TIMEOUT", "REPORT_AI_CREATE_HTTP_5XX",
     "REPORT_AI_CREATE_NETWORK_UNKNOWN", "REPORT_AI_CREATE_RESPONSE_UNKNOWN",
 })
+_REPORT_AI_JOB_HTTP_CODES = frozenset({
+    "UNAUTHORIZED", "NO_ACCESS", "UNKNOWN_ENDPOINT", "INTERNAL_ERROR",
+})
 REPORT_AI_OBSERVED_OPERATIONS = frozenset({"status", "reject", "start", "file", "job"})
 _REPORT_AI_EXPORT_DURATION_SECONDS: DefaultDict[str, LatencyAggregate] = defaultdict(
     LatencyAggregate
@@ -885,7 +888,10 @@ def record_report_ai_outcome_code(*, operation: str, code: str | None,
                                   upstream_code: bool = False) -> None:
     """Bound both labels; upstream codes and messages are untrusted input."""
     safe_operation = operation if isinstance(operation, str) and operation in REPORT_AI_OBSERVED_OPERATIONS else "job"
-    if isinstance(code, str) and code in REPORT_AI_OBSERVED_CODES:
+    if isinstance(code, str) and (
+        code in REPORT_AI_OBSERVED_CODES
+        or (upstream_code and operation in ("job", "reject") and code in _REPORT_AI_JOB_HTTP_CODES)
+    ):
         safe_code = code
     elif not upstream_code and code == SCOPE_DENIED_ERROR_CODE:
         safe_code = "local_scope_denied"

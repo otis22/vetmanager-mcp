@@ -866,9 +866,9 @@ class VetmanagerClient:
         if response.status_code == 401:
             try:
                 body = response.json()
-                vm_message = body.get("message") if isinstance(body, dict) else None
             except ValueError:
-                vm_message = None
+                body = None
+            vm_message = body.get("message") if isinstance(body, dict) else None
             normalized_path = path.split("?", 1)[0].strip("/").lower()
             if (
                 normalized_path == "rest/api/report/reportfile"
@@ -876,10 +876,17 @@ class VetmanagerClient:
                 and vm_message
             ):
                 raise VetmanagerError(vm_message, status_code=401)
-            raise AuthError(
+            error = AuthError(
                 f"Invalid or missing API key ({_masked_secret(self._api_key)})",
                 status_code=401,
             )
+            if normalized_path == "rest/api/report-ai-job" or normalized_path.startswith(
+                "rest/api/report-ai-job/"
+            ):
+                data = body.get("data") if isinstance(body, dict) else None
+                if isinstance(data, dict) and data.get("error_code") == "UNAUTHORIZED":
+                    error.observed_error_code = "UNAUTHORIZED"
+            raise error
         if response.status_code == 403:
             normalized_path = path.split("?", 1)[0].strip("/").lower()
             vm_message = None
