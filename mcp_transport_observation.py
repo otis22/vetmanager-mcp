@@ -37,6 +37,11 @@ _SESSION_GUIDANCE = (
     "Session not found. Close the previous MCP session and send initialize again "
     "without the old Mcp-Session-Id."
 )
+_JSONRPC_BAD_REQUESTS = (
+    (-32700, "Parse error: ", "json_parse"),
+    (-32602, "Validation error: ", "invalid_envelope"),
+    (-32600, "Bad Request: Unsupported protocol version: ", "unsupported_protocol_version"),
+)
 
 
 def _reason(status: int, body: bytes) -> str:
@@ -46,8 +51,8 @@ def _reason(status: int, body: bytes) -> str:
         payload = json.loads(body)
         error = payload.get("error") if isinstance(payload, dict) else None
         message = error.get("message") if isinstance(error, dict) else error
-    except (ValueError, TypeError):
-        message = None
+    except (ValueError, TypeError, RecursionError):
+        return "other"
     if status == 404 and message in (_SESSION_NOT_FOUND, _SESSION_GUIDANCE):
         return "session_not_found"
     if status == 400:
@@ -55,6 +60,11 @@ def _reason(status: int, body: bytes) -> str:
             return "missing_auth"
         if message == "Bad Request: Missing session ID":
             return "missing_session"
+        if (isinstance(message, str) and isinstance(error, dict)
+                and payload.get("jsonrpc") == "2.0" and len(body) < _MAX_ERROR_BYTES):
+            for code, prefix, reason in _JSONRPC_BAD_REQUESTS:
+                if error.get("code") == code and message.startswith(prefix):
+                    return reason
     if status == 406 and isinstance(message, str) and message.startswith(
             "Not Acceptable: Client must accept"):
         return "invalid_accept"

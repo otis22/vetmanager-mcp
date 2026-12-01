@@ -145,7 +145,8 @@ def test_expired_session_and_reinitialize_on_three_slots(prepared_web_db):
             time.sleep(.05)
         assert accept_counts == [before_accept + 1] * 3
         assert missing_counts == [before_missing + 1] * 3
-        before_other = _rejection_count(clients[0], 400, "other")
+        version_reason = "unsupported_protocol_version"
+        before_version = _rejection_count(clients[0], 400, version_reason)
         before_auth = _rejection_count(clients[0], 400, "missing_auth")
         poisoned_version = clients[0].post("/mcp", headers={
             **headers, "Mcp-Session-Id": fresh.headers["mcp-session-id"],
@@ -155,11 +156,11 @@ def test_expired_session_and_reinitialize_on_three_slots(prepared_web_db):
         assert "Unsupported protocol version" in poisoned_version.text
         deadline = time.monotonic() + 5
         while True:
-            other_counts = [_rejection_count(client, 400, "other") for client in clients]
-            if other_counts == [before_other + 1] * 3 or time.monotonic() >= deadline:
+            version_counts = [_rejection_count(client, 400, version_reason) for client in clients]
+            if version_counts == [before_version + 1] * 3 or time.monotonic() >= deadline:
                 break
             time.sleep(.05)
-        assert other_counts == [before_other + 1] * 3
+        assert version_counts == [before_version + 1] * 3
         assert [_rejection_count(client, 400, "missing_auth") for client in clients] == [before_auth] * 3
         print("STAGE386_LIVE", {"stale_http": stale.status_code,
               "stale_error": stale.json()["error"]["message"],
@@ -171,7 +172,7 @@ def test_expired_session_and_reinitialize_on_three_slots(prepared_web_db):
               "missing_session_http": missing_session.status_code,
               "missing_session": missing_counts,
               "poisoned_version_http": poisoned_version.status_code,
-              "poisoned_version_reason": other_counts})
+              "poisoned_version_reason": version_counts})
     finally:
         for client in clients:
             client.close()

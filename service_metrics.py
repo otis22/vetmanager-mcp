@@ -380,7 +380,8 @@ def record_http_request(*, route: str, method: str, status_code: int, duration_s
 def record_mcp_transport_rejection(*, status_code: int, reason: str) -> None:
     """Count a FastMCP transport rejection in Redis, using closed labels only."""
     allowed = {
-        400: {"missing_auth", "missing_session", "other"},
+        400: {"missing_auth", "missing_session", "json_parse", "invalid_envelope",
+              "unsupported_protocol_version", "other"},
         404: {"session_not_found", "other"},
         406: {"invalid_accept", "other"},
     }

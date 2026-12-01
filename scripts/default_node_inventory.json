@@ -1032,8 +1032,8 @@
     "sha256": "4b343e9f9104ed387f3c571474392b8a4b97891fd049ae2ba8fd55a1e133464c"
   },
   "tests/test_stage386_mcp_recovery.py": {
-    "count": 2,
-    "sha256": "7f019de1a08d9e84cdf22d1cc784180f51a5548f30eded5615bb84b2ad859fb4"
+    "count": 3,
+    "sha256": "5c1d5c8220f71a412864c166c9b7b3adc0e177d3c7b3c2947edc246c9c47aa6c"
   },
   "tests/test_stage387_tool_text.py": {
     "count": 3,
