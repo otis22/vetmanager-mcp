@@ -26,6 +26,7 @@ from oauth_service import live_oauth_grant_ids_for_account, is_broad_oauth_full_
 from request_context import attach_request_context_headers, get_request_context
 from secret_manager import get_storage_encryption_key
 from service_metrics import record_http_request
+from agent_feedback_service import list_owned_feedback
 from storage import get_session_factory
 from storage_models import (
     ACCOUNT_STATUS_ACTIVE,
@@ -595,6 +596,10 @@ async def _render_account_dashboard_response(
     # Do not prefill the browser address: it looks like a chosen restriction
     # and can turn a normal server-to-server token into a dead token.
     default_ip_mask = ip_mask if ip_mask is not None else ""
+    raw_cursor = request.query_params.get("before_feedback_id", "")
+    before_feedback_id = (int(raw_cursor) if raw_cursor.isascii()
+                          and raw_cursor.isdecimal() and len(raw_cursor) <= 18 else None)
+    feedback_items, feedback_next_id = await list_owned_feedback(account_id, before_feedback_id)
     return _html_response(
         request,
         render_account_page(
@@ -627,6 +632,8 @@ async def _render_account_dashboard_response(
             selected_agent=selected_agent,
             feedback_error=feedback_error,
             feedback_success=feedback_success,
+            feedback_items=feedback_items,
+            feedback_next_id=feedback_next_id,
         ),
         status_code=status_code,
         with_csrf_cookie=True,

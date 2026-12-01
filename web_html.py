@@ -1224,6 +1224,24 @@ def render_oauth_consent_page(
     )
 
 
+def _render_feedback_history(items: list[dict], next_id: int | None) -> str:
+    labels = {"received": "Получено", "reviewing": "На разборе", "reviewed": "Разобрано"}
+    rows = []
+    for item in items:
+        number = escape(str(item["feedback_id"]))
+        status = labels[item["status"]]
+        date_text = escape(item["submitted_at"][:16].replace("T", " "))
+        subject = escape(item.get("subject") or "Обращение")
+        reply = escape(item["reply"]) if item["reply"] else "Ответа пока нет"
+        rows.append(f'<li data-feedback-id="{number}"><strong>№ {number} {subject}</strong> · {date_text} UTC · '
+                    f'{status}<p>{reply}</p></li>')
+    body = f"<ul>{''.join(rows)}</ul>" if rows else "<p>Здесь появятся ваши обращения и ответы на них.</p>"
+    navigation = (f'<p><a href="/account?before_feedback_id={escape(str(next_id))}#feedback-history">'
+                  'Более ранние обращения</a></p>' if next_id is not None else "")
+    return (f'<section class="section-block" id="feedback-history" data-testid="feedback-history">'
+            f'<h2>Мои обращения</h2>{body}{navigation}</section>')
+
+
 def render_account_page(
     account: Account,
     *,
@@ -1256,6 +1274,8 @@ def render_account_page(
     selected_agent: str = "",
     feedback_error: str | None = None,
     feedback_success: str | None = None,
+    feedback_items: list[dict] | None = None,
+    feedback_next_id: int | None = None,
 ) -> str:
     # Stage 100.6: escape even though _resolve_site_base_url validates —
     # defense-in-depth against future misconfig where validation may be
@@ -1837,8 +1857,9 @@ def render_account_page(
     support_block_html = f"""
         <section class="panel-card" data-testid="support-block">
           <strong>Что-то не работает?</strong>
-          <p>Расскажите в <a class="support-link" href="{_SUPPORT_ISSUES_URL}" target="_blank" rel="noopener">issues на GitHub</a> —
-          там видно ответ и историю разбора.{support_mail_html}</p>
+          <p><a class="support-link" href="{_SUPPORT_ISSUES_URL}" target="_blank" rel="noopener">Обсуждения на GitHub</a>
+          видны всем. Не публикуйте ключи, сведения о клиентах и медкарты.
+          Для личного ответа <a class="support-link" href="#agent-feedback-section">отправьте обращение в кабинете</a>.{support_mail_html}</p>
         </section>
     """
     feedback_contact_email = _resolve_feedback_contact_email()
@@ -1852,6 +1873,8 @@ def render_account_page(
     feedback_success_html = (
         f'<div class="success">{escape(feedback_success)}</div>' if feedback_success else ""
     )
+    feedback_link_text = ("Мои обращения · есть ответы" if any(item.get("reply") for item in feedback_items or ())
+                          else "Мои обращения")
     feedback_form_html = f"""
         <details class="section-block" id="agent-feedback-section" data-testid="agent-feedback-section">
           <summary><h2>Пожаловаться на ответ агента</h2></summary>
@@ -1884,6 +1907,7 @@ def render_account_page(
           <span class="who">{escape(account.email)}</span>
         </header>
         <h1>Мой помощник</h1>
+        <p><a class="link" href="#feedback-history">{feedback_link_text}</a></p>
         {stepper_html}
         {page_intro_html}
         {selected_agent_html}
@@ -2086,6 +2110,7 @@ def render_account_page(
           <p>Для Manus и других клиентов используйте тот же URL: добавьте его как custom MCP connector с OAuth.</p>
         </details>
         {feedback_form_html}
+        {_render_feedback_history(feedback_items or [], feedback_next_id)}
         {support_block_html}
         <div class="actions">
           <a class="link" href="/">На лендинг</a>

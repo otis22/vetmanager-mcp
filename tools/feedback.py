@@ -8,10 +8,11 @@ from fastmcp.exceptions import ValidationError as FastMCPValidationError
 from fastmcp.server.middleware import Middleware
 from pydantic import ValidationError as PydanticValidationError
 
-from agent_feedback_service import create_feedback_report
+from agent_feedback_service import create_feedback_report, read_owned_feedback
 from exceptions import ToolInputError
 from request_context import get_current_request_context
 from runtime_auth import get_current_runtime_credentials
+from validators import PositiveReferenceIdParam
 
 
 _FIELD_EXAMPLES = {
@@ -86,6 +87,23 @@ class FeedbackValidationMiddleware(Middleware):
 
 
 def register(mcp: FastMCP) -> None:
+    @mcp.tool
+    async def get_my_feedback(feedback_id: PositiveReferenceIdParam) -> dict:
+        """Read the status and reply for feedback from this authenticated account.
+
+        Use the feedback_id returned by report_problem. The same account can
+        see its submitted reports in the dashboard. No need to retry the
+        original request to check for a reply.
+        Domain synonyms: обратная связь, обращение, ответ поддержки, feedback.
+        """
+        credentials = get_current_runtime_credentials()
+        if credentials is None or credentials.account_id is None:
+            return {"found": False}
+        result = await read_owned_feedback(credentials.account_id, feedback_id)
+        if result is None:
+            return {"found": False}
+        return {"found": True, "feedback": result}
+
     @mcp.tool
     async def report_problem(
         category: str,
