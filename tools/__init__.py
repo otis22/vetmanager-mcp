@@ -37,6 +37,7 @@ from tool_scope_security import (
 from tool_access_registry import (
     TOOL_REQUIRED_SCOPES,
 )
+from tools.medical_card_attachments import add_card_attachments
 
 # Этап 306: до этой правки обёртка ловила только `ToolError`, и механизм
 # известных проблем видел 0.2% отказов. Инструменты в массе бросают
@@ -261,26 +262,28 @@ def _wrap_tool_with_depersonalization(tool_func, *, tool_name: str | None = None
                     incident_source=exc,
                 ) from exc
             result = redact_sensitive_output_fields(result)
-            if not credentials.is_depersonalized:
-                return normalize_report_rows(result) if resolved_tool_name == "get_report_ai_job_data" else result
-            try:
-                trusted_titles = (
-                    await load_report_catalog_titles()
-                    if resolved_tool_name == "get_report_ai_job_data" else frozenset()
-                )
-                sanitized = depersonalization.sanitize_tool_result(
-                    result,
-                    report_mode=resolved_tool_name in REPORT_TOOLS,
-                    tool_name=resolved_tool_name,
-                    trusted_titles=trusted_titles,
-                )
-                if resolved_tool_name in _PROFILE_TOOLS:
-                    sanitized = _safe_profile_section_errors(sanitized)
-                return (normalize_report_rows(sanitized)
-                        if resolved_tool_name == "get_report_ai_job_data" else sanitized)
-            except Exception:
-                record_sanitizer_failure()
-                raise reportable_error("Depersonalization failed.") from None
+            if credentials.is_depersonalized:
+                try:
+                    trusted_titles = (
+                        await load_report_catalog_titles()
+                        if resolved_tool_name == "get_report_ai_job_data" else frozenset()
+                    )
+                    result = depersonalization.sanitize_tool_result(
+                        result,
+                        report_mode=resolved_tool_name in REPORT_TOOLS,
+                        tool_name=resolved_tool_name,
+                        trusted_titles=trusted_titles,
+                    )
+                    if resolved_tool_name in _PROFILE_TOOLS:
+                        result = _safe_profile_section_errors(result)
+                    if resolved_tool_name == "get_report_ai_job_data":
+                        return normalize_report_rows(result)
+                except Exception:
+                    record_sanitizer_failure()
+                    raise reportable_error("Depersonalization failed.") from None
+            if resolved_tool_name == "get_report_ai_job_data":
+                return normalize_report_rows(result)
+            return add_card_attachments(resolved_tool_name, result, getattr(credentials, "domain", ""))
 
     _wrapped.__signature__ = inspect.signature(tool_func)
     return _wrapped

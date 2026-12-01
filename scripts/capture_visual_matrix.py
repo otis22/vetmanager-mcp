@@ -29,7 +29,7 @@ SCENE_STATES = {
     "ready_oauth": "ready",
     "ready_oauth_other": "ready",
 }
-EXTRA_SCENES = ("issued", "landing", "inventory_issuance")
+EXTRA_SCENES = ("issued", "landing", "inventory_issuance", "feedback_pending", "feedback_answered")
 VIEWPORTS = {"desktop": (1440, 900), "phone": (390, 844)}
 
 
@@ -94,6 +94,11 @@ def _pages() -> dict[str, str]:
                   "last_used_at_raw": "2026-09-24T12:00:00+00:00"}
     oauth_other_unused = {**oauth_unused, "client_name": "Manus"}
     oauth_other_used = {**oauth_used, "client_name": "Manus"}
+    pending = {"feedback_id": 41, "submitted_at": "2026-12-01T10:00:00+00:00",
+               "subject": "Сводка выписки",
+               "status": "reviewing", "reply": None}
+    answered = {**pending, "feedback_id": 42, "status": "reviewed",
+                "reply": "Мы уточнили, где посмотреть ответ. Спасибо за сообщение."}
     return {
         "needs_connection": _account_page(active_connection=None, active_connection_count=0,
                                           integration_health_status="unknown"),
@@ -109,6 +114,8 @@ def _pages() -> dict[str, str]:
                                                            token_prefix="vm_st_FICTIONAL")]),
         "landing": render_landing_page(),
         "inventory_issuance": _account_page(token_access_preset="inventory"),
+        "feedback_pending": _account_page(feedback_items=[pending]),
+        "feedback_answered": _account_page(feedback_items=[answered, pending], feedback_next_id=41),
     }
 
 
@@ -124,6 +131,8 @@ def validate_pages(pages: dict[str, str]) -> None:
         raise ValueError("missing landing examples")
     if 'value="inventory" selected' not in pages["inventory_issuance"]:
         raise ValueError("inventory issuance scene must select inventory access")
+    if "Ответа пока нет" not in pages["feedback_pending"] or 'data-feedback-id="42"' not in pages["feedback_answered"]:
+        raise ValueError("feedback scenes must show a pending and an answered report")
 
 
 def open_visual_scene(page, scene: str) -> None:

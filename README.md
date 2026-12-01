@@ -676,7 +676,7 @@ COMMIT;
 - После успешного `POST`/`PUT`/`DELETE` кеш для соответствующего тега `domain:entity` инвалидируется.
 - Ограничение подхода: кеш живёт только в памяти процесса и полностью сбрасывается при рестарте сервера.
 
-**135 инструментов** по 16 группам:
+**136 инструментов** по 16 группам:
 
 | Группа | Инструменты | Кол-во |
 |--------|-------------|--------|
@@ -694,7 +694,7 @@ COMMIT;
 | Operations | `get_clinics`, `get_clinic_by_id`, `get_timesheets`, `get_timesheet_by_id`, `get_timesheet_types`, `create_timesheet`, `update_timesheet`, `delete_timesheet`, `get_properties`, `get_anonymous_clients`, `send_message_to_all`, `send_message_to_users`, `send_message_to_roles`, `get_message_reports` | 14 |
 | Schedule | `get_doctor_free_slots` | 1 |
 | Report AI | `get_report_ai_prompt_helper`, `create_report_ai_job`, `get_report_ai_job`, `confirm_report_ai_job_candidate`, `reject_report_ai_job_candidate`, `get_report_ai_job_data`, `start_report_export`, `get_report_export_download`, `get_report_ai_job_export`, `save_report_ai_job_as_report`, `rate_report_ai_job` | 11 |
-| Feedback | `report_problem` | 1 |
+| Feedback | `report_problem`, `get_my_feedback` | 2 |
 | Доступ | `whoami` | 1 |
 
 Статус и дата смерти пациента меняются через `change_pet_status` с правом `pets.write`: сначала сотрудник подтверждает пациента и владельца для preview, затем сверяет показанные данные и явно подтверждает запись вторым вызовом с одноразовым токеном. Доступны только `alive → dead` с датой смерти и исправление даты у `dead`; будущая дата запрещена по часовой зоне клиники. `update_pet(status=...)` отклоняет непустой статус и направляет к защищённому инструменту.

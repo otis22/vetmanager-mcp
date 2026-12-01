@@ -17,7 +17,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from fastmcp.exceptions import ToolError
-from sqlalchemy import case, delete, func, select
+from sqlalchemy import case, delete, func, select, update
 
 from agent_feedback_service import (
     KB_AGENT_STATUSES,
@@ -496,6 +496,22 @@ async def _resolve_report(args: argparse.Namespace) -> None:
         report.status = FEEDBACK_STATUS_LINKED
         await session.commit()
         print(f"report #{report.id} linked known_issue #{issue.id} status={issue.status}")
+
+
+async def _reply_to_report(args: argparse.Namespace) -> None:
+    try:
+        reply = sanitize_text(Path(args.reply_file).read_text(encoding="utf-8"), limit=2000, required=True)
+    except (OSError, UnicodeError, ToolError):
+        raise SystemExit("Unable to read or sanitize feedback reply.") from None
+    report = AgentFeedbackReport
+    async with get_session_factory()() as session:
+        result = await session.execute(update(report).where(
+            report.id == args.report_id, report.account_id.is_not(None),
+        ).values(reply=reply))
+        if result.rowcount != 1:
+            raise SystemExit("No feedback report with an owner.")
+        await session.commit()
+    print("Feedback reply saved.")
 
 
 async def _export(args: argparse.Namespace) -> None:
@@ -1031,6 +1047,11 @@ def _build_parser() -> argparse.ArgumentParser:
     resolve.add_argument("--public-summary", default=argparse.SUPPRESS)
     resolve.add_argument("--workaround", default=argparse.SUPPRESS)
     resolve.set_defaults(func=_resolve_report)
+
+    reply = sub.add_parser("reply-to-report", help="Save a private reply for the owner of a feedback report.")
+    reply.add_argument("report_id", type=int)
+    reply.add_argument("--reply-file", required=True)
+    reply.set_defaults(func=_reply_to_report)
 
     show = sub.add_parser(
         "show",

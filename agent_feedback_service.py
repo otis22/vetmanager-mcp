@@ -46,6 +46,58 @@ from storage_models import (
 )
 from tool_access_registry import TOOL_REQUIRED_SCOPES
 
+_OWN_FEEDBACK_PAGE_SIZE = 50
+_PUBLIC_FEEDBACK_STATUS = {
+    "grouped": "reviewing",
+    "triaged": "reviewing",
+    "linked": "reviewed",
+    "ignored": "reviewed",
+}
+
+
+def _own_feedback(account_id: int):
+    report = AgentFeedbackReport
+    owner = report.account_id == account_id if type(account_id) is int and account_id > 0 else false()
+    return select(report.id, report.created_at, report.status, report.summary,
+                  report.is_human_web_submission, report.reply).where(
+        owner,
+    )
+
+
+def _public_feedback(row) -> dict:
+    submitted = row.created_at
+    if submitted.tzinfo is None:
+        submitted = submitted.replace(tzinfo=timezone.utc)
+    subject = ("Жалоба из кабинета" if row.is_human_web_submission else
+               sanitize_text(row.summary, limit=120))
+    return {
+        "feedback_id": row.id,
+        "submitted_at": submitted.astimezone(timezone.utc).isoformat(),
+        "subject": subject,
+        "status": _PUBLIC_FEEDBACK_STATUS.get(row.status, "received"),
+        "reply": row.reply,
+    }
+
+
+async def list_owned_feedback(account_id: int, before_id: int | None = None) -> tuple[list[dict], int | None]:
+    statement = _own_feedback(account_id)
+    if before_id is not None:
+        statement = statement.where(AgentFeedbackReport.id < before_id)
+    statement = statement.order_by(AgentFeedbackReport.id.desc()).limit(_OWN_FEEDBACK_PAGE_SIZE + 1)
+    async with get_session_factory()() as session:
+        rows = (await session.execute(statement)).all()
+    visible = rows[:_OWN_FEEDBACK_PAGE_SIZE]
+    next_id = visible[-1].id if len(rows) > _OWN_FEEDBACK_PAGE_SIZE else None
+    return [_public_feedback(row) for row in visible], next_id
+
+
+async def read_owned_feedback(account_id: int, feedback_id: int) -> dict | None:
+    statement = _own_feedback(account_id).where(AgentFeedbackReport.id == feedback_id)
+    async with get_session_factory()() as session:
+        row = (await session.execute(statement)).one_or_none()
+    return _public_feedback(row) if row is not None else None
+
+
 REPORT_HINT = (
     'If this error is unclear or you suspect a Vetmanager MCP bug, call '
     'report_problem with related_tool="{tool_name}".'

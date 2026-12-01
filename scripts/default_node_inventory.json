@@ -640,8 +640,8 @@
     "sha256": "62c6f69f1c6c5c36ec6659cab8edb39f926b812cf536528267d580a5888b264c"
   },
   "tests/test_stage293_timestamp_field_guard.py": {
-    "count": 29,
-    "sha256": "b7cb4f7f80ecf4553ece8c423cc106cad5d9745afa386ed5bcac8f3e08670c5f"
+    "count": 30,
+    "sha256": "d4edf7b62e8f1ef2afa4c99c1cef61454e21515fb0bd17c4110ca0011a4935d1"
   },
   "tests/test_stage293_whole_day_date_ranges.py": {
     "count": 8,
@@ -1032,8 +1032,8 @@
     "sha256": "4b343e9f9104ed387f3c571474392b8a4b97891fd049ae2ba8fd55a1e133464c"
   },
   "tests/test_stage386_mcp_recovery.py": {
-    "count": 2,
-    "sha256": "7f019de1a08d9e84cdf22d1cc784180f51a5548f30eded5615bb84b2ad859fb4"
+    "count": 3,
+    "sha256": "5c1d5c8220f71a412864c166c9b7b3adc0e177d3c7b3c2947edc246c9c47aa6c"
   },
   "tests/test_stage387_tool_text.py": {
     "count": 3,
@@ -1465,7 +1465,7 @@
   },
   "tests/test_stage474_discharge_read.py": {
     "count": 25,
-    "sha256": "897c98ece0ca5eae585881943c69c162c7ce2de27d0dec3da88f182adb7eaa43"
+    "sha256": "5ba4efe85ad74637519c0f839e0e8ed0dab9d78d4dddf8ae564bd0277c1549c3"
   },
   "tests/test_stage475_pet_status.py": {
     "count": 23,
@@ -1538,6 +1538,14 @@
   "tests/test_stage498_laboratory_results.py": {
     "count": 15,
     "sha256": "939eed1641e7f125d170d8437bf5033a21172afc1c4ece2660b975e034f4716f"
+  },
+  "tests/test_stage504_medical_card_attachments.py": {
+    "count": 11,
+    "sha256": "c09aecb05471224378efa908e3d37f880cce2e87c69fbf7cba319befb33914cf"
+  },
+  "tests/test_stage507_feedback_replies.py": {
+    "count": 6,
+    "sha256": "51c8d9486a404b4b810064a36a672d064f73b088d5594dd83b1ef73d60bd1b6d"
   },
   "tests/test_stage87_post_migration.py": {
     "count": 8,
