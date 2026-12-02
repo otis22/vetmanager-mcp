@@ -92,10 +92,10 @@ def test_contract_guard_detects_each_missing_rule(path: Path, broken_part: str) 
 
 
 @pytest.mark.parametrize("path", FILES)
-@pytest.mark.parametrize("old_slug", ("gpt-5.6-sol", "gpt-6-luna", "gpt-6-astra"))
-def test_contract_guard_detects_old_slug(path: Path, old_slug: str) -> None:
+def test_contract_guard_detects_old_slug(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
-    assert "устаревший идентификатор Codex" in check_contract(f"{text}\n{old_slug}\n")
+    for old_slug in ("gpt-5.6-sol", "gpt-6-luna", "gpt-6-astra"):
+        assert "устаревший идентификатор Codex" in check_contract(f"{text}\n{old_slug}\n")
 
 
 @pytest.mark.parametrize("path", FILES)
