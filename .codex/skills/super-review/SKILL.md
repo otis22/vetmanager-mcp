@@ -23,7 +23,7 @@ Aggregate candidates across roles: deduplicate, verify line references, reject s
 
 ## Model and runtime contract
 
-- Stage executor: `gpt-6.2-sol`. Spark scout: `gpt-6-luna`, candidate-only. Strong reviewers: `gpt-6-astra` and Kimi K3, launched in parallel after Spark. Codex CLI ≥ 0.155.
+- Stage executor: `gpt-6.2-sol`. Spark scout: `gpt-6.2-sol` with `model_reasoning_effort=low`, candidate-only. Strong reviewers: `gpt-6.2-astra` and Kimi K3, launched in parallel after Spark. Codex CLI ≥ 0.155.
 - Spark uses `codex exec` with `-s danger-full-access`; its narrow review-only prompt names the object (PRD, uncommitted or committed diff), severity, JSON format, and prohibits file edits and write commands. Require `files_read`; `[]` without actual file reads is invalid. Validate important findings independently. Maximum 3 pre-gate Spark runs; if spent, record rationale before repeating the strong pair without a fourth pre-gate Spark run.
 - Astra uses `codex exec` with `-s danger-full-access`, `--output-schema` and `-o` to preserve plain JSON. Validate it with `scripts/validate_review_result.py --plain`. Preserve prompt, result, stderr and metadata: model, object, reviewed SHA for diff, CLI version, start/end, process exit and validator exit.
 - Kimi K3 uses `scripts/run_kimi_review.py`: `--file` for PRD/Architecture Critique, `--working-diff` before freeze, `--range` for committed diff, `--attempt N/3`; evidence stays outside the checkout. The runner accepts exactly one nonempty assistant JSON without tool calls and validates it with `scripts/validate_review_result.py --plain`. Record metadata/stream path, `cli_exit`, `outcome`, `validator_exit`, `model`, `len(result)` in `AssumptionLog.md`.

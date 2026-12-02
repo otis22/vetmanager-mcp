@@ -27,8 +27,8 @@ def check_visual_contract(text: str) -> list[str]:
     return [part for part in VISUAL_REQUIRED if part not in block]
 REQUIRED = (
     "gpt-6.2-sol",
-    "gpt-6-luna",
-    "gpt-6-astra",
+    "model_reasoning_effort=low",
+    "gpt-6.2-astra",
     "одновременно",
     "дождаться обоих",
     "если он исчерпан, повтор сильной пары допускается с записанным rationale без четвёртого Spark",
@@ -44,7 +44,7 @@ REQUIRED = (
     "Перед передачей PNG удалить PII, токены, идентификаторы сессий и данные клиник; подтверждение очистки включить в metadata.",
     "Без валидного визуального вердикта Astra гейт blocked.",
     "Codex CLI ≥ 0.155",
-    "Если после исчерпания бюджетов сильного ревью в код внесена любая правка, проверить её Spark (`gpt-6-luna` как отдельный scout) и тестами",
+    "Если после исчерпания бюджетов сильного ревью в код внесена любая правка, проверить её Spark (`gpt-6.2-sol` с `model_reasoning_effort=low` как отдельный scout) и тестами",
     "push разрешён при закрытых critical/high и валидных verdict обоих ревьюеров. Это не замена неуспешному сильному гейту без валидного verdict.",
 )
 
@@ -52,8 +52,8 @@ REQUIRED = (
 def check_contract(text: str) -> list[str]:
     block = text.split(START, 1)[1].split(END, 1)[0] if START in text and END in text else ""
     missing = [part for part in REQUIRED if part not in block]
-    if re.search(r"gpt-5\.6(?:-[a-z]+)?", text):
-        missing.append("старый слаг gpt-5.6")
+    if re.search(r"gpt-5\.6(?:-[a-z]+)?|\bgpt-6-(?:luna|astra)\b", text):
+        missing.append("устаревший идентификатор Codex")
     return missing
 
 
@@ -92,9 +92,10 @@ def test_contract_guard_detects_each_missing_rule(path: Path, broken_part: str) 
 
 
 @pytest.mark.parametrize("path", FILES)
-def test_contract_guard_detects_old_slug(path: Path) -> None:
+@pytest.mark.parametrize("old_slug", ("gpt-5.6-sol", "gpt-6-luna", "gpt-6-astra"))
+def test_contract_guard_detects_old_slug(path: Path, old_slug: str) -> None:
     text = path.read_text(encoding="utf-8")
-    assert "старый слаг gpt-5.6" in check_contract(text + "\ngpt-5.6-sol\n")
+    assert "устаревший идентификатор Codex" in check_contract(f"{text}\n{old_slug}\n")
 
 
 @pytest.mark.parametrize("path", FILES)
