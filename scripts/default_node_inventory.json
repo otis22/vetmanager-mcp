@@ -1543,6 +1543,10 @@
     "count": 11,
     "sha256": "c09aecb05471224378efa908e3d37f880cce2e87c69fbf7cba319befb33914cf"
   },
+  "tests/test_stage505_discharge_completeness.py": {
+    "count": 22,
+    "sha256": "f3dddaa465198b6f179a4414d584e5696f040e8117f402afe685db8921194cef"
+  },
   "tests/test_stage507_feedback_replies.py": {
     "count": 6,
     "sha256": "51c8d9486a404b4b810064a36a672d064f73b088d5594dd83b1ef73d60bd1b6d"
