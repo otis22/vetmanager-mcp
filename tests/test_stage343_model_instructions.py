@@ -25,9 +25,11 @@ VISUAL_REQUIRED = (
 def check_visual_contract(text: str) -> list[str]:
     block = text.split(VISUAL_START, 1)[1].split(VISUAL_END, 1)[0] if VISUAL_START in text and VISUAL_END in text else ""
     return [part for part in VISUAL_REQUIRED if part not in block]
+EXECUTOR_ROLE = "исполнитель этапа Codex `gpt-6.2-sol`"
+SPARK_ROLE = "Spark/scout `gpt-6.2-sol` с `model_reasoning_effort=low` (candidate-only)"
 REQUIRED = (
-    "gpt-6.2-sol",
-    "model_reasoning_effort=low",
+    EXECUTOR_ROLE,
+    SPARK_ROLE,
     "gpt-6.2-astra",
     "одновременно",
     "дождаться обоих",
@@ -102,6 +104,8 @@ def test_contract_guard_detects_old_slug(path: Path) -> None:
 @pytest.mark.parametrize(
     ("old", "replacement"),
     [
+        (EXECUTOR_ROLE, EXECUTOR_ROLE.replace("gpt-6.2-sol", "gpt-6.2-astra")),
+        (SPARK_ROLE, SPARK_ROLE.replace("=low", "=high")),
         ("У Astra и Kimi отдельные бюджеты: 2 валидных запуска на каждый гейт у каждого и не более 3 infrastructure attempts у каждого.", "У Astra и Kimi общий бюджет: 2 валидных запуска и 3 infrastructure attempts."),
         ("Если любая сторона не дала валидного ответа после трёх неуспешных попыток, гейт blocked и push запрещён.", "Если любая сторона не дала ответа, push разрешён после записи rationale."),
         ("Перед передачей PNG удалить PII, токены, идентификаторы сессий и данные клиник; подтверждение очистки включить в metadata.", "Снимки можно передавать без очистки."),
