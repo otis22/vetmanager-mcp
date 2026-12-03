@@ -53,7 +53,8 @@ fingerprint #179 и known issue #58 (`PREVIEW_FAILED`). Для другого in
   Ревью выполнено замещающими `gpt-6-sol`/`gpt-6-astra`: модели 6.2
   недоступны аккаунту, Kimi — до 06.12. Push ждёт решения владельца.
   Живой сценарий требует `TEST_DOMAIN`/`TEST_API_KEY`, известная
-  проблема — production DB.
+  проблема — production DB. Следующий шаг вне этапа: исключение для
+  `NEEDS_CLARIFICATION` в подсказке `report_ai_prompt_helper` об оценке 1.
 
 ## Этап 503. Классификация ответов Report AI — `supervisor_pending`
 
