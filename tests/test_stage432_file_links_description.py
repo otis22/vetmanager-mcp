@@ -17,7 +17,6 @@ async def test_medical_card_and_pet_profile_descriptions_explain_file_links():
         "get_medical_cards",
         "get_medical_cards_by_date",
         "get_medical_cards_by_client_id",
-        "get_medical_card_by_id",
         "get_pet_profile",
     )
     for name in names:
@@ -36,6 +35,9 @@ async def test_medical_card_and_pet_profile_descriptions_explain_file_links():
     assert "Fetch one medical card / clinical record by ID" in by_id
     assert "exact record identifier" in by_id
     assert "Domain synonyms: медкарта" in by_id
+    for guidance in ("attachments lists recognized", "over HTTPS", "trusted by the client",
+                     "which files opened and which failed", "Keep file URLs out of feedback"):
+        assert guidance in by_id
 
 
 @pytest.mark.asyncio

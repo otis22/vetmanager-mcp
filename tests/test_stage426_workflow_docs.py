@@ -11,12 +11,12 @@ DOCUMENTS = (
     "docs/stage-workflow-template.md",
     ".codex/skills/super-review/SKILL.md",
 )
-RETIRED = ("/codex rescue", "gpt-5.6-", "-s read-only", "### 9. Codex review")
+RETIRED = ("/codex rescue", "gpt-5.6-", "gpt-6-luna", "gpt-6-astra", "-s read-only", "### 9. Codex review")
 PUSH_MAIN = re.compile(r"\bgit\s+push\b[^\n`]*(?:\bmain\b|HEAD:main)")
 REQUIRED = (
     "gpt-6.2-sol",
-    "gpt-6-luna",
-    "gpt-6-astra",
+    "model_reasoning_effort=low",
+    "gpt-6.2-astra",
     "Kimi K3",
     "scripts/run_kimi_review.py",
     "scripts/validate_review_result.py",

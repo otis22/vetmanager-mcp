@@ -172,14 +172,13 @@ async def test_ignored_upstream_patient_filter_cannot_expose_other_patient(monke
     assert result["medical_cards"]["complete"] is False
 
 
-def test_unread_attachment_and_unresolved_diagnosis_are_gaps():
+def test_unresolved_diagnosis_is_a_source_gap():
     card = {"id": 5, "patient_id": 7, "date_create": "2026-01-15",
             "description": '<a href="/attachment/123">file</a>',
             "diagnos": '[{"id":3,"type":1}]'}
     records, gaps = _select_period("medical_cards", [card], START, END, set())
     assert records[0]["id"] == 5
-    assert any("attachment" in gap for gap in gaps)
-    assert any("diagnosis" in gap for gap in gaps)
+    assert gaps == ["medical_cards:5:diagnosis_title_unresolved"]
 
 
 @pytest.mark.asyncio

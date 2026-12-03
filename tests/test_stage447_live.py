@@ -33,9 +33,13 @@ def test_stage447_tools_list_publishes_safe_s3_guidance(live_server_url, prepare
     assert listed.status_code == 200
     tools = {tool["name"]: tool["description"] for tool in _rpc(listed)["result"]["tools"]}
     names = ("get_medical_cards", "get_medical_cards_by_date",
-             "get_medical_cards_by_client_id", "get_medical_card_by_id", "get_pet_profile")
+             "get_medical_cards_by_client_id", "get_pet_profile")
     for name in names:
         assert "publicly accessible S3 link" in tools[name]
         assert "closed or expired link" in tools[name]
-    print("STAGE447_LIVE http=200 body=" + str({"tools_checked": len(names),
-          "conditional_s3": True, "private_url_warning": True}))
+    by_id = tools["get_medical_card_by_id"]
+    for guidance in ("attachments lists recognized", "over HTTPS", "trusted by the client",
+                     "Keep file URLs out of feedback"):
+        assert guidance in by_id
+    print("STAGE447_LIVE http=200 body=" + str({"tools_checked": len(names) + 1,
+          "conditional_s3": True, "private_url_warning": True, "attachment_inventory": True}))

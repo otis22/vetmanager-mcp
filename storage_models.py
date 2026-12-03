@@ -746,6 +746,7 @@ class AgentFeedbackReport(Base):
     details: Mapped[str] = mapped_column(Text, nullable=False)
     suggested_fix: Mapped[str | None] = mapped_column(Text, nullable=True)
     reproduce: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reply: Mapped[str | None] = mapped_column(Text, nullable=True)
     error_fingerprint_hash: Mapped[str | None] = mapped_column(String(96), nullable=True, index=True)
     known_issue_id: Mapped[int | None] = mapped_column(ForeignKey("known_issues.id"), nullable=True)
     duplicate_of_id: Mapped[int | None] = mapped_column(

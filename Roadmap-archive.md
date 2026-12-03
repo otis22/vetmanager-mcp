@@ -11029,3 +11029,94 @@ gates; committed-diff review пропускает только блокеры р
 - 483.1 Красный oracle и адресные проверки выполнены; прежнее ожидание
   ответа ВМ заменено решением владельца этапа 485. — `done`
 
+## Этап 489. Расследование `get_invoices` errors без traceback — `done`
+
+Во время мониторинга 474 найдены две записи `Error calling tool 'get_invoices'`
+без traceback. Деградация workers и связь с релизом не доказаны. Сначала
+сопоставить runtime/nginx/audit и получить безопасный error class, correlation
+ID и форму параметров. Исправления, retry и изменение таймаутов до установления
+причины запрещены. [PRD](PRD/этап-489-расследование-get-invoices-errors.md).
+
+- 489.1 Сопоставить обе записи с runtime трёх workers, nginx и audit; источник
+  и класс не определяются существующими полями, подготовить отдельный
+  privacy-safe diagnostics PRD. — `done` 21.11.2026
+
+## Этап 487. Scheduled Claude: диагностика доступности коннектора (#180) — `stop`
+
+По переданной клиентом проверке 12.11 scheduled-запуск в 08:06:40 UTC не дал
+запросов `Claude-User` в nginx и завершился без данных. Ручной запуск той же
+задачи в 08:32:48 UTC дал такие запросы и данные клиники. Это подтверждает, что
+scheduled-запуск не дошёл до MCP, а ручной дошёл; более конкретный внутренний
+механизм Anthropic не установлен. Серверная диагностика и implementation не
+требуются: runtime, таймауты, токены и retry не меняем. Workaround — ручной
+`Run now` или ручное сообщение; повторную проблему эскалировать в Anthropic с
+временами запусков. Отдельный timeout `get_medical_cards_by_date` не закрыт и
+не относится к этому выводу. #139 с другими транспортными признаками не
+привязываем к этому результату.
+
+- 487.1 Клиент сопоставил scheduled и ручной запуск. Решение владельца
+  30.11.2026: этап закрыт со статусом `stop`, дальнейших работ по этому
+  обращению на стороне Vetmanager MCP нет. — `stop` 30.11.2026
+
+## Этап 488. Report AI: semantic guardrails и классификация услуг (#307/#329) — `done`
+
+Документный этап для prompt helper и связанных инструкций, а не универсальный
+классификатор номенклатуры и не исправление upstream. В #307 recognized-структура
+посчитала медкарты вместо уникальных дней; в #329 агрегат потребовал
+классификации реальной номенклатуры клиники.
+[PRD](PRD/этап-488-report-ai-semantic-guardrails.md).
+
+- 488.1 До сохранения или выдачи ответа проверять соответствие recognized-метрики
+  запросу. Для уникальных дней требовать явного подтверждения distinct по дате;
+  при несоответствии не выдавать количество карт как ответ, а использовать
+  проверенный direct-read fallback либо обозначить ограничение. — `done` 21.11.2026
+- 488.2 Задокументировать порядок для приёмов, операций и койко-дней: прочитать
+  реальную номенклатуру, показать критерии и исключения, неоднозначную
+  классификацию уточнить у клиники. Не относить анестезию и расходники к
+  операциям и не заменять койко-дни числом медкарт. — `done` 21.11.2026
+
+## Этап 486. Проверяемый live harness stage361 — `done`
+
+[PRD](PRD/этап-486-live-harness-stage361.md). Test-only усиление после controlled
+probe, без вывода raw description/PII и без изменений production runtime.
+
+- 486.1 Offline red/green guards и harness. — `done` 21.11.2026
+- 486.2 Strong review, focused devtr6, свежий strict real aggregate, commit и
+  committed-diff review. — `done` 21.11.2026
+  Focused stage361 passed, real aggregate 147/147, восемь свежих групп,
+  cleanup 0; оба committed-diff reviewer дали валидные verdict на полном diff.
+  Их блокирующие замечания закрыты адресными guards, real aggregate и Spark
+  scout после исчерпания strong-бюджета; evidence — AssumptionLog.
+
+## Этап 485. Постоянный upstream contract повторного Report AI intent — `done`
+
+Решение владельца 20.11 заменило временное исключение: ВМ может вернуть
+matched старый отчёт с иной recognized structure; MCP принимает его и отдаёт
+читаемые данные. [PRD](PRD/этап-485-постоянный-upstream-contract-report-ai.md).
+Старые красные JUnit сохраняются как историческое evidence. Stage 420 и 422
+используют общий helper. По новому решению владельца после восстановления
+сети группы 422, export и workers повторены последовательно и прошли; причина
+прежних отказов вероятно сетевая/нагрузочная, но не доказана однозначно.
+
+- 485.1 Обновить live oracle и offline guards, удалить временное aggregate
+  исключение, синхронизировать inventory и evidence. — `done` 20.11.2026
+- 485.2 Focused/owning/fast/default, сильное ревью, адресные real группы и
+  strict aggregate; commit/push только при полностью зелёных gates. — `done` 20.11.2026
+  Focused 64 passed, fast 3671 passed, default 5103 passed; real aggregate
+  140/140, cleanup 0, без skips. Evidence — AssumptionLog.
+
+## Этап 484. Пригодность existing_report_matched на стороне MCP — `done`
+
+[PRD](PRD/этап-484-пригодность-existing-report-match.md). Решение владельца
+20.11.2026 — вариант В, совместимый с постоянным контрактом 485: старый
+matched-отчёт с другой recognized structure и корректный пустой результат
+остаются успешными; fail-closed
+только на явной непригодности чтения данных или ссылки. Выбор upstream-кандидата
+остаётся вопросом ВМ.
+
+- 484.1 Контракт/runtime, guards и PRD согласованы с решением владельца.
+  На base 486: inventory 5140, owning 191, fast 3708, default 5140, live GET
+  корректного пустого match успешен; real aggregate 147/147, восемь групп,
+  cleanup 0, skips 0. Commit `b50ce6c7` прошёл committed-diff review Spark,
+  Astra и Kimi без findings и отправлен в `origin/dev/stage-484-match-suitability`.
+  PR/merge/deploy — куратор. — `done` 21.11.2026

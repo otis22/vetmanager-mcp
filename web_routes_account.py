@@ -283,7 +283,7 @@ def register_account_routes(
                 request, account_id, status_code=403, feedback_error="Не удалось отправить жалобу. Обновите страницу и попробуйте снова.",
             )
         try:
-            await create_account_human_feedback_report(
+            saved = await create_account_human_feedback_report(
                 account_id=account_id,
                 asked=form.get("asked", ""),
                 received=form.get("received", ""),
@@ -294,7 +294,7 @@ def register_account_routes(
                 request, account_id, status_code=400, feedback_error="Не удалось отправить жалобу. Проверьте поля и попробуйте позже.",
             )
         return await render_account_dashboard_response(
-            request, account_id, feedback_success="Жалоба отправлена в очередь разбора.",
+            request, account_id, feedback_success=f"Жалоба отправлена. Номер обращения {saved['feedback_id']}.",
         )
 
     @observed_route(mcp, "/account/integration", methods=["POST"], include_in_schema=False)

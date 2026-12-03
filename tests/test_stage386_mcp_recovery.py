@@ -4,6 +4,8 @@ import asyncio
 import json
 
 import fakeredis
+from fastmcp import FastMCP
+import httpx
 import pytest
 
 from mcp_transport_observation import MCPTransportObservationMiddleware
@@ -73,6 +75,44 @@ async def test_transport_reasons_are_bounded_and_shared(monkeypatch):
     assert "secret-session-id" not in rendered
     assert not any("mcp_transport_rejections_total" in field
                    for field in redis_client.hgetall(COUNTERS_KEY))
+
+
+@pytest.mark.asyncio
+async def test_sdk_400_responses_have_distinct_bounded_reasons(monkeypatch):
+    backend = RedisMetricCounters(fakeredis.FakeRedis(decode_responses=True))
+    monkeypatch.setattr(service_metrics.shared_metric_counters, "get_backend", lambda: backend)
+    app = FastMCP("transport observation test").http_app(
+        path="/mcp", transport="streamable-http", json_response=True,
+    )
+    transport = httpx.ASGITransport(app=MCPTransportObservationMiddleware(app))
+    headers = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver",
+                                     headers=headers) as client:
+            initialized = await client.post("/mcp", json={
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {"protocolVersion": "2025-03-26", "capabilities": {},
+                           "clientInfo": {"name": "test", "version": "1"}},
+            })
+            assert initialized.status_code == 200
+            malformed = await client.post("/mcp", content="{")
+            invalid = await client.post("/mcp", json={"jsonrpc": "2.0", "id": 2})
+            unsupported = await client.post("/mcp", headers={
+                "Mcp-Session-Id": initialized.headers["mcp-session-id"],
+                "MCP-Protocol-Version": "synthetic-private-header",
+            }, json={"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
+
+    assert [response.status_code for response in (malformed, invalid, unsupported)] == [400] * 3
+    assert [response.json()["error"]["code"] for response in (malformed, invalid, unsupported)
+            ] == [-32700, -32602, -32600]
+    assert "synthetic-private-header" in unsupported.json()["error"]["message"]
+    assert await wait_pending()
+    assert backend.snapshot()["mcp_transport_rejections_total"] == {
+        "400|json_parse": 1,
+        "400|invalid_envelope": 1,
+        "400|unsupported_protocol_version": 1,
+    }
+    assert "synthetic-private-header" not in service_metrics.render_prometheus_metrics()
 
 
 @pytest.mark.asyncio
