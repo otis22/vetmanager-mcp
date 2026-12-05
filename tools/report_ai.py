@@ -1638,7 +1638,7 @@ def _tool_error_from_vm(exc: VetmanagerError, *, create_not_sent: bool = False) 
         )
     if (isinstance(exc, AuthError) and exc.status_code == 403
             and exc.error_code in (None, "FORBIDDEN")
-            and getattr(exc, "observed_error_code", None) in (None, "FORBIDDEN")):
+            and getattr(exc, "observed_error_code", None) in (None, "FORBIDDEN", "NO_ACCESS")):
         return reportable_error(
             "Report AI request failed (FORBIDDEN). "
             "Check access to Report AI with the clinic administrator."
@@ -1973,7 +1973,9 @@ def _export_subject(credentials) -> tuple[str, int]:
     )
 
 
-def _uncertain_create_error(client: VetmanagerClient, *, code: str) -> VetmanagerError:
+def _uncertain_create_error(
+    client: VetmanagerClient, *, code: str, observed_upstream_code: str | None = None,
+) -> VetmanagerError:
     correlation = client.last_outbound_correlation_id
     status = client.last_response_status_code
     failure_class = code.removeprefix("REPORT_AI_CREATE_").lower()
@@ -1985,7 +1987,9 @@ def _uncertain_create_error(client: VetmanagerClient, *, code: str) -> Vetmanage
                "status_code": status, "correlation_id": correlation},
     )
     _best_effort_observation("create_outcome_code", record_report_ai_outcome_code,
-                             operation="job", code=code, correlation_id=correlation,
+                             operation="job", code=observed_upstream_code or code,
+                             upstream_code=observed_upstream_code is not None,
+                             correlation_id=correlation,
                              account_id=getattr(get_current_runtime_credentials(), "account_id", None))
     error = VetmanagerError(
         f"Report AI creation outcome is uncertain (class {failure_class}; code {code}; "
@@ -2064,7 +2068,14 @@ async def _call_vm(
             elif exc.status_code is None:
                 code = "REPORT_AI_CREATE_NETWORK_UNKNOWN"
             if code:
-                raise _uncertain_create_error(client, code=code) from None
+                observed_upstream_code = (
+                    exc.error_code
+                    if code == "REPORT_AI_CREATE_HTTP_5XX" and exc.error_code == "INTERNAL_ERROR"
+                    else None
+                )
+                raise _uncertain_create_error(
+                    client, code=code, observed_upstream_code=observed_upstream_code,
+                ) from None
         operation = "reject" if path.endswith("/reject") else "job"
         credentials = get_current_runtime_credentials()
         job_match = re.match(r"^/rest/api/report-ai-job/([1-9][0-9]*)(?:/|$)", path)
