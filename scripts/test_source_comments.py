@@ -76,6 +76,18 @@ class SourceCommentsTest(unittest.TestCase):
                 path = Path(path.removeprefix("folded/").removeprefix("expr/"))
                 self.assertEqual(sum(not item.keep for item in comments(path, data)), expected)
 
+    def test_release_review_language_edges(self):
+        samples = {
+            "system-python": b'#!/usr/bin/python3\n# explanation\n',
+            ".github/actions/example/action.yml": b"runs: {using: composite, steps: [{shell: bash, run: 'echo ok # explanation'}]}\n",
+            "Dockerfile.cmd": b'FROM alpine\nCMD echo ok # explanation\n',
+            "Dockerfile.entrypoint": b'FROM alpine\nENTRYPOINT echo ok # explanation\n',
+            "noqa.py": b'x = 1  # noqa: EXPLANATION123\n',
+        }
+        for path, data in samples.items():
+            with self.subTest(path=path):
+                self.assertEqual(sum(not item.keep for item in comments(Path(path),data)),1)
+
     def test_malformed_source_is_rejected(self):
         with self.assertRaises(ValueError):
             list(comments(Path("script.sh"), b'if true; then\n'))

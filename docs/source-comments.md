@@ -2,13 +2,13 @@
 
 Обязательный check `Source comments / Tracked source` сканирует отслеживаемые Python, Bash, Dockerfile, YAML, TOML, Mako и конфигурационные файлы проекта. Проверка отклоняет комментарий и сообщает путь и строку. В кавычечных и сворачиваемых блоках `run` она может указать заголовок блока или первое совпадение текста. Markdown, JSON, `uv.lock`, YAML-артефакты и снимки Playwright относятся к данным и документации. Git hook, `.env.*`, `.coveragerc`, `.gitignore`, `.dockerignore` и `requirements/*.txt` входят в проверку.
 
-В Python сохраняют строки документации, включая публикуемые MCP описания. Отсутствие описания и обязательных подсказок проверяет `tests/test_tools_list_schema.py`. Строки, YAML block scalar с данными, Docker `COPY` heredoc и Bash heredoc с текстовыми данными сохраняются. Исполняемые Bash-блоки GitHub Actions, `RUN` и узнаваемые исполняемые шаблоны проверяются по синтаксису вложенного языка. Для рабочих процессов используются Bash и `sh`; динамический или Windows runner требует отдельного решения по языку до добавления.
+В Python сохраняют строки документации, включая публикуемые MCP описания. Отсутствие описания и обязательных подсказок проверяет `tests/test_tools_list_schema.py`. Строки, YAML block scalar с данными, Docker `COPY` heredoc и Bash heredoc с текстовыми данными сохраняются. Исполняемые Bash-блоки workflow и composite actions, shell-формы Docker `RUN`, `CMD`, `ENTRYPOINT` и узнаваемые исполняемые шаблоны проверяются по синтаксису вложенного языка. Для рабочих процессов используются Bash и `sh`; динамический или Windows runner требует отдельного решения по языку до добавления.
 
 | Где | Допустимая директива |
 | --- | --- |
 | Первая строка скрипта | `#!/usr/bin/env python3`, `#!/usr/bin/env bash`, `#!/bin/sh` |
 | Первая или вторая строка Python | `# coding: utf-8` |
-| Python | `# noqa: F401`, `# type: ignore[arg-type]`, `# pragma: no cover`, `# pragma: no branch` |
+| Python | `# noqa` с кодами `A003`, `D401`, `E402`, `F401`, `N802`; `# type: ignore[arg-type]`, `# pragma: no cover`, `# pragma: no branch` |
 | Bash | `# shellcheck disable=SC2086`, другие коды `SC` в форме проверки |
 | Начало Dockerfile | `# syntax=docker/dockerfile:1` и директивы `escape` и `check` |
 

@@ -4,6 +4,7 @@
 import argparse
 import bisect
 import io
+import json
 import re
 import subprocess
 import tokenize
@@ -19,10 +20,11 @@ import tree_sitter_bash
 import yaml
 
 
-SHEBANG = re.compile(rb"#!/(?:usr/bin/env (?:python3|bash)|bin/(?:bash|sh))$")
+SHEBANG = re.compile(rb"#![ \t]*(?:/usr/bin/env[ \t]+|/(?:bin|usr/bin|usr/local/bin)/)(python(?:3(?:\.\d+)?)?|bash|sh)$")
+NOQA_CODES = rb"(?:A003|D401|E402|F401|N802)"
 CODING = re.compile(rb"#[ \t]*coding[:=][ \t]*(?i:utf-8|utf8)")
 PYTHON_DIRECTIVES = (
-    re.compile(rb"# noqa: [A-Z]+[0-9]+(?:,[ \t]*[A-Z]+[0-9]+)*"),
+    re.compile(rb"# noqa: " + NOQA_CODES + rb"(?:,[ \t]*" + NOQA_CODES + rb")*"),
     re.compile(rb"# type: ignore(?:\[[\w-]+(?:,[ \t]*[\w-]+)*\])?"),
     re.compile(rb"# pragma: no (?:cover|branch)"),
 )
@@ -131,7 +133,11 @@ def shell_default(mapping: dict):
 def yaml_actions_comments(source: bytes):
     offsets = line_offsets(source)
     document = yaml_mapping(yaml.compose(source))
-    for job_node in yaml_mapping(document.get("jobs")).values():
+    jobs = list(yaml_mapping(document.get("jobs")).values())
+    composite = yaml_mapping(document.get("runs"))
+    if getattr(composite.get("using"), "value", None) == "composite":
+        jobs.append(document["runs"])
+    for job_node in jobs:
         job = yaml_mapping(job_node)
         runner = getattr(job.get("runs-on"), "value", "")
         steps = job.get("steps")
@@ -210,6 +216,7 @@ def tree_comments(source: bytes, kind: str, actions: bool):
         raise ValueError(f"{kind} parser rejected source")
     next_directive = 0
     docker_directives = set()
+    docker_shell = "sh"
     for node in nodes(root):
         if node.type == "comment":
             row = node.start_point.row
@@ -221,10 +228,21 @@ def tree_comments(source: bytes, kind: str, actions: bool):
                     next_directive += 1
                     keep = node.text.rstrip()
             yield Comment(node.start_byte, node.end_byte, keep)
-        if kind == "dockerfile" and node.type == "shell_command" and node.parent.type == "run_instruction":
+        if kind == "dockerfile" and node.type == "from_instruction":
+            docker_shell = "sh"
+        if kind == "dockerfile" and node.type == "shell_instruction":
+            command = json.loads(node.text.split(maxsplit=1)[1])
+            docker_shell = Path(command[0]).name
+        if (kind == "dockerfile" and node.type == "shell_command"
+                and node.parent.type in {"run_instruction", "cmd_instruction", "entrypoint_instruction"}):
             marker = next((child for child in nodes(node) if child.type == "heredoc_marker"), None)
             start, end = node.start_byte, node.end_byte
-            parse = bash_comments
+            if docker_shell in {"bash", "sh"}:
+                parse = bash_comments
+            elif docker_shell in {"python", "python3"}:
+                parse = python_comments
+            else:
+                raise ValueError("unsupported Dockerfile shell")
             if marker is not None:
                 block = node.next_named_sibling
                 if block is None or block.type != "heredoc_block":
@@ -310,14 +328,16 @@ def comments(path: Path, source: bytes):
     kind = kind_for_path(path)
     if kind is None:
         first_line = source.split(b"\n", 1)[0]
-        if SHEBANG.fullmatch(first_line):
-            kind = "python" if b"python3" in first_line else "bash"
+        if match := SHEBANG.fullmatch(first_line):
+            kind = "python" if match[1].startswith(b"python") else "bash"
+        elif first_line.startswith(b"#!"):
+            raise ValueError("unsupported executable source interpreter")
     if kind == "python":
         yield from python_comments(source)
     elif kind == "bash":
         yield from bash_comments(source)
     elif kind in PARSERS:
-        yield from tree_comments(source, kind, path.parts[:2] == (".github", "workflows"))
+        yield from tree_comments(source, kind, path.parts[:2] in {(".github", "workflows"), (".github", "actions")})
     elif kind == "mako":
         yield from mako_comments(source, path.name.endswith(".py.mako"))
     elif kind is not None:
