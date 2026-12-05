@@ -624,8 +624,8 @@
     "sha256": "01aa2bec292e6c8c4a8cea379191a2671cdb0805d49c7f6d2e8797d0e3761d03"
   },
   "tests/test_stage289_smoke_names_the_failure.py": {
-    "count": 10,
-    "sha256": "2201676f6a2c04c1a2c62f9def726aa739ad700994c6d818d3ac28f1f1ee4fa5"
+    "count": 15,
+    "sha256": "1cb81523afcba7d1e74dde2fc6fde69dd7b61d1fdec42b783b742d8e14b6547f"
   },
   "tests/test_stage290_pet_name_is_not_pii.py": {
     "count": 26,
@@ -1600,8 +1600,8 @@
     "sha256": "05c604b6f2c65a507c19abf72a3563f6f6516fa7c6a11c05ebbb7b418aa35791"
   },
   "tests/test_tools_list_schema.py": {
-    "count": 37,
-    "sha256": "ed156e76d67dbf71ec92fd1d508771cb220cfb91858ebfbb030adebe8ab04e23"
+    "count": 40,
+    "sha256": "b2627f1f6b219dff41b97d5b3b068b3fd9a38df03f12698dc5e88c60fbc12440"
   },
   "tests/test_user_privacy.py": {
     "count": 13,

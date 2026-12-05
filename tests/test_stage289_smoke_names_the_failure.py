@@ -91,6 +91,33 @@ class _Handler(BaseHTTPRequestHandler):
             })
             return
         if method == "tools/list":
+            if not self.headers.get("Authorization"):
+                item = {"type": "integer", "exclusiveMinimum": 0}
+                goods = {"type": "array", "minItems": 1, "maxItems": 20, "items": item}
+                if self.behaviour == "bad_catalogue_schema":
+                    goods["items"] = {"type": "string"}
+                if self.behaviour == "incompatible_catalogue_bounds":
+                    item["maximum"] = 1
+                result = {
+                    "tools": [{"name": "get_invoice_documents_by_period", "inputSchema": {
+                        "type": "object",
+                        "required": ["date_from", "date_to"],
+                        "properties": {
+                            "date_from": {"type": "string"},
+                            "date_to": {"type": "string"},
+                            "good_id": {"anyOf": [item, {"type": "null"}]},
+                            "good_ids": {"anyOf": [goods, {"type": "null"}]},
+                        },
+                    }}],
+                }
+                if self.behaviour == "incompatible_catalogue_root":
+                    result["tools"][0]["inputSchema"]["dependentRequired"] = {"good_id": ["good_ids"]}
+                if self.behaviour == "no_invoice_catalogue_tool":
+                    result["tools"] = []
+                if self.behaviour != "no_catalogue_version":
+                    result["_meta"] = {"vetmanager.ru/tool-catalog-version": "sha256:" + "a" * 64}
+                self._send(200, {"jsonrpc": "2.0", "id": request_id, "result": result})
+                return
             if self.behaviour == "unparsable":
                 body = b"<html>502 from a proxy that did not read the Accept header</html>"
                 self.send_response(200)
@@ -119,6 +146,11 @@ class _Handler(BaseHTTPRequestHandler):
             })
             return
         if method == "tools/call":
+            if self.behaviour in {"catalogue_ok", "bad_catalogue_schema", "no_catalogue_version", "no_invoice_catalogue_tool",
+                                  "incompatible_catalogue_bounds", "incompatible_catalogue_root"}:
+                assert self.headers.get("Authorization") == f"Bearer {TOKEN}"
+                self._send(200, {"jsonrpc": "2.0", "id": request_id, "result": {"isError": False}})
+                return
             if self.behaviour == "forbidden":
                 self._send(403, {"error": "Invalid authorization."})
                 return
@@ -234,3 +266,22 @@ def test_an_unparsable_body_still_names_step_status_and_request_id(monkeypatch, 
     assert "status=200" in err, f"код статуса потерян: {err!r}"
     assert REQUEST_ID in err, f"идентификатор запроса потерян: {err!r}"
     assert "html" not in err.lower(), "тело ответа не должно попадать в вывод"
+
+
+@pytest.mark.parametrize(("behaviour", "status", "reason"), [
+    ("catalogue_ok", 0, ""),
+    ("bad_catalogue_schema", 1, "invoice_catalogue_schema_mismatch"),
+    ("no_catalogue_version", 1, "catalogue_version_missing"),
+    ("no_invoice_catalogue_tool", 1, "invoice_catalogue_tool_missing"),
+    ("incompatible_catalogue_bounds", 1, "invoice_catalogue_schema_mismatch"),
+])
+def test_smoke_checks_invoice_schema_in_anonymous_discovery(
+    monkeypatch, stub_server, capsys, behaviour, status, reason,
+):
+    code, err = _run(monkeypatch, stub_server(behaviour), capsys)
+    assert code == status
+    assert reason in err
+    if behaviour == "incompatible_catalogue_bounds":
+        code, err = _run(monkeypatch, stub_server("incompatible_catalogue_root"), capsys)
+        assert code == status
+        assert reason in err

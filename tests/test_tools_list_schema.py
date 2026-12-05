@@ -467,3 +467,86 @@ class TestToolsListSchema:
         assert not violations, (
             f"These tools allow limit <= 0: {violations}"
         )
+
+
+@pytest.mark.asyncio
+async def test_public_catalogue_version_keeps_legacy_tool_list_and_changes_with_schema(monkeypatch):
+    import hashlib
+    import json
+
+    from fastmcp import Client, FastMCP
+
+    async with Client(mcp) as client:
+        first = await client.list_tools_mcp()
+        assert first.meta is not None
+        version = first.meta["vetmanager.ru/tool-catalog-version"]
+        assert re.fullmatch(r"sha256:[0-9a-f]{64}", version)
+        assert await client.list_tools() == first.tools
+        wire_catalogue = [tool.model_dump(mode="json", by_alias=True, exclude_none=True)
+                          for tool in sorted(first.tools, key=lambda tool: tool.name)]
+        canonical = json.dumps(wire_catalogue, sort_keys=True, separators=(",", ":"))
+        assert version == "sha256:" + hashlib.sha256(canonical.encode()).hexdigest()
+        original = FastMCP._list_tools_mcp
+
+        async def reversed_catalogue(server, request):
+            result = await original(server, request)
+            result.tools.reverse()
+            return result
+
+        monkeypatch.setattr(FastMCP, "_list_tools_mcp", reversed_catalogue)
+        reordered = await client.list_tools_mcp()
+        assert [tool.name for tool in reordered.tools] == [tool.name for tool in reversed(first.tools)]
+        assert reordered.meta == first.meta
+        invoice = next(tool for tool in await mcp.list_tools()
+                       if tool.name == "get_invoice_documents_by_period")
+        monkeypatch.setitem(invoice.parameters["properties"], "catalogue_test", {"type": "string"})
+        second = await client.list_tools_mcp()
+        assert [tool.name for tool in second.tools] == [tool.name for tool in reordered.tools]
+        assert second.meta["vetmanager.ru/tool-catalog-version"] != version
+
+
+@pytest.mark.asyncio
+async def test_catalogue_version_is_computed_after_scopes_filtering(monkeypatch):
+    import hashlib
+    import json
+
+    from fastmcp import Client
+    from fastmcp.server import dependencies
+    from starlette.requests import Request
+    import tool_scope_security
+
+    async def peek_scopes():
+        return ("clients.read",)
+
+    request = Request({"type": "http", "headers": []})
+    monkeypatch.setattr(dependencies, "get_http_request", lambda: request)
+    monkeypatch.setattr(tool_scope_security, "peek_runtime_scopes", peek_scopes)
+    invoice = next(tool for tool in mcp._local_provider._components.values()
+                   if tool.name == "get_invoice_documents_by_period")
+    async with Client(mcp) as client:
+        first = await client.list_tools_mcp()
+        assert "get_invoice_documents_by_period" not in {tool.name for tool in first.tools}
+        visible = [tool.model_dump(mode="json", by_alias=True, exclude_none=True)
+                   for tool in sorted(first.tools, key=lambda tool: tool.name)]
+        canonical = json.dumps(visible, sort_keys=True, separators=(",", ":"))
+        assert first.meta["vetmanager.ru/tool-catalog-version"] == "sha256:" + hashlib.sha256(canonical.encode()).hexdigest()
+        monkeypatch.setitem(invoice.parameters["properties"], "catalogue_test", {"type": "string"})
+        assert (await client.list_tools_mcp()).meta == first.meta
+
+
+@pytest.mark.asyncio
+async def test_registering_a_visible_tool_updates_catalogue_version():
+    from fastmcp import Client
+    from server import VetmanagerMCP
+
+    local = VetmanagerMCP("catalogue-test")
+    async with Client(local) as client:
+        empty = await client.list_tools_mcp()
+
+        @local.tool
+        def example() -> str:
+            return "public example"
+
+        registered = await client.list_tools_mcp()
+        assert [tool.name for tool in registered.tools] == ["example"]
+        assert registered.meta["vetmanager.ru/tool-catalog-version"] != empty.meta["vetmanager.ru/tool-catalog-version"]

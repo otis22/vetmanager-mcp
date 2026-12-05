@@ -158,106 +158,46 @@ fingerprint #179 и known issue #58 (`PREVIEW_FAILED`). Для другого in
   Выпуск с разовым исключением по полному real aggregate и часовым наблюдением.
   Исходная выборка и принятие обращения остаются предметом пострелизной проверки.
 
-## Этап 492. Воспроизводимые Python dependencies и security audit — `done`
+## Этап 512. Версия каталога инструментов MCP — `in_progress`
 
-23.11.2026: по handoff куратора production 492 выпущен и принят: 3/3 healthy
-workers, image/freeze parity, ручной audit и отдельный GitHub Production Python
-dependency audit успешны. Ниже сохранён предрелизный снимок и его тогдашние
-ограничения; четыре cryptography finding остаются входом этапа 493.
+[PRD](PRD/этап-512-версия-каталога.md).
 
-Checkout `dev/stage-492-dependencies`, base `e5d00f92`. Snapshot и
-candidate audit реализованы; после корректировки worker discovery fast
-(3799 passed), default (5233 passed, coverage 88%), PostgreSQL (8 passed),
-fingerprint gates и amd64 source builds прошли. Полный corrective Astra/Kimi
-review получен; последующие адресные fixes после исчерпания strong budget
-проверены Spark scout и тестами. Итоговый Spark committed review нашёл high:
-scheduled audit не сверял общий worker image ID с выпущенным image ID; красный
-regression показал ошибочный успех, после исправления focused/owning (21 passed),
-fast (3803 passed), default (5237 passed, coverage 88%) и PostgreSQL (8 passed)
-прошли, оба manifest complete. Новый несекретный expected image ID должен быть
-задан куратором после отдельного deploy; отсутствие или mismatch оставляет
-operational gate красным. **Code remediation gate** для reviewed
-push/merge отделён решением владельца от **operational production gate**:
-разрешённый read-only scan 22.11 охватил
-все три running worker с одинаковыми image ID/freeze, но production содержит
-`pip 25.0.1` вместо candidate freeze `26.2` (прямое ограничение `26.2.0`)
-и шесть дополнительных advisory ID для этой версии. Raw JSON каждого worker
-машинно сопоставлен с candidate: все шесть ID отсутствуют в candidate,
-четыре временно известных `cryptography` ID остаются, другого package drift
-нет. Policy не расширена, временный dedicated key адресно удалён, GitHub
-Secrets не записаны. Это доказывает исправление в candidate для code gate,
-но не закрывает красный operational production gate: после отдельного ночного
-deploy нужен повторный scan/parity всех workers; новые advisory или drift — стоп.
-Application release следует backup/rollback/трёх-slot checks `README.md` и не
-зависит от package/console/observer gates host maintenance 491.2.
-PR #85 остаётся draft до application readiness; merge main с успешными Tests
-запускает штатный deploy workflow в разрешённом окне до 07:00 МСК.
-На 22.11 production ещё не был обновлён; 493 запускался только после принятия snapshot.
-[PRD](PRD/этап-492-python-dependency-snapshot-audit.md).
+- 512.1 Добавить отдельную версию каталога. Версия меняется при изменении
+  состава инструментов или их опубликованных схем и остаётся стабильной
+  при выкладке без изменения каталога. Сделать версию доступной клиентам
+  при обнаружении инструментов и проверить совместимость прежних клиентов. — `in_progress`
+- 512.2 На клиентах под нашим управлением обновлять `tools/list` при старте,
+  при смене версии или получении `notifications/tools/list_changed`. При
+  отказе из-за неизвестного аргумента обновить каталог один раз и повторить
+  только вызов чтения, если новая схема принимает этот аргумент. Проверить
+  переход со старой схемы `get_invoice_documents_by_period` на новую. — `in_progress`
+- 512.3 Дополнить проверку после деплоя проверкой изменённых схем через
+  публичный MCP. Для управляемых сторонней платформой подключений описать
+  обновление каталога в самой платформе. — `in_progress`
 
-Исходное расхождение `cryptography` между Dockerfile и `pyproject.toml`
-устранено: обе сборки используют экспорты с hashes из одного `uv.lock`.
+## Этап 513. Проверка секретов в Git через CI — `todo`
 
-**Риски и стоп-условия.** High: разные установки в `base`, `production`,
-`test` и отдельный `anyio` install могут сохранить расхождение даже при lock;
-hashes одной архитектуры/Python ABI могут сломать clean build. Snapshot должен
-покрывать весь транзитивный граф нужных production/test окружений и платформ,
-включая wheel/sdist правила; production image проверяется отдельно. Medium:
-зелёный `pip-audit` не означает полную безопасность. До 493 прежние четыре
-finding остаются явно известными и временно принятыми, новые findings без
-разбора блокируют operational release. Reviewed code remediation можно
-push/merge до deploy только с доказанным candidate fix; 492 не выдаётся за
-уже выполненное production security-fix.
+- 513.1 Подключить сканер секретов с закреплённой версией. На PR проверять
+  все входящие коммиты и блокировать слияние при обнаружении ключей, токенов,
+  паролей и приватных ключей. Вывод CI маскирует значения находок. — `todo`
+- 513.2 Проверить всю доступную историю Git при подключении сканера,
+  настроить регулярную проверку истории и описать отзыв или ротацию
+  обнаруженных секретов. Приёмка проверяет синтетический ключ в файле и в
+  коммите, где ключ был удалён последующим коммитом. — `todo`
 
-- 492.1 Сделать единый воспроизводимый dependency snapshot с hashes,
-  синхронизировать ограничения Dockerfile/pyproject и отдельные anyio install,
-  проверить clean production/test builds на целевых архитектурах и применимые
-  default/real gates. Несоответствие фактического production окружения
-  snapshot — стоп для operational gate, но не для reviewed code push/merge
-  при машинно доказанном candidate remediation. — `done` 23.11.2026
-- 492.2 Добавить `pip-audit` фактического зафиксированного production
-  окружения в регулярную проверку, закрепить политику известных/новых findings
-  и версию самого сканера. Не включать автоматическое обновление production,
-  не подавлять findings молча и не выдавать Python audit за полный container
-  OS scan. — `done` 23.11.2026
+## Этап 514. Удаление комментариев из кода и проверка в CI — `todo`
 
-## Этап 493. Python 3.12.16 и cryptography 50 security release — `done`
-
-23.11.2026: PR #86 вмержен, release commit `3b62a46`, merge `91169ad4`.
-Проверенный официальный ECR amd64 Python 3.12.16 опубликован в GHCR и закреплён
-по digest; production image `sha256:406fe1c0…` содержит `cryptography` 50.0.2
-с OpenSSL 4.0.3. Все три workers healthy, freeze совпадает с merge snapshot;
-public health/readiness и MCP smoke успешны. Пять прежних зашифрованных записей
-читаются, Alembic current равен head, новых миграций нет, прежний release/image
-и rollback bundle доступны. Ручной и отдельный GitHub workflow audit подтвердили
-3×82 пакета и ноль advisory IDs. Real aggregate не выполнялся без credentials;
-это ограничение зафиксировано в handoff. Открытых release blockers нет.
-[PRD](PRD/этап-493-python-cryptography-security-release.md).
-
-Исходное состояние до 493: MCP container использовал Python 3.12.15 и `cryptography 46.0.7` с OpenSSL
-3.5.6 в wheel. Python 3.12.16 — security release; четыре уникальных finding
-`pip-audit` для cryptography полностью закрываются версией 50.0.0. Прямой код
-MCP использует только `Fernet`, но это не отменяет обновление. Текущий GHCR
-`python:3.12-slim` всё ещё указывает на прежний digest с Python 3.12.15.
-
-**Риски и стоп-условия.** High: новый GHCR digest может изменить не только
-Python, но и OS-пакеты; tag не доказывает происхождение. Major upgrade
-cryptography может затронуть транзитивных потребителей и ранее зашифрованные
-данные. Critical при неверном rollback: deploy запускает `alembic upgrade`, и
-возврат старого image не откатывает схему/данные. Остановить выпуск при
-непроверенном digest/содержимом, несовпадении версий в production image,
-прежних audit findings, ошибках Fernet/OAuth или неподтверждённой
-совместимости старого image со схемой. Новые миграции БД выходят за scope;
-автоматический DB rollback запрещён.
-
-- 493.1 Сначала опубликовать base image с проверенным источником и Python
-  3.12.16, затем обновить immutable digest и `cryptography>=50,<51` в MCP после
-  этапа 492. Проверить версии и содержимое именно production image, чтение
-  ранее зашифрованных данных, Fernet/OAuth/auth и транзитивные зависимости.
-  Сохранить прежний image/digest и rollback manifest; подтвердить, что старый
-  image совместим со схемой после deploy. Провести полные default/real gates,
-  повторный `pip-audit`, deploy, public smoke и мониторинг; мажорную ветку
-  Python одновременно не менять. — `done` 23.11.2026
+- 514.1 Удалить поясняющие комментарии из всех отслеживаемых исходников
+  проекта, включая тесты и скрипты. Выразить необходимые пояснения через
+  имена, структуру кода или документацию. Сохранить только машинные
+  директивы, от которых зависит выполнение или проверка, и строки,
+  используемые инструментами как часть контракта, включая docstrings. — `todo`
+- 514.2 Добавить обязательную проверку CI по всему отслеживаемому коду.
+  Распознавать комментарии по синтаксису языка, чтобы маркеры внутри строк
+  оставались допустимыми. Для машинных директив определить явный узкий
+  список. Подтвердить отказ CI на синтетическом комментарии. — `todo`
+- 514.3 Закрепить правило и команду локальной проверки в `AGENTS.md`.
+  Проверить сохранение поведения тестами и действующими проверками CI. — `todo`
 
 ## Этап 501. Синхронизация публичного OpenAPI перед spec-dependent работами — `done`
 
@@ -286,35 +226,6 @@ Documentation-only этап перед 494. Локальный
   источников и известные пробелы в `AGENTS.md`, `AGENT_ONBOARDING.md` и
   `artifacts/api-research-notes-ru.md`. Runtime, commit/push/deploy и production
   feedback не менять. — `done` 28.11.2026
-
-## Этап 494. Справочник и пагинация диагнозов (#186) — `done`
-
-**Роль / проблема / evidence.** Клиническая роль не подтверждена; рабочая задача —
-выбрать диагноз из ограниченной страницы справочника. В #186 `limit=10`, `offset=0`
-не дал ожидаемой страницы и метаданных. Текущий `get_diagnoses` читает
-`MedicalCards/AllDiagnoses`, то есть диагнозы, встречающиеся в медкартах; новый
-публичный `Diagnoses` описывает отдельный справочник. Их эквивалентность и
-фактическая пагинация не доказаны.
-
-**Эффект / проверка / почему сейчас.** Предсказуемая выдача нужного набора
-диагнозов без подмены полного справочника использованными значениями и без ложных
-признаков полноты. После 501 сравнить `Diagnoses` и `AllDiagnoses`, воспроизвести
-исходный запрос и следующую страницу, сверить ID, offset и продолжение с API.
-Разрешены только read-only `Diagnoses` list и `Diagnoses/{id}`; CRUD не входит.
-
-- 494.1 После 501 исследовать семантику и права `Diagnoses` против
-  `AllDiagnoses`, воспроизвести #186 на стенде и подготовить PRD. Не заменять
-  текущий endpoint до доказанства эквивалентности нужного сценария. — `done`
-- 494.2 Показать красный regression на limit/offset и метаданные; реализовать
-  выбранный read-only контракт и при необходимости `Diagnoses/{id}`. Не маскировать
-  отсутствие upstream-пагинации локальным срезом без явного решения; POST/PUT/DELETE
-  справочника не добавлять. — `done`
-- 494.3 После release повторить исходный сценарий и выполнить общий feedback gate
-  для #186; без успешного повтора `fixed` запрещён. — `done` 29.11.2026
-  PR #98 выпущен merge `fb31e3ec25323d31aca5f37aed223edadd47d868`; три workers
-  healthy, public/auth smoke успешен. Старый endpoint сохранил игнорирование offset
-  и отсутствие totalCount; новый каталог дал разные страницы и totalCount.
-  #186 `linked`, known issue #104 `workaround_available`, не `fixed`.
 
 ## Этап 495. Имя врача в `get_daily_schedule` (#185) — `done`
 
