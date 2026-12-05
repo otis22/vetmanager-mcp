@@ -4,12 +4,16 @@ import asyncio
 from exceptions import ToolInputError, reportable_error
 from datetime import date, timedelta
 from time import monotonic
+from typing import Annotated
 from urllib.parse import urlencode
 
 from fastmcp import FastMCP
-from filters import OptionalFilterList
+from pydantic import Field
+from filters import JsonList, OptionalFilterList
 from filters import (
     FILTER_FIELDS_BY_ENTITY,
+    Filter,
+    build_list_query_params,
     eq as _filter_eq,
     gte as _filter_gte,
     in_ as _filter_in,
@@ -24,11 +28,12 @@ from tools.crud_helpers import (
     sort_records,
     total_order_sort,
 )
-from validators import LimitParam, is_relative_date_param, parse_date_param
+from validators import LimitParam, PositiveReferenceIdParam, is_relative_date_param, parse_date_param
 from clinic_timezone import clinic_local_today
 
 
 _INVOICE_DOCUMENT_PERIOD_CALL_BUDGET = 1000
+_PeriodGoodIds = Annotated[JsonList[PositiveReferenceIdParam], Field(min_length=1, max_length=20)]
 
 
 def register(mcp: FastMCP) -> None:
@@ -180,25 +185,30 @@ def register(mcp: FastMCP) -> None:
             return int(value)
         return None
 
-    def _period_invoice_id_batches(invoice_ids: list[int]) -> list[list[int]]:
+    def _period_invoice_id_batches(
+        invoice_ids: list[int], document_sort: list[dict], good_filters: list[Filter],
+    ) -> list[list[int]]:
         """Split IDs before either the proven count or conservative URL bound."""
+        max_offset = _INVOICE_DOCUMENT_PERIOD_CALL_BUDGET * _INVOICE_DOCUMENT_PERIOD_PAGE_SIZE
+
+        def encoded_size(ids: list[int]) -> int:
+            params = build_list_query_params(
+                limit=_INVOICE_DOCUMENT_PERIOD_PAGE_SIZE,
+                offset=max_offset,
+                sort=document_sort,
+                filters=[_filter_in("document_id", ids), *good_filters],
+                max_offset=max_offset,
+            )
+            return len(urlencode(params))
+
         batches: list[list[int]] = []
         current: list[int] = []
         for invoice_id in invoice_ids:
             candidate = current + [invoice_id]
-            query = urlencode({
-                "limit": _INVOICE_DOCUMENT_PERIOD_PAGE_SIZE,
-                "offset": 0,
-                "filter": str([{"property": "document_id", "value": candidate, "operator": "IN"}]),
-                "sort": str([
-                    {"property": "document_id", "direction": "ASC"},
-                    {"property": "id", "direction": "ASC"},
-                ]),
-            })
-            if current and (
-                len(candidate) > _INVOICE_DOCUMENT_PERIOD_BATCH_SIZE
-                or len(query) > _INVOICE_DOCUMENT_PERIOD_QUERY_BYTES
-            ):
+            if (len(candidate) > _INVOICE_DOCUMENT_PERIOD_BATCH_SIZE
+                    or encoded_size(candidate) > _INVOICE_DOCUMENT_PERIOD_QUERY_BYTES):
+                if not current or encoded_size([invoice_id]) > _INVOICE_DOCUMENT_PERIOD_QUERY_BYTES:
+                    raise ToolInputError("The invoice document query is too large; use fewer or shorter good IDs.")
                 batches.append(current)
                 current = [invoice_id]
             else:
@@ -547,6 +557,8 @@ def register(mcp: FastMCP) -> None:
         doctor_id: int = 0,
         limit: LimitParam = 50,
         offset: int = 0,
+        good_id: PositiveReferenceIdParam | None = None,
+        good_ids: _PeriodGoodIds | None = None,
     ) -> dict:
         """List invoice line items for an inclusive clinic-date period.
 
@@ -558,7 +570,24 @@ def register(mcp: FastMCP) -> None:
         at most 1000 upstream GETs over up to 1800 seconds; if insufficient, it returns
         limited=true and asks to narrow the period rather than pretending an
         incomplete scan is pageable.
+
+        Args:
+            good_id: Filter positions by one Vetmanager good or service ID.
+            good_ids: Filter positions by any of 1–20 good or service IDs.
+                Use either good_id or good_ids. Omit both to list all positions.
         """
+        if good_id is not None and good_ids is not None:
+            raise ToolInputError("Provide either good_id or good_ids, not both.")
+        if good_id is not None:
+            requested_goods = {good_id}
+            good_filters = [_filter_eq("good_id", good_id)]
+        elif good_ids is not None:
+            requested_goods = set(good_ids)
+            good_filters = [_filter_in("good_id", list(dict.fromkeys(good_ids)))]
+        else:
+            requested_goods = set()
+            good_filters = []
+
         resolved_from, resolved_to = await _parse_date_range(
             date_from, date_to, label="date", clinic_id=clinic_id
         )
@@ -640,7 +669,9 @@ def register(mcp: FastMCP) -> None:
             {"property": "document_id", "direction": "ASC"},
             {"property": "id", "direction": "ASC"},
         ]
-        for batch in _period_invoice_id_batches(list(invoice_dates)):
+        for batch in _period_invoice_id_batches(list(invoice_dates), document_sort, good_filters):
+            batch_ids = set(batch)
+            document_filters = [_filter_in("document_id", batch), *good_filters]
             document_offset = 0
             while True:
                 if calls >= _INVOICE_DOCUMENT_PERIOD_CALL_BUDGET:
@@ -648,7 +679,7 @@ def register(mcp: FastMCP) -> None:
                 response = await period_page(
                     "/rest/api/invoiceDocument", limit=_INVOICE_DOCUMENT_PERIOD_PAGE_SIZE,
                     offset=document_offset, sort=document_sort,
-                    filters=[_filter_in("document_id", batch)],
+                    filters=document_filters,
                 )
                 if response is None:
                     return _period_limited_result(calls=calls, reason="time_budget")
@@ -660,6 +691,14 @@ def register(mcp: FastMCP) -> None:
                 )
                 for row in rows:
                     invoice_id = _coerce_invoice_id(row.get("document_id"))
+                    if requested_goods and (
+                        invoice_id not in batch_ids
+                        or normalize_record_id(row.get("good_id"), label="invoiceDocument.good_id")
+                        not in requested_goods
+                    ):
+                        raise reportable_error(
+                            "invoiceDocument response does not match the requested invoice and goods filters"
+                        )
                     if invoice_id is not None and invoice_id in invoice_dates:
                         positions.append({
                             **row,

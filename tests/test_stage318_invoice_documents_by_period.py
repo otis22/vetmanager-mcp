@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlparse
 import httpx
 import pytest
 import respx
-from fastmcp.exceptions import ToolError
+from fastmcp.exceptions import ToolError, ValidationError
 
 import tools.finance as finance
 from server import mcp
@@ -125,3 +125,122 @@ async def test_period_tool_rejects_negative_offset_before_upstream_call():
             await mcp.call_tool("get_invoice_documents_by_period", {
                 "date_from": "2026-09-12", "date_to": "2026-09-12", "offset": -1,
             })
+
+
+async def _filtered_period_call(**kwargs):
+    headers, runtime = _runtime_patch()
+    with headers, runtime:
+        return await mcp.call_tool("get_invoice_documents_by_period", {
+            "date_from": "2026-09-12", "date_to": "2026-09-12",
+            "clinic_id": 2, "status": "exec", **kwargs,
+        })
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize(
+    ("goods", "good_filter", "expected_ids"),
+    [
+        ({"good_id": 10}, {"property": "good_id", "operator": "=", "value": 10}, [101, 102]),
+        ({"good_ids": [10, 11, 10]}, {"property": "good_id", "operator": "IN", "value": [10, 11]}, [101, 102, 103]),
+        ({"good_id": 99}, {"property": "good_id", "operator": "=", "value": 99}, []),
+    ],
+)
+async def test_period_goods_filter_reaches_rest_and_preserves_totals(goods, good_filter, expected_ids):
+    _billing_mock()
+    rows = [
+        {"id": 101, "document_id": 1, "good_id": "10"},
+        {"id": 102, "document_id": 2, "good_id": 10},
+        {"id": 103, "document_id": 2, "good_id": 11},
+        {"id": 104, "document_id": 2, "good_id": 12},
+    ]
+
+    def invoices(request):
+        filters = {item["property"]: item["value"] for item in json.loads(_query(request)["filter"][0])}
+        assert filters["clinic_id"] == 2 and filters["status"] == "exec"
+        assert filters["invoice_date"].startswith("2026-09-13")
+        return httpx.Response(200, json={"success": True, "data": {"totalCount": 2, "invoice": [
+            {"id": 1, "invoice_date": "2026-09-12 10:00:00"},
+            {"id": 2, "invoice_date": "2026-09-12 11:00:00"},
+        ]}})
+
+    def documents(request):
+        filters = json.loads(_query(request)["filter"][0])
+        assert filters == [
+            {"property": "document_id", "operator": "IN", "value": [1, 2]},
+            good_filter,
+        ]
+        matching = [row for row in rows if row["id"] in expected_ids]
+        return httpx.Response(200, json={"success": True, "data": {
+            "totalCount": len(matching), "invoiceDocument": matching,
+        }})
+
+    respx.get(f"{BASE}/rest/api/invoice").mock(side_effect=invoices)
+    respx.get(f"{BASE}/rest/api/invoiceDocument").mock(side_effect=documents)
+    result = await _filtered_period_call(limit=1, **goods)
+    data = result.structured_content["data"]
+    assert data["limited"] is False
+    assert data["totalCount"] == len(expected_ids)
+    assert [row["id"] for row in data["invoiceDocument"]] == expected_ids[:1]
+    assert data["next_offset"] == (1 if len(expected_ids) > 1 else None)
+    if "good_ids" in goods:
+        legacy = await _filtered_period_call(limit=1, good_ids=json.dumps(goods["good_ids"]))
+        assert legacy.structured_content == result.structured_content
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("invoice_id", "actual_good_id"), [(1, 11), (2, 10)])
+async def test_period_goods_filter_rejects_unexpected_upstream_rows(monkeypatch, invoice_id, actual_good_id):
+    async def listing(path, **kwargs):
+        if path == "/rest/api/invoice":
+            return {"success": True, "data": {"totalCount": 1, "invoice": [
+                {"id": 1, "invoice_date": "2026-09-12 10:00:00"},
+            ]}}
+        return {"success": True, "data": {"totalCount": 1, "invoiceDocument": [
+            {"id": 30, "document_id": invoice_id, "good_id": actual_good_id},
+        ]}}
+
+    monkeypatch.setattr(finance, "crud_list", listing)
+    with pytest.raises(ToolError, match="does not match the requested invoice and goods filters"):
+        await _filtered_period_call(good_id=10)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("goods", [
+    {"good_id": 0}, {"good_id": True}, {"good_ids": []}, {"good_ids": [-1]},
+    {"good_ids": list(range(1, 22))}, {"good_id": 10, "good_ids": [11]},
+])
+async def test_period_goods_filter_rejects_invalid_input_before_upstream(monkeypatch, goods):
+    async def unexpected_call(*args, **kwargs):
+        pytest.fail("invalid goods arguments reached the upstream API")
+
+    monkeypatch.setattr(finance, "crud_list", unexpected_call)
+    with pytest.raises((ToolError, ValidationError)):
+        await _filtered_period_call(**goods)
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_period_goods_filter_counts_full_encoded_query_size():
+    _billing_mock()
+    invoice_ids = list(range(9_000_000_000_000_000_000, 9_000_000_000_000_000_500))
+    goods_ids = list(range(9_100_000_000_000_000_000, 9_100_000_000_000_000_020))
+    requests = []
+
+    def invoices(request):
+        offset = int(_query(request)["offset"][0])
+        rows = [{"id": item, "invoice_date": "2026-09-12 10:00:00"} for item in invoice_ids[offset:offset + 100]]
+        return httpx.Response(200, json={"success": True, "data": {"totalCount": len(invoice_ids), "invoice": rows}})
+
+    def documents(request):
+        filters = json.loads(_query(request)["filter"][0])
+        assert filters[1]["value"] == goods_ids
+        requests.append(filters[0]["value"])
+        assert len(request.url.query) <= 7000
+        return httpx.Response(200, json={"success": True, "data": {"totalCount": 0, "invoiceDocument": []}})
+
+    respx.get(f"{BASE}/rest/api/invoice").mock(side_effect=invoices)
+    respx.get(f"{BASE}/rest/api/invoiceDocument").mock(side_effect=documents)
+    await _filtered_period_call(good_ids=goods_ids)
+    assert len(requests) > 1
+    assert [item for batch in requests for item in batch] == invoice_ids

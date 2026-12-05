@@ -728,8 +728,8 @@
     "sha256": "2d47f0767e6ff521a7cf3f9425d8c165bf322c0f39371ea9c43632762a7f493a"
   },
   "tests/test_stage318_invoice_documents_by_period.py": {
-    "count": 3,
-    "sha256": "45b433e3dfb3ba337698b7657ba7757eaa7c1192b6ee86309fdf7c77dc3300ca"
+    "count": 15,
+    "sha256": "7cd34bf8f001227034b73aa450af4e1b0b2a6824462991a51dcd6822bdbf6c90"
   },
   "tests/test_stage319_roadmap_archive.py": {
     "count": 20,
