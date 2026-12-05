@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import json
 import os
 import signal
 from contextlib import asynccontextmanager, suppress
@@ -7,6 +9,7 @@ import uvicorn
 
 from fastmcp import FastMCP
 from fastmcp.prompts import Prompt
+from mcp.types import ListToolsRequest, ListToolsResult
 
 from agent_feedback_service import validate_feedback_runtime_config
 from error_tracking import configure_error_tracking
@@ -331,7 +334,22 @@ def _create_http_app(*, transport: str, path: str, stateless_http: bool | None =
 configure_logging()
 _run_startup_step("configure_error_tracking", configure_error_tracking)
 
-mcp = FastMCP(
+class VetmanagerMCP(FastMCP):
+    async def _list_tools_mcp(self, request: ListToolsRequest) -> ListToolsResult:
+        result = await super()._list_tools_mcp(request)
+        catalogue = [
+            tool.model_dump(mode="json", by_alias=True, exclude_none=True)
+            for tool in sorted(result.tools, key=lambda tool: tool.name)
+        ]
+        canonical = json.dumps(
+            catalogue, sort_keys=True, separators=(",", ":"), ensure_ascii=True, allow_nan=False
+        )
+        version = f"sha256:{hashlib.sha256(canonical.encode()).hexdigest()}"
+        result.meta = {**(result.meta or {}), "vetmanager.ru/tool-catalog-version": version}
+        return result
+
+
+mcp = VetmanagerMCP(
     name="vetmanager",
     instructions=(
         "Vetmanager MCP Server. "

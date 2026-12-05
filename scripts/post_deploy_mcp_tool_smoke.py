@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import time
 import json
@@ -25,6 +26,8 @@ STEP_INITIALIZE = "initialize"
 STEP_NOTIFY = "notifications/initialized"
 STEP_TOOLS_LIST = "tools/list"
 STEP_TOOLS_CALL = "tools/call"
+SCHEMA_ANNOTATIONS = {"title", "description", "default", "examples", "$comment", "deprecated", "readOnly", "writeOnly"}
+INVOICE_SCHEMA_KEYS = SCHEMA_ANNOTATIONS | {"type", "required", "properties", "additionalProperties", "$schema", "$id", "$defs"}
 
 
 class SmokeFailure(Exception):
@@ -90,7 +93,7 @@ def _request(
         raise SmokeFailure(step, "response_id_mismatch", status=response.status_code, request_id=correlation)
     if "error" in payload:
         raise SmokeFailure(step, "jsonrpc_error", status=response.status_code, request_id=correlation)
-    if "result" not in payload:
+    if not isinstance(payload.get("result"), dict):
         raise SmokeFailure(step, "result_missing", status=response.status_code, request_id=correlation)
     return payload["result"], response.headers
 
@@ -120,31 +123,92 @@ def _require_staff_filter_catalogue(tools: list[dict], headers: httpx.Headers | 
                            request_id=_correlation_id(headers))
 
 
+def _initialize(client: httpx.Client) -> None:
+    initialized, headers = _request(client, "initialize", {
+        "protocolVersion": "2025-03-26",
+        "capabilities": {},
+        "clientInfo": {"name": "post-deploy-smoke", "version": "1"},
+    }, 1, STEP_INITIALIZE)
+    protocol_version = initialized.get("protocolVersion")
+    if not isinstance(protocol_version, str) or not protocol_version:
+        raise SmokeFailure(STEP_INITIALIZE, "protocol_version_missing", request_id=_correlation_id(headers))
+    client.headers["Mcp-Protocol-Version"] = protocol_version
+    session_id = headers.get("mcp-session-id")
+    if session_id:
+        client.headers["Mcp-Session-Id"] = session_id
+    notification = client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"})
+    if notification.status_code >= 400:
+        raise SmokeFailure(STEP_NOTIFY, "http_status", status=notification.status_code,
+                           request_id=_correlation_id(notification.headers))
+
+
+def _schema_variant(schema: object, variant_type: str) -> dict:
+    if not isinstance(schema, dict):
+        return {}
+    if schema.get("type") == variant_type:
+        return schema
+    variants = schema.get("anyOf")
+    if not isinstance(variants, list) or set(schema) - SCHEMA_ANNOTATIONS != {"anyOf"}:
+        return {}
+    typed = [item for item in variants if isinstance(item, dict) and item.get("type") == variant_type]
+    nullable = [item for item in variants if isinstance(item, dict) and item.get("type") == "null"]
+    return typed[0] if len(variants) == 2 and len(typed) == len(nullable) == 1 else {}
+
+
+def _positive_integer(schema: object) -> bool:
+    if not isinstance(schema, dict) or schema.get("type") != "integer":
+        return False
+    constraints = {key: value for key, value in schema.items() if key not in SCHEMA_ANNOTATIONS}
+    for key, expected in (("exclusiveMinimum", 0), ("minimum", 1)):
+        boundary = constraints.get(key)
+        if set(constraints) == {"type", key} and type(boundary) in (int, float) and boundary == expected:
+            return True
+    return False
+
+
+def _require_invoice_catalogue(result: dict, headers: httpx.Headers) -> None:
+    request_id = _correlation_id(headers)
+    meta = result.get("_meta")
+    version = meta.get("vetmanager.ru/tool-catalog-version") if isinstance(meta, dict) else None
+    tools = result.get("tools")
+    if not isinstance(tools, list) or not all(isinstance(tool, dict) for tool in tools):
+        raise SmokeFailure(STEP_TOOLS_LIST, "malformed_catalogue", request_id=request_id)
+    invoice = next((tool for tool in tools if tool.get("name") == "get_invoice_documents_by_period"), None)
+    if invoice is None:
+        raise SmokeFailure(STEP_TOOLS_LIST, "invoice_catalogue_tool_missing", request_id=request_id)
+    if not isinstance(version, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", version):
+        raise SmokeFailure(STEP_TOOLS_LIST, "catalogue_version_missing", request_id=request_id)
+    schema = invoice.get("inputSchema")
+    properties = schema.get("properties") if isinstance(schema, dict) else None
+    required = schema.get("required") if isinstance(schema, dict) else None
+    if (not isinstance(properties, dict) or schema.get("type") != "object"
+            or set(schema) - INVOICE_SCHEMA_KEYS):
+        raise SmokeFailure(STEP_TOOLS_LIST, "invoice_catalogue_schema_mismatch", request_id=request_id)
+    good = _schema_variant(properties.get("good_id"), "integer")
+    goods = _schema_variant(properties.get("good_ids"), "array")
+    item = goods.get("items")
+    bounds = (goods.get("minItems"), goods.get("maxItems"))
+    if (not _schema_variant(properties.get("date_from"), "string")
+            or not _schema_variant(properties.get("date_to"), "string")
+            or required not in (["date_from", "date_to"], ["date_to", "date_from"])
+            or not _positive_integer(good) or not _positive_integer(item)
+            or set(goods) - SCHEMA_ANNOTATIONS != {"type", "items", "minItems", "maxItems"}
+            or any(type(value) is not int for value in bounds) or bounds != (1, 20)):
+        raise SmokeFailure(STEP_TOOLS_LIST, "invoice_catalogue_schema_mismatch", request_id=request_id)
+
+
 def main() -> int:
     token = os.environ.get("PROD_SMOKE_BEARER_TOKEN", "").strip()
     if not token:
         print("Missing PROD_SMOKE_BEARER_TOKEN.", file=sys.stderr)
         return 2
     base_url = (sys.argv[1] if len(sys.argv) > 1 else DEFAULT_BASE_URL).rstrip("/")
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json, text/event-stream"}
+    public_headers = {"Accept": "application/json, text/event-stream"}
+    headers = {**public_headers, "Authorization": f"Bearer {token}"}
     for attempt in range(1, 11):
         try:
             with httpx.Client(base_url=base_url, headers=headers, timeout=30.0) as client:
-                initialized, response_headers = _request(client, "initialize", {"protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "post-deploy-smoke", "version": "1"}}, 1, STEP_INITIALIZE)
-                correlation = _correlation_id(response_headers)
-                if "protocolVersion" not in initialized:
-                    raise SmokeFailure(STEP_INITIALIZE, "protocol_version_missing", request_id=correlation)
-                session_id = response_headers.get("mcp-session-id")
-                if session_id:
-                    client.headers["Mcp-Session-Id"] = session_id
-                notification = client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"})
-                if notification.status_code >= 400:
-                    raise SmokeFailure(
-                        STEP_NOTIFY,
-                        "http_status",
-                        status=notification.status_code,
-                        request_id=_correlation_id(notification.headers),
-                    )
+                _initialize(client)
                 tools, tools_headers = _request(client, "tools/list", {}, 2, STEP_TOOLS_LIST)
                 tools = tools.get("tools", [])
                 if "get_users" not in {tool.get("name") for tool in tools}:
@@ -160,7 +224,11 @@ def main() -> int:
                     raise SmokeFailure(
                         STEP_TOOLS_CALL, "tool_error", request_id=_correlation_id(call_headers)
                     )
-            print("MCP read-only tool smoke passed; stage 380 staff catalogue verified.")
+            with httpx.Client(base_url=base_url, headers=public_headers, timeout=30.0) as client:
+                _initialize(client)
+                catalogue, catalogue_headers = _request(client, "tools/list", {}, 2, STEP_TOOLS_LIST)
+                _require_invoice_catalogue(catalogue, catalogue_headers)
+            print("MCP read-only smoke passed; staff and invoice catalogues verified.")
             return 0
         except SmokeFailure as exc:
             # Повторяем только то, что бывает временным сразу после выката.
