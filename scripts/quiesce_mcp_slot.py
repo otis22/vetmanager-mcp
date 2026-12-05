@@ -114,8 +114,6 @@ def quiesce_slot(service: str, site: Path, *, project_name: str,
     try:
         _wait_write_fence(port, seconds=timeout_seconds)
     except TimeoutError as exc:
-        # A timed-out write may still be running. Stop new traffic, but do not
-        # terminate or restart its process before the outcome is reconciled.
         _write_atomic(site, updated)
         try:
             _run("nginx", "-t")
@@ -130,8 +128,6 @@ def quiesce_slot(service: str, site: Path, *, project_name: str,
     try:
         _wait_sse_close(cid, since, seconds=timeout_seconds)
     except (TimeoutError, subprocess.CalledProcessError) as exc:
-        # The write fence is complete. Remove new traffic but retain this
-        # process until the operator can establish the SSE outcome.
         _write_atomic(site, updated)
         try:
             _run("nginx", "-t")

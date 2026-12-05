@@ -53,10 +53,6 @@ from pathlib import Path
 
 FORBIDDEN_CLASS = "ToolError"
 EXCEPTIONS_MODULE = "fastmcp.exceptions"
-# Stage 266: `ValueError` in these files meant three things at once — the
-# caller's typo, broken data, and a programmer error — and the first of those
-# opened a Sentry issue for somebody's mistyped date. It is a builtin, so it
-# needs no import to reach; the rule is the same either way.
 FORBIDDEN_BUILTIN = "ValueError"
 REPLACEMENTS = (
     "ToolInputError(...) for the caller's mistake, "
@@ -84,15 +80,9 @@ class _Scanner(ast.NodeVisitor):
     """Collect the names through which this module can reach ToolError."""
 
     def __init__(self, known_aliases: dict[str, dict[str, str]] | None = None) -> None:
-        # What other scanned modules call the class, keyed by module name.
         self.known_aliases = known_aliases or {}
-        # Names bound directly to the class: `ToolError`, `TE`, `_ERROR`.
         self.class_names: set[str] = set()
-        # Local name -> the module path it stands for. `import fastmcp as fm`
-        # binds `fm` to `fastmcp`, and `fm.exceptions.ToolError` is then the
-        # same class reached one dot further out.
         self.module_paths: dict[str, str] = {}
-        # Names bound to the builtin: `ValueError`, or anything it was copied to.
         self.builtin_names: set[str] = set()
         self.findings: list[tuple[int, str, str]] = []
 
@@ -108,27 +98,22 @@ class _Scanner(ast.NodeVisitor):
                     self.class_names.add(alias.asname or alias.name)
                 elif carries == FORBIDDEN_BUILTIN:
                     self.builtin_names.add(alias.asname or alias.name)
-                # `from fastmcp import exceptions as fe`
                 self.module_paths[alias.asname or alias.name] = f"{module}.{alias.name}"
         self.generic_visit(node)
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
             if alias.asname:
-                # `import fastmcp.exceptions as fe`, `import fastmcp as fm`
                 self.module_paths[alias.asname] = alias.name
             else:
-                # `import fastmcp.exceptions` binds the top package only.
                 self.module_paths[alias.name.split(".")[0]] = alias.name.split(".")[0]
         self.generic_visit(node)
 
     def visit_Assign(self, node: ast.Assign) -> None:
-        # `_ERROR = ToolError` — the class keeps travelling under a new name.
         self._bind(node.targets, node.value)
         self.generic_visit(node)
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
-        # `_ERROR: type[Exception] = ToolError` — the same move, typed.
         if node.value is not None:
             self._bind([node.target], node.value)
         self.generic_visit(node)
@@ -179,7 +164,6 @@ class _Scanner(ast.NodeVisitor):
             if func.id in self.builtin_names:
                 return f"through the name {func.id!r}"
             return None
-        # `builtins.ValueError`, `bt.ValueError`
         if isinstance(func, ast.Attribute) and func.attr == FORBIDDEN_BUILTIN:
             return f"through {ast.unparse(func)}"
         return None

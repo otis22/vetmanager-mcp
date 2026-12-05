@@ -48,11 +48,9 @@ def _body_of(route) -> dict:
     return json.loads(route.calls.last.request.content)
 
 
-# ── Client tools ─────────────────────────────────────────────────────────────
 
 
 
-# -- UPDATE tools --
 
 @pytest.mark.asyncio
 @respx.mock
@@ -193,7 +191,6 @@ async def test_update_good_tool():
     assert _body_of(route) == {"title": "Updated Good"}
 
 
-# -- DELETE tools --
 
 @pytest.mark.asyncio
 @respx.mock
@@ -247,7 +244,6 @@ async def test_delete_pet_tool():
     assert str(route.calls.last.request.url) == f"{BASE}/rest/api/pet/5"
 
 
-# -- CREATE tools --
 
 @pytest.mark.asyncio
 @respx.mock
@@ -342,14 +338,11 @@ async def test_create_timesheet_tool():
         "begin_datetime": "2026-03-27 09:00:00",
         "end_datetime": "2026-03-27 18:00:00",
         "clinic_id": 1,
-        # Stage 310: upstream refuses a shift without a type, and the model
-        # requires the template id even though every real row carries 0.
         "type": 2,
         "shedule_id": 0,
     }
 
 
-# -- Extended update tools (verify expanded fields) --
 
 @pytest.mark.asyncio
 @respx.mock
@@ -402,9 +395,6 @@ async def test_update_pet_extended_fields():
 @pytest.mark.asyncio
 @respx.mock
 async def test_update_admission_extended_fields():
-    # Stage 96.1: update_admission now maps external pet_id/doctor_id/date
-    # to canonical VM API names (patient_id/user_id/admission_date). Only
-    # client_id and clinic_id keep their literal keys; pet_id is translated.
     billing_mock()
     respx.get(f"{BASE}/rest/api/admission/1").mock(
         return_value=httpx.Response(200, json={"data": {"totalCount": 1, "admission": {
@@ -417,8 +407,6 @@ async def test_update_admission_extended_fields():
     )
     headers_patch, runtime_patch = bearer_runtime_patch()
     with headers_patch, runtime_patch:
-        # Stage 108.1 kept the public name `admission_type`; stage 321 verified
-        # that the VM payload field is numeric `type_id`.
         await mcp.call_tool("update_admission", {
             "admission_id": 1, "client_id": 10, "pet_id": 5,
             "clinic_id": 2, "admission_type": 7,
@@ -543,7 +531,6 @@ async def test_mutation_tools_error_paths_raise_toolerror(
     assert route.call_count == 1
 
 
-# ── 68.1 Missing tool coverage ──────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -602,7 +589,6 @@ async def test_get_medical_cards_keeps_single_upstream_response_key():
     assert "medicalcards" not in data
 
 
-# ── 68.2 Error scenario tests ───────────────────────────────────────────────
 
 
 @pytest.mark.asyncio

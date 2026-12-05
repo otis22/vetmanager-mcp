@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Compatibility entry point for the repository-local Git hook installer.
 
 set -euo pipefail
 

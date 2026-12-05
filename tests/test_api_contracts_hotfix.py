@@ -71,7 +71,6 @@ def _sort_of(route) -> list[dict]:
     return json.loads(q["sort"][0]) if "sort" in q else []
 
 
-# ── create/update mutation contract gates ───────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -245,7 +244,6 @@ async def test_update_medical_card_maps_fields_to_api_contract():
     assert "diagnosis" not in body
 
 
-# ── create_admission ────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -272,14 +270,12 @@ async def test_create_admission_maps_fields_to_api_contract():
 
     assert route.call_count == 1
     body = _body_of(route)
-    # Correct API field names
     assert body["patient_id"] == 5
     assert body["client_id"] == 1
     assert body["user_id"] == 3
     assert body["clinic_id"] == 9
     assert body["admission_date"] == "2026-04-20 10:00:00"
     assert body["description"] == "checkup"
-    # Must NOT leak external names into the API payload
     assert "pet_id" not in body
     assert "doctor_id" not in body
     assert "date" not in body
@@ -422,7 +418,6 @@ async def test_create_admission_rejects_invalid_vm_datetime_before_http(bad_date
     assert route.call_count == 0
 
 
-# ── get_medical_cards_by_client_id ──────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -451,7 +446,6 @@ async def test_get_medical_cards_by_client_id_filters_pets_by_owner_id():
         f.get("property") == "owner_id" and str(f.get("value")) == "42"
         for f in filters
     ), f"expected owner_id=42 filter, got {filters}"
-    # And must NOT send legacy client_id filter on pet
     assert not any(f.get("property") == "client_id" for f in filters)
 
 
@@ -498,7 +492,6 @@ async def test_get_medical_cards_by_client_id_batches_medcards_via_in_operator()
             "get_medical_cards_by_client_id", {"client_id": 42}
         )
 
-    # N+1 regression: exactly ONE medcard call, not 3.
     assert medcard_route.call_count == 1, (
         f"expected 1 batched medcard call, got {medcard_route.call_count}"
     )
@@ -511,8 +504,6 @@ async def test_get_medical_cards_by_client_id_batches_medcards_via_in_operator()
     assert in_filter.get("operator", "").lower() == "in", (
         f"expected IN operator, got {in_filter}"
     )
-    # Stage 101.4: pin canonical int-typed wire format. VM API expects
-    # integer IDs in IN-list; string-form may silently fail server-side.
     assert sorted(in_filter.get("value", [])) == [1, 2, 3]
 
     structured = result.structured_content or {}
@@ -543,7 +534,6 @@ async def test_get_medical_cards_by_client_id_no_pets_short_circuits():
     assert structured.get("medical_cards") == []
 
 
-# ── get_medical_cards_by_date ───────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -810,7 +800,6 @@ async def test_get_medical_cards_by_date_rejects_invalid_date_arguments():
     assert route.call_count == 0
 
 
-# ── Stage 122 payload/query contract hotfixes ───────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -1496,11 +1485,6 @@ async def test_get_combo_manual_items_uses_name_id_filter_not_legacy_query_param
         )
 
     filters = _filter_of(route)
-    # Этап 301: прежде здесь требовалось `combo_manual_name_id` — поле, которого
-    # в `combo_manual_items` нет. Ветменеджер отвечал на такой фильтр 406, то
-    # есть зелёный тест прибивал инструмент, не работавший ни разу. Настоящая
-    # колонка — `combo_manual_id`, через неё же идёт связь `comboManualName`
-    # в модели ExtJS.
     assert any(
         f.get("property") == "combo_manual_id" and f.get("value") == 9
         for f in filters

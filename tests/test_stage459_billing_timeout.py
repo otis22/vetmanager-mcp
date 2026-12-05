@@ -39,7 +39,7 @@ async def test_billing_still_times_out_and_retries_are_bounded(monkeypatch):
     monkeypatch.setattr(resolver, "_LOOKUP_DEADLINE_SECONDS", 0.02)
     with pytest.raises(HostResolutionTimeoutError):
         await resolver.resolve_vetmanager_host(DOMAIN, max_retries=1)
-    assert len(calls) == 6  # two attempts per billing source, then two probes
+    assert len(calls) == 6
 
 
 def test_billing_and_probe_worst_case_fits_get_budget():

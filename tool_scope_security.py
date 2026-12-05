@@ -64,18 +64,7 @@ def _format_scope_denied_message(
     allowed = ", ".join(allowed_presets) if allowed_presets else "none"
     required_text = ", ".join(required) if required else "unmapped tool"
     missing_text = ", ".join(missing) if missing else "unknown"
-    # Stage 264: this is the text an agent actually reads — the tool-level
-    # check runs before any upstream call. It has to answer three questions at
-    # once: the capability exists, what access it needs in the words the
-    # account page uses, and what to do now. Without the last part an agent
-    # either retries the same call or tells the user the feature is missing.
-    # Deliberately not "clinic administrator" anywhere below: the word `clinic`
-    # is barred from these messages, because a test guards against the clinic
-    # domain leaking into an error an agent may repeat back to a user.
     if not granted:
-        # Baseline tools need no particular preset — they need a token that
-        # carries any rights at all. Telling this reader that no preset grants
-        # the tool sends them hunting for a permission that does not exist.
         next_step = (
             "This token carries no scopes at all. Reconnect with a token that has "
             "access, then call this tool again."
@@ -180,13 +169,8 @@ class ToolVisibilityMiddleware(Middleware):
         try:
             token_scopes = await peek_runtime_scopes()
         except AuthError:
-            # No token, or one that is not valid — the ordinary discovery call.
             return tools
         except Exception:
-            # Anything else is a failure of ours, not of the caller. Serve the
-            # catalogue rather than an empty service, but say so: a full list
-            # returned quietly would hide the outage behind normal-looking
-            # output.
             RUNTIME_LOGGER.warning(
                 "tool_visibility_scope_lookup_failed",
                 exc_info=True,

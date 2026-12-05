@@ -23,7 +23,6 @@ EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 PASSWORD_SCHEME = "pbkdf2_sha256"
 PASSWORD_ITERATIONS = 390_000
 SESSION_COOKIE_NAME = "vm_account_session"
-# Этап 285: читается на импорте — сырой int("") ронял бы процесс до старта.
 SESSION_MAX_AGE_SECONDS = env_int(
     "WEB_SESSION_MAX_AGE_SECONDS", 60 * 60 * 24, positive_only=False
 )
@@ -170,9 +169,6 @@ def read_account_session_token(
         payload_parts = payload.split(".")
         if len(payload_parts) < 2:
             return None
-        # Stage 100.7: log deprecation warning for legacy 2-part payload
-        # (id.ts without per-session nonce). Operators can plan cutoff
-        # after all live legacy tokens expire (SESSION_MAX_AGE_SECONDS window).
         if len(payload_parts) == 2:
             logging.getLogger("vetmanager.security").warning(
                 "Legacy 2-part session token accepted — schedule cutoff "
@@ -230,9 +226,6 @@ async def register_account(
     if existing is not None:
         raise ValueError("Account with this email already exists.")
 
-    # PBKDF2 with 390k iterations takes ~80-150ms of pure CPU. Offload to
-    # the default thread pool so the event loop stays responsive to other
-    # requests during account creation bursts.
     password_hash = await asyncio.to_thread(hash_account_password, password)
     account = Account(
         email=normalized_email,
@@ -263,8 +256,6 @@ async def authenticate_account(
     """
     normalized_email = normalize_account_email(email)
     account = await session.scalar(select(Account).where(Account.email == normalized_email))
-    # Compute hash either against real stored hash or a throw-away dummy —
-    # constant wall time regardless of account state.
     stored_hash = account.password_hash if account is not None else None
     password_valid = await asyncio.to_thread(
         verify_account_password, password, stored_hash

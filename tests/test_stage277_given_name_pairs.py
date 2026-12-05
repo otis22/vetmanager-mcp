@@ -25,7 +25,6 @@ from depersonalization import (
 from russian_given_names import GIVEN_NAMES
 
 
-# ── What must disappear ──────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize(
@@ -57,7 +56,6 @@ def test_a_name_inside_a_long_comment_is_found():
     assert "Клиника Вера" in cleaned
 
 
-# ── The regression stage 275 shipped, found by this stage's own matrix ────────
 
 
 @pytest.mark.parametrize(
@@ -138,36 +136,29 @@ def test_the_lower_case_rule_does_not_eat_a_diagnosis(value):
     assert sanitize_report_value(value) == value
 
 
-# ── What must survive ────────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize(
     "value",
     [
-        # clinics and legal entities
         "Клиника Вера",
         "Ветклиника Надежда",
         "Аптека Роза",
         "Центр Виктория",
-        # commercial tails
         "Вера Плюс",
         "Надежда Сервис",
         "Виктория Фарм",
-        # places
         "Площадь Гагарина",
         "улица Красных Партизан",
         "улица Вера Волошина",
         "Нижний Новгород",
         "Сквер Победы",
-        # holidays and saints
         "Святой Николай",
         "День Победы",
-        # breeds, diagnoses, goods, services
         "Мейн Кун",
         "Русская Голубая",
         "Вялый паралич",
         "Королевский Канин",
-        # single words that happen to be names
         "Марта",
         "Роза",
         "Роман",
@@ -186,7 +177,6 @@ def test_what_stage_275_already_protected_is_still_protected(value):
     assert sanitize_report_value(value) == value
 
 
-# ── The decision made on purpose ─────────────────────────────────────────────
 
 
 @pytest.mark.parametrize(
@@ -204,7 +194,6 @@ def test_a_surname_on_its_own_is_the_stated_leftover():
     assert sanitize_report_value("Иванов") == "Иванов"
 
 
-# ── Wiring and cost ──────────────────────────────────────────────────────────
 
 
 def test_the_rule_reaches_report_rows_through_the_tool_layer():
@@ -266,7 +255,6 @@ def test_cleaning_cost_grows_with_the_report_not_faster():
     small = _clean(1_000)
     large = _clean(10_000)
 
-    # Замер меньше миллисекунды — шум таймера, а не результат: сравнивать нечего.
     assert small > 0.001, f"замер на 1000 строк слишком мал для сравнения: {small:.5f}s"
 
     ratio = large / small

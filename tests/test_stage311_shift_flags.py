@@ -66,7 +66,6 @@ def _shift(**overrides) -> dict:
     return {**BASE_SHIFT, **overrides}
 
 
-# --- creation ---------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -249,7 +248,6 @@ async def test_a_shift_of_zero_length_is_refused():
     assert not route.called
 
 
-# --- editing ----------------------------------------------------------------
 
 
 @pytest.mark.asyncio

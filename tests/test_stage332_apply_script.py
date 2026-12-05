@@ -9,7 +9,10 @@ SCRIPT = Path(__file__).parents[1] / "scripts" / "apply_stage332_known_issues_pr
 def test_apply_requires_deploy_and_preflights_both_configs_before_promote():
     text = SCRIPT.read_text(encoding="utf-8")
 
-    assert "Run only after Deploy Prod of this commit succeeds." in text
+    docs = SCRIPT.parent.parent / "docs" / "source-comments.md"
+    assert "после успешного `Deploy Prod` этого коммита" in docs.read_text(encoding="utf-8")
+    assert 'if [[ ${CONFIRM_STAGE332_PROD:-} != apply-stage-332 ]]; then' in text
+    assert text.index("exit 64") < text.index("triage_agent_feedback.py promote 80")
     ki45 = (
         "validate-known-issue-config "
         "--match-rules-json /tmp/stage332-ki45-match-rules.json "

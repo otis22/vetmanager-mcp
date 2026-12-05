@@ -146,8 +146,6 @@ def test_presets_expose_expected_scope_bundles(preset, expected_scopes):
 
 
 def test_preset_tools_are_covered_by_preset_scopes():
-    # Stage 272: the list is computed from the rights now, so this direction
-    # cannot fail on its own — it stays as the statement of what the list means.
     for preset in TOKEN_PRESET_SCOPES:
         preset_scopes = set(TOKEN_PRESET_SCOPES[preset])
         for tool_name in tools_for_preset(preset):
@@ -191,10 +189,6 @@ def test_frontdesk_accepts_analytics_read_blast_radius_explicitly():
         for name, scopes in TOOL_REQUIRED_SCOPES.items()
         if SCOPE_ANALYTICS_READ in scopes
     }
-    # Stage 269 moved everything that starts work upstream onto
-    # `report_ai.write`, so this list is what front desk can reach with a read
-    # right alone: the slots workflow, message reports, timesheets, and looking
-    # at a report someone else already built.
     assert analytics_tools == {
         "get_doctor_free_slots",
         "get_message_reports",
@@ -249,8 +243,6 @@ def test_request_scope_mapping_covers_missing_write_paths():
     assert required_scope_for_request("POST", "/rest/api/timesheet") == SCOPE_SCHEDULE_WRITE
     assert required_scope_for_request("GET", "/rest/api/messages/reports") == SCOPE_ANALYTICS_READ
     assert required_scope_for_request("GET", "/rest/api/ClientPhone") == SCOPE_CLIENTS_READ
-    # Stage 269: starting work needs the report right; looking at a job or at a
-    # file that is already built stays on the read right.
     assert required_scope_for_request("POST", "/rest/api/report-ai-job") == SCOPE_REPORT_AI_WRITE
     assert required_scope_for_request("GET", "/rest/api/report-ai-job/2") == SCOPE_ANALYTICS_READ
     assert required_scope_for_request("POST", "/rest/api/report-ai-job/2/confirm") == SCOPE_REPORT_AI_WRITE
@@ -265,8 +257,6 @@ def test_request_scope_mapping_covers_missing_write_paths():
 
 
 def test_report_ai_preset_advertises_full_report_ai_flow():
-    # Stage 272: computed, not curated — the whole flow has to be reachable,
-    # both reading a report and starting one.
     analytics_tools = set(tools_for_preset(PRESET_REPORT_AI))
     assert {
         "create_report_ai_job",
@@ -278,8 +268,6 @@ def test_report_ai_preset_advertises_full_report_ai_flow():
         "get_report_ai_job_export",
         "save_report_ai_job_as_report",
     }.issubset(analytics_tools)
-    # Stage 273: narrowest first, full access last — the refusal should offer
-    # the smallest key that would work.
     assert get_presets_allowing_tool("save_report_ai_job_as_report") == (
         "Analytics",
         "Full access",

@@ -28,9 +28,6 @@ def test_description_is_not_the_generic_update_line() -> None:
 
 @pytest.mark.parametrize(
     "must_mention",
-    # `clinic_id` — finding третьего прогона ревью: описание говорило «across
-    # clinics» без оговорки, хотя код сужает и `good`, и `group`. Модель могла
-    # решить, что безопасного сужения нет, хотя параметр есть.
     ["price", "confirm", "preview", "percent", "clinic_id"],
 )
 def test_description_names_what_the_agent_must_know(must_mention: str) -> None:

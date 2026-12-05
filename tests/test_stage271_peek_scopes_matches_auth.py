@@ -67,8 +67,6 @@ async def _seed(session_factory, *, raw_token, **overrides):
         )
         token.set_raw_token(raw_token)
         if overrides.get("break_credentials"):
-            # What a rotated encryption key or a half-written connection looks
-            # like from here.
             connection.encrypted_credentials = "not-decryptable"
         if "scopes" in overrides:
             token.set_scopes(overrides["scopes"])
@@ -85,15 +83,11 @@ def _use_factory(monkeypatch, session_factory, raw_token, *, client_ip="10.0.0.1
     monkeypatch.setattr(
         bearer_auth_impl, "get_request_audit_metadata", lambda: (client_ip, None)
     )
-    # The catalogue path decrypts the stored connection the same way the auth
-    # path does, and here that means the fixture's key.
     monkeypatch.setattr(
         runtime_auth, "get_storage_encryption_key", lambda: TEST_ENCRYPTION_KEY
     )
 
 
-# `accounts.status` only accepts "active" today, so an inactive account cannot
-# be seeded and is not in this matrix; both paths read the same column.
 REFUSING_SETUPS = {
     "disabled token": {"token_status": TOKEN_STATUS_DISABLED},
     "expired token": {"expires_at": datetime.now(timezone.utc) - timedelta(days=1)},
@@ -103,10 +97,6 @@ REFUSING_SETUPS = {
     "connection that cannot be decrypted": {"break_credentials": True},
 }
 
-# A refusal is normally an AuthError. Unreadable credentials are the exception:
-# the ordinary path fails there too, just not politely — it raises out of the
-# decryption itself. What matters for this file is that it does not hand out
-# credentials, so the catalogue must not hand out a tailored list.
 REFUSAL_TYPES = {
     "connection that cannot be decrypted": Exception,
 }

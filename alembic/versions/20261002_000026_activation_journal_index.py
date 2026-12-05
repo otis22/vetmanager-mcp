@@ -21,7 +21,6 @@ def _postgres() -> bool:
 
 def upgrade() -> None:
     if _postgres():
-        # CONCURRENTLY cannot run inside Alembic's normal DDL transaction.
         with op.get_context().autocommit_block():
             op.execute("SET lock_timeout = '5s'")
             op.execute("SET statement_timeout = '120s'")
@@ -46,7 +45,7 @@ def upgrade() -> None:
                         False, False, 3, 3, True, True, "btree",
                         "account_id", "event_type", "event_at",
                     ):
-                        return  # A previous run committed the index, then lost its revision update.
+                        return
                     else:
                         raise RuntimeError(f"{_INDEX} exists with an unexpected definition")
                 op.create_index(
@@ -66,8 +65,6 @@ def downgrade() -> None:
             op.execute("SET lock_timeout = '5s'")
             op.execute("SET statement_timeout = '120s'")
             try:
-                # A prior attempt may have committed the drop before Alembic
-                # wrote the older revision. Repeating downgrade must finish.
                 op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {_INDEX}")
             finally:
                 op.execute("RESET statement_timeout")

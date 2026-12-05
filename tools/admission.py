@@ -6,7 +6,7 @@ from exceptions import ToolInputError, reportable_error
 from depersonalization import build_addressed_placeholder
 from filters import OptionalFilterList
 from filters import FILTER_FIELDS_BY_ENTITY, eq as _filter_eq, gte as _filter_gte, in_ as _filter_in, lt as _filter_lt
-from resources.admission_status import ACTIVE_ADMISSION_STATUSES  # noqa: F401 — BC re-export
+from resources.admission_status import ACTIVE_ADMISSION_STATUSES  # noqa: F401
 from tools.crud_helpers import crud_list, crud_get_by_id, crud_create, crud_update, unwrap_single_record
 from validators import (
     LimitParam,
@@ -48,10 +48,6 @@ def _unwrap_admission_list_response(resp: dict | list | None) -> tuple[list[dict
         return rows, int(data.get("totalCount", len(rows)))
     return [], 0
 
-# Stage 106.3: ACTIVE_ADMISSION_STATUSES lives in `resources.admission_status`
-# so that `resources/` aggregators can import without reaching up into
-# `tools/`. Re-exported here for existing callers (`tools.schedule`,
-# tests) via the import above.
 
 
 def register(mcp: FastMCP) -> None:
@@ -116,8 +112,6 @@ def register(mcp: FastMCP) -> None:
                 _filter_gte("admission_date", f"{effective_from} 00:00:00")
             )
         if effective_to:
-            # Use strict `<` against next day's midnight so records with
-            # fractional seconds at 23:59:59.xxx on the target day are included.
             parsed = _date.fromisoformat(effective_to)
             next_day = (parsed + _td(days=1)).isoformat()
             combined_filters.append(
@@ -246,8 +240,6 @@ def register(mcp: FastMCP) -> None:
             if more_flag and (len(rows) < 100 or known_total == processed):
                 raise reportable_error("Daily summary completeness flags conflict.")
             if known_total == processed or len(rows) < 100:
-                # REST offset pages are not an atomic snapshot. A concurrent
-                # insertion/deletion can shift records without changing total.
                 complete = page == 0
                 break
         return {
@@ -317,8 +309,6 @@ def register(mcp: FastMCP) -> None:
             _filter_eq("client_id", client_id),
             _filter_gte("admission_date", f"{start_d.isoformat()} 00:00:00"),
             _filter_lt("admission_date", f"{end_d.isoformat()} 00:00:00"),
-            # API-level active status filter via IN operator
-            # (verified during Stage 83 probe on devtr6).
             _filter_in("status", list(ACTIVE_ADMISSION_STATUSES)),
         ]
         if pet_id > 0:

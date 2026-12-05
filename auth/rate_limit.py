@@ -44,9 +44,6 @@ class InMemoryBearerRateLimiter:
 
         if not allowed:
             retry_after_seconds = max(1, window_seconds)
-            # Stage 107.1 (H10 fix): log at raise site so throttling
-            # leaves a searchable event even if the caller's metric path
-            # changes. Token id only — не логируем raw token.
             RUNTIME_LOGGER.warning(
                 "Bearer rate limit triggered",
                 extra={
@@ -83,9 +80,6 @@ def reset_bearer_rate_limiter() -> None:
     reset_rate_limit_backend()
     fresh = InMemoryBearerRateLimiter()
     BEARER_RATE_LIMITER = fresh
-    # Keep the shim's module-level name in sync for any legacy caller
-    # that still reads it by attribute (import-time snapshots would
-    # otherwise go stale after reset).
     try:
         shim = sys.modules.get("bearer_rate_limiter")
         if shim is not None:

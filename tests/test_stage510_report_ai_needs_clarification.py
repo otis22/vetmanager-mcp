@@ -130,7 +130,6 @@ def _assert_workaround(job):
     assert "intent_text" in steps
 
 
-# Test cases 1, 6, 10: the job read keeps the code, questions and the clarification hint.
 @pytest.mark.asyncio
 @respx.mock
 async def test_get_job_returns_code_questions_and_clarification_hint(monkeypatch):
@@ -142,11 +141,9 @@ async def test_get_job_returns_code_questions_and_clarification_hint(monkeypatch
     assert job["clarification_questions"] == QUESTIONS
     _assert_workaround(job)
     _assert_clarify_intent(job)
-    # Questions reach the person from job.clarification_questions, as data.
     assert "clarification_questions" in " ".join(job["mcp_workaround"]["steps"])
 
 
-# Test case 3 (+ 1 and 6 on every path): waiting paths end with the same hint.
 @pytest.mark.asyncio
 @respx.mock
 @pytest.mark.parametrize("path", PATHS)
@@ -161,7 +158,6 @@ async def test_every_job_path_ends_with_same_clarification_hint(monkeypatch, pat
     _assert_clarify_intent(job)
 
 
-# Raw questions are not returned through error_message_safe: the list is the only channel.
 @pytest.mark.asyncio
 @respx.mock
 async def test_error_message_stays_neutral_for_clarification(monkeypatch):
@@ -175,7 +171,6 @@ async def test_error_message_stays_neutral_for_clarification(monkeypatch):
         assert question not in str(job["error_message_safe"])
 
 
-# Test case 2: outcome metric counts the code itself.
 @pytest.mark.asyncio
 @respx.mock
 async def test_outcome_metric_counts_needs_clarification(monkeypatch):
@@ -196,7 +191,6 @@ def test_outcome_recorder_accepts_needs_clarification_as_known_code():
     }
 
 
-# Test case 4: missing or malformed questions do not break the answer or the hint.
 @pytest.mark.asyncio
 @respx.mock
 @pytest.mark.parametrize("questions", [
@@ -258,7 +252,6 @@ async def test_long_question_is_truncated_keeping_its_beginning(monkeypatch):
     _assert_clarify_intent(job)
 
 
-# Test case 9: a rated job or a broken rating lookup keeps clarify_intent.
 @pytest.mark.asyncio
 @respx.mock
 @pytest.mark.parametrize("path", PATHS)
@@ -292,7 +285,6 @@ async def test_rating_lookup_timeout_keeps_clarify_intent(monkeypatch, path):
     _assert_workaround(job)
 
 
-# Without the right to create a job the existing access hint stays.
 @pytest.mark.asyncio
 @respx.mock
 async def test_without_write_scope_next_action_is_access_hint(monkeypatch):
@@ -307,7 +299,6 @@ async def test_without_write_scope_next_action_is_access_hint(monkeypatch):
     assert job["error_code"] == "NEEDS_CLARIFICATION"
 
 
-# Test case 8: MCP never creates the new job by itself.
 @pytest.mark.asyncio
 @respx.mock
 @pytest.mark.parametrize("path,expected_posts", [
@@ -321,7 +312,6 @@ async def test_clarification_never_triggers_automatic_create(monkeypatch, path, 
     assert post.call_count == expected_posts
 
 
-# Test cases 5 and 6: other failed codes keep their previous answers.
 @pytest.mark.asyncio
 @respx.mock
 @pytest.mark.parametrize("code,workaround_code", [
@@ -373,7 +363,6 @@ async def test_queue_timeout_workaround_is_unchanged(monkeypatch):
     assert "same intent" in " ".join(workaround["steps"])
 
 
-# Test cases 7 and 10: public texts name the scenario (guard, accepted only red).
 @pytest.mark.parametrize("tool_name", [
     "create_report_ai_job", "get_report_ai_job", "rate_report_ai_job",
 ])
@@ -392,9 +381,6 @@ async def test_live_tool_descriptions_mention_needs_clarification():
         assert "NEEDS_CLARIFICATION" in (tools[name].description or "")
 
 
-# Clarified behaviour: a clarification job is not a report to rate, so the
-# "rating could not be registered" notice must not appear on it; other failed
-# jobs keep that notice.
 def _registration_unavailable(monkeypatch):
     _rating_state(monkeypatch)
 
@@ -430,8 +416,6 @@ async def test_other_failed_create_keeps_rating_unavailable_notice(monkeypatch, 
     assert "mcp_rating_unavailable" in job
 
 
-# Clarified behaviour: without questions the hint asks the person for period,
-# filters and grouping instead of pointing at an empty list.
 @pytest.mark.asyncio
 @respx.mock
 @pytest.mark.parametrize("questions", [None, []], ids=["null", "empty"])
@@ -441,7 +425,6 @@ async def test_no_questions_guidance_asks_for_period_filters_grouping(monkeypatc
 
     _assert_clarify_intent(job)
     guidance = job["next_action"]["guidance"]
-    # The empty list may be named, but not offered as the source of questions.
     assert "ask the person job.clarification_questions" not in guidance.lower()
     for word in ("period", "filters", "grouping"):
         assert word in guidance.lower()

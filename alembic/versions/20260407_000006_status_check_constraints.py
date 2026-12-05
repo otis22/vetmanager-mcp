@@ -10,17 +10,10 @@ branch_labels = None
 depends_on = None
 
 
-# Use batch mode for SQLite compatibility (ALTER TABLE ADD CONSTRAINT
-# is not supported by older SQLite versions).
 
 
 def upgrade() -> None:
-    # Normalize any existing rows with unexpected status values to safe defaults
-    # before adding CHECK constraints, otherwise the migration would fail on
-    # production data with legacy values.
     bind = op.get_bind()
-    # Note: NOT IN excludes NULL by SQL semantics, so we explicitly cover NULL too
-    # even though all status columns are declared NOT NULL.
     bind.execute(text(
         "UPDATE accounts SET status = 'active' "
         "WHERE status IS NULL OR status NOT IN ('active')"

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Run one Claude structured-review attempt and preserve diagnostic evidence.
 
 set -euo pipefail
 
@@ -197,7 +196,6 @@ if [[ -e $evidence_parent && ! -d $evidence_parent ]]; then
     printf 'Evidence parent path must be a directory: %s\n' "$evidence_parent" >&2
     exit 73
 fi
-# mkdir -p -m affects only the leaf; umask makes every new parent private.
 if [[ ! -d $evidence_parent ]] && ! (umask 077; mkdir -p "$evidence_parent"); then
     printf 'Could not create evidence parent directory: %s\n' "$evidence_parent" >&2
     exit 73
@@ -241,7 +239,6 @@ cli_version=$($claude_bin --version 2>&1 || true)
 schema=$(cat "$schema_file")
 
 set +e
-# GNU timeout returns after KILL even if Claude ignores TERM. -v preserves the cause.
 if [[ -n $images_manifest ]]; then
     stream_file="$prefix.stream.jsonl"
     timeout --verbose --kill-after="${kill_grace_seconds}s" "${timeout_seconds}s" "$claude_bin" -p --verbose --model "$model" --strict-mcp-config \
@@ -264,7 +261,7 @@ try:
         raise ValueError("stream must have exactly one result event")
     pathlib.Path(sys.argv[2]).write_text(json.dumps(results[0], ensure_ascii=False) + "\n", encoding="utf-8")
 except (OSError, UnicodeError, ValueError, json.JSONDecodeError):
-    pass  # Keep empty envelope; the existing validator rejects this attempt.
+    pass
 PY
     fi
 else

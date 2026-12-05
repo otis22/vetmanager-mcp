@@ -55,10 +55,9 @@ def subtract_intervals(
         cursor = w_start
         for b_start, b_end in busy:
             if b_end <= cursor:
-                continue  # busy before cursor
+                continue
             if b_start >= w_end:
-                break  # busy past this work interval
-            # Clip busy into the work window.
+                break
             clipped_start = max(b_start, cursor)
             clipped_end = min(b_end, w_end)
             if clipped_start > cursor:

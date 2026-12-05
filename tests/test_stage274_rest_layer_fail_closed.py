@@ -20,9 +20,6 @@ from token_scopes import (
 
 SOURCE_DIRECTORIES = ("tools", "resources")
 
-# How a call names the method it will use. `crud_*` wrap the verb, so the verb
-# is in the function name rather than next to the path; `_vm_get` wraps a get,
-# and `_call_vm` carries the verb as its first argument.
 METHOD_IN_FIRST_ARGUMENT = {"_call_vm"}
 CALL_METHODS = {
     "_vm_get": "GET",
@@ -117,8 +114,6 @@ def test_the_scan_actually_finds_the_calls():
     assert any(method == "POST" for method, _, _ in calls)
     assert any(method == "PUT" for method, _, _ in calls)
     assert any(path.endswith("MedicalCards") for _, path, _ in calls)
-    # Wrapper call sites: the path never appears next to a verb there, and a
-    # scanner that only understood direct calls would report them as absent.
     assert any("productsDataForInvoice" in path for _, path, _ in calls)
     assert any(path.startswith("/rest/api/report-ai-job") for _, path, _ in calls)
 
@@ -179,9 +174,6 @@ async def test_the_client_refuses_an_unmapped_write_even_with_every_right():
         await client.post("/rest/api/somethingNew", json={})
 
     assert refused.value.status_code == 403
-    # The refusal must not name a scope: none exists to ask for, and inviting
-    # the caller to request one would send them to their administrator for
-    # nothing.
     assert "scope" not in str(refused.value).lower()
 
 
@@ -199,7 +191,6 @@ async def test_an_unmapped_read_passes_and_leaves_a_trace(monkeypatch, caplog):
 
     client = _client_with_everything()
     with caplog.at_level("WARNING"):
-        # Reaching the network is not the point; the scope gate runs first.
         with pytest.raises(Exception):
             await client.get("/rest/api/somethingNew")
 

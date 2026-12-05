@@ -48,7 +48,6 @@ def _sort_from(route) -> list[dict]:
     return json.loads(q["sort"][0])
 
 
-# ── get_client_upcoming_visits ───────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -94,7 +93,7 @@ async def test_upcoming_visits_builds_filter_with_date_range_and_client():
     filters = _filter_from(route)
     props = {f["property"] for f in filters}
     assert "client_id" in props
-    assert "status" in props  # API-level status IN filter
+    assert "status" in props
     status_filter = next(f for f in filters if f["property"] == "status")
     assert status_filter["operator"].upper() == "IN"
     assert "accepted" in status_filter["value"]
@@ -161,7 +160,6 @@ async def test_upcoming_visits_pet_id_filter():
             {"client_id": 42, "pet_id": 7},
         )
     filters = _filter_from(route)
-    # pet_id maps to patient_id on admission entity
     patient = [f for f in filters if f["property"] == "patient_id"]
     assert patient and patient[0]["value"] == 7
 
@@ -201,7 +199,6 @@ async def test_upcoming_visits_bad_days_rejected():
             )
 
 
-# ── get_daily_schedule ───────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -277,7 +274,6 @@ async def test_daily_schedule_filters_inactive_statuses_via_api():
     ids = {a["id"] for a in data["data"]["admission"]}
     assert ids == {1, 4}
 
-    # Verify the outgoing filter contains status IN [active statuses].
     filters = _filter_from(route)
     status_filter = next(f for f in filters if f["property"] == "status")
     assert status_filter["operator"].upper() == "IN"

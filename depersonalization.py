@@ -17,10 +17,6 @@ REDACTED_EMAIL = "[redacted-email]"
 REDACTED_NAME = "[redacted-name]"
 REDACTED_ADDRESS = "[redacted-address]"
 
-# Stage 275: report columns are named by generated SQL from a Russian request,
-# so the dictionary had to learn Russian. Only qualified names are listed here:
-# a bare "имя" is as often a pet's or a product's as a person's, and redacting
-# those would quietly ruin the report instead of protecting anyone.
 _NAME_KEYS = frozenset({
     "name",
     "firstname",
@@ -29,10 +25,6 @@ _NAME_KEYS = frozenset({
     "fio",
     "clientname",
     "ownername",
-    # Этап 308: оба ключа уходили наружу целиком. `doctorname` — ФИО врача в
-    # плоских строках (`get_inactive_pets`), `contactperson` — контактное лицо
-    # поставщика. Те же имена через `get_users` маскировались, то есть
-    # обещание режима исполнялось непоследовательно.
     "doctorname",
     "username",
     "contactperson",
@@ -66,9 +58,6 @@ _PHONE_KEYS = frozenset({
     "контактныйтелефон",
     "номертелефона",
 })
-# Generated report aliases are untrusted. Only these exact, unambiguous
-# quantitative headings can preserve a bare 10–11 digit count. A contact marker,
-# extra punctuation or a mixed value still goes through normal PII matching.
 _REPORT_QUANTITY_KEYS = frozenset({"количество", "count", "qty"})
 _REPORT_QUANTITY_AMBIGUOUS_WORDS = frozenset({
     "контакт", "контактов", "contact", "contacts", "идентификатор",
@@ -83,10 +72,6 @@ _REPORT_MONEY_DECIMAL_RE = re.compile(
 )
 _EMAIL_KEYS = frozenset({"email", "mail", "почта", "электроннаяпочта", "емейл", "имейл"})
 _ADDRESS_KEYS = frozenset({"address", "адрес", "адресклиента", "адресдоставки"})
-# Этап 308. Кто такой владелец записи — по ключу, под которым она пришла.
-# Формы ответов не единообразны, и правила «взять соседний id» не хватает:
-# `debtors` не совпадает с названием сущности, а у владельца, вложенного в
-# питомца, своего `id` нет вовсе.
 _NOT_A_PERSON = object()
 
 _ENTITY_BY_KEY: dict[str, object] = {
@@ -95,8 +80,6 @@ _ENTITY_BY_KEY: dict[str, object] = {
     "user": "user", "users": "user", "doctor": "user",
     "pet": "pet", "pets": "pet", "inactivepets": "pet", "patient": "pet",
     "supplier": "supplier", "suppliers": "supplier",
-    # Записи, в которых `name` и контакты не принадлежат человеку. Сегодня они
-    # маскируются зря: название вакцины и телефон филиала — не ПДн.
     "vaccination": _NOT_A_PERSON, "vaccinations": _NOT_A_PERSON,
     "role": _NOT_A_PERSON, "roles": _NOT_A_PERSON,
     "type": _NOT_A_PERSON, "types": _NOT_A_PERSON,
@@ -111,7 +94,6 @@ _ENTITY_BY_KEY: dict[str, object] = {
     "street": _NOT_A_PERSON, "streets": _NOT_A_PERSON,
 }
 
-# Вложенная запись без собственного `id`: идентификатор лежит в родителе.
 _NESTED_ID_IN_PARENT = {
     "owner": ("owner_id", "client_id"),
     "client": ("client_id",),
@@ -120,8 +102,6 @@ _NESTED_ID_IN_PARENT = {
     "user": ("user_id", "doctor_id"),
 }
 
-# Поле, чей владелец — не та запись, в которой оно лежит. Строка
-# `inactive_pets[]` несёт питомца, клиента и сотрудника разом.
 _FIELD_ADDRESS: dict[str, tuple[str, tuple[str, ...]]] = {
     "ownername": ("client", ("owner_id", "client_id")),
     "ownerphone": ("client", ("owner_id", "client_id")),
@@ -133,8 +113,6 @@ _FIELD_ADDRESS: dict[str, tuple[str, tuple[str, ...]]] = {
     "username": ("user", ("user_id",)),
 }
 
-# Ключи, персональные только внутри своей записи. `nickname` у сотрудника —
-# такой же идентификатор человека, как ФИО рядом; у кого-то ещё — нет.
 _ENTITY_ONLY_KEYS = {"nickname": "user"}
 
 _PLACEHOLDER_FIELD_RE = re.compile(r"^[A-Za-z0-9_]+$")
@@ -172,41 +150,14 @@ _DATE_OR_DATETIME_RE = re.compile(
 _OWNER_PHRASE_RE = re.compile(
     r"(?u)\b(?i:(?:владелец|хозяин|owner))\s+[A-ZА-ЯЁ][A-Za-zА-Яа-яЁё.\-]+(?:\s+[A-ZА-ЯЁ][A-Za-zА-Яа-яЁё.\-]+){0,2}"
 )
-# `Иванов И. И.`, `Иванов И.И.` and the dotless `Иванов И И` that a report
-# column produces just as often.
-# Stage 275: three words in a row that look like a name. Two would catch a
-# clinic or a street just as often as a person, so the two-word form is left
-# to the other layers on purpose.
-#
-# Latin-aware and case-aware, but NOT case-insensitive.
-#
-# Stage 275 wrote this rule with a plain `(?i)` to catch `ИВАНОВ ПЕТР
-# СЕРГЕЕВИЧ` and `Ivanov Petr Sergeevich`. The flag did catch them — and it
-# also turned `[А-ЯЁA-Z]` into "any letter", so every three ordinary words in a
-# row became a name: `Стрижка когтей собаке` and `Анализ крови общий` came back
-# as `[redacted-name]`. Found 01.09.2026, in production the whole time.
-#
-# The forms are spelled out instead: title case or all caps, in either script.
-# A name is written that way; a sentence is not.
-# One definition of "a word a name is made of", used by every rule below. It
-# has to allow what surnames actually contain — an inner hyphen, an apostrophe,
-# an inner capital — or the rule matches only the tail: `Петров-Водкин Пётр
-# Сергеевич` came back as `Петров-[redacted-name]`, leaving half a surname and
-# a broken value behind (found by review, 01.09.2026).
 _NAME_PART = r"(?:[А-ЯЁ][А-ЯЁа-яё]{1,30}|[A-Z][A-Za-z]{1,30})"
 _NAME_TAIL = r"(?:[А-ЯЁ][А-ЯЁа-яё]{0,30}|[A-Z][A-Za-z]{0,30}|[а-яё]{1,30}|[a-z]{1,30})"
-# `O'Connor` and `Д'Артаньян` start with a single letter before the apostrophe,
-# which the general form cannot allow — a lone capital would turn `А Б В` into
-# a name.
 _SOFT_PUNCTUATION = {
     "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2014": "-",
     "\u2018": "'", "\u2019": "'", "\u02bc": "'",
 }
 _NAME_JOINERS = "['" + re.escape("-" + "".join(_SOFT_PUNCTUATION)) + "]"
 _NAME_WORD = rf"(?:[А-ЯЁA-Z]{_NAME_JOINERS}{_NAME_PART}|{_NAME_PART}(?:{_NAME_JOINERS}{_NAME_TAIL})*)"
-# A quote or list dash touching a name is punctuation when it is not joined
-# to the preceding/following word. An inner apostrophe/hyphen remains part of
-# the same token, so matching must not restart after it or stop before it.
 _NAME_LEFT_EDGE = rf"(?<!\w)(?<!\w{_NAME_JOINERS})"
 _NAME_RIGHT_EDGE = rf"(?!\w)(?!{_NAME_JOINERS}\w)"
 _FULL_NAME_RE = re.compile(
@@ -218,46 +169,26 @@ _EXPLICIT_FIO_LABEL_RE = re.compile(
 _INITIALS_RE = re.compile(
     rf"(?u){_NAME_LEFT_EDGE}{_NAME_WORD}\s+[A-ZА-ЯЁ]\.?\s?[A-ZА-ЯЁ]\.?{_NAME_RIGHT_EDGE}"
 )
-# A patronymic gives a person away on its own: `-ович`, `-евна` and their kin
-# are almost never part of a product or a clinic name, so a two-word "Пётр
-# Сергеевич" is caught here even though a bare two-word name is not.
 _PATRONYMIC_RE = re.compile(
     rf"(?u){_NAME_LEFT_EDGE}{_NAME_WORD}\s+[А-ЯЁ][а-яёА-ЯЁ]*?"
     rf"(?i:ович|евич|ич|овна|евна|ична|инична){_NAME_RIGHT_EDGE}"
 )
-# A value that names a street is an ordinary analytical dimension. Checked
-# after the address rule has had its turn, so a real address is already gone by
-# then and only a bare street name is left to protect from the name rules.
 _STREET_MARKER_RE = re.compile(
     r"(?ui)\b(?:ул\.|улица|пр-?т|проспект|пер\.|переулок|ш\.|шоссе|б-р|бульвар)"
 )
-# A postal address written out. Anchored on the parts that only an address has
-# — city, street, building, flat — so a service name cannot match by accident.
-# A postal address, not a street name. The house or flat part is required: a
-# report grouped by street is a normal analytical dimension, and redacting
-# `улица Красных Партизан` would delete the answer rather than protect anyone.
 _ADDRESS_RE = re.compile(
     r"(?ui)(?:\bг\.\s?[А-ЯЁ][а-яё\-]+[,\s]+)?"
     r"(?:ул\.|улица|пр-?т|проспект|пер\.|переулок|ш\.|шоссе|б-р|бульвар)\s?[А-ЯЁа-яё0-9\-\s.]{2,40}?"
     r"[,\s]+д\.?\s?\d+[А-Яа-я]?(?:[,\s]+(?:кв\.?|оф\.?)\s?\d+)?"
 )
-# Stage 277. Words that make a capitalised pair something other than a person.
-# Checked on the pair itself, not on the whole value: a marker at the start of a
-# comment must not switch the protection off for the name at its end.
 _MARKER_WORDS = frozenset({
-    # instructions and field labels, not people
     "без", "фио",
-    # legal forms
     "ооо", "зао", "пао", "ао", "нко", "ано", "ип", "пк", "фгбу", "гбу", "муп",
     "llc", "ltd", "inc",
-    # organisations
     "клиника", "ветклиника", "аптека", "центр", "госпиталь", "лаборатория",
     "сеть", "филиал", "отделение", "clinic", "pharma",
-    # saints and holidays
     "святой", "святая", "преподобный", "блаженный", "день",
 })
-# Report-only technical words can occur in a product triple. They must not
-# suppress the general surname+initials and known given-name rules.
 _REPORT_TECHNICAL_WORDS = frozenset({
     "на", "от", "использование", "рентген", "серия", "анестезия", "шапочка",
     "стационарные", "мелоксиветом", "обработка", "тест-экспресс",
@@ -273,27 +204,16 @@ _REPORT_TECHNICAL_INITIALS = {
     "панлейкопению": frozenset({"AГ"}),
     "анестезия": frozenset({"II", "IV"}),
 }
-# Place words also block the pair that follows them: a street really is named
-# by what comes after the word `улица`, so one step back is honest here. No
-# such step for organisations — after `Ветклиника` there can be a name or a
-# person, and erring toward a leak is not allowed.
 _PLACE_WORDS = frozenset({
     "улица", "ул", "проспект", "пр", "переулок", "пер", "шоссе", "бульвар",
     "площадь", "сквер", "парк", "поселок", "село", "деревня", "станция",
     "район", "микрорайон", "город", "г",
 })
-# A commercial tail is a tail. `Вера Плюс` is a name of a business; `Vet Petr`
-# is a person, and the only difference is where the marker stands. Letting such
-# a word stand first would make it a shield for real names.
 _TAIL_WORDS = frozenset({
     "плюс", "люкс", "сервис", "групп", "трейд", "фарм", "вет", "эконом",
     "премиум", "plus", "group", "vet",
 })
 _PAIR_WORD_RE = re.compile(r"(?u)[^\W\d_]+(?:['\-][^\W\d_]+)*")
-# Stage 277: the one lowercase form worth taking. Requiring capitals is what
-# keeps `вялый паралич` out of the patronymic rule, so lowercase is allowed
-# here only when the first word is a known given name — `петр сергеевич` is a
-# person, `вялый паралич` is a diagnosis, and the dictionary knows which.
 _LOWER_PATRONYMIC_RE = re.compile(
     r"(?ui)\b([^\W\d_]{2,31})\s+([^\W\d_]*?(?:ович|евич|овна|евна|ична|инична))\b"
 )
@@ -323,8 +243,6 @@ def _blocks_pair(word: str, *, is_second: bool) -> bool:
 
 
 def _redact_full_names(text: str, *, skip_generic: bool = False) -> str:
-    # Lookahead lets a valid triple start immediately after a skipped marker
-    # triple: "Без ФИО Иванов Пётр Сергеевич" must still hide all of the name.
     parts: list[str] = []
     position = 0
     for match in _FULL_NAME_RE.finditer(text):
@@ -335,12 +253,10 @@ def _redact_full_names(text: str, *, skip_generic: bool = False) -> str:
         if _fold(words[0]) == "фио" and not any(
             _fold(word) in _MARKER_WORDS for word in words[1:]
         ):
-            # The field label makes the next two title-case words a name even
-            # when neither is in the given-name dictionary (John Smith).
             name_start = start + match.group(1).index(words[1], len(words[0]))
             following = _FULL_NAME_RE.match(text, name_start)
             if following and not skip_generic:
-                continue  # A following third name word is handled as a triple.
+                continue
             if following:
                 end = following.end(1)
             parts.extend((text[position:name_start], REDACTED_NAME))
@@ -486,8 +402,6 @@ def _record_address(
     """Чья это запись и какой у неё идентификатор."""
     entity = _ENTITY_BY_KEY.get(_normalize_key(key or "")) if key else None
     if entity is None:
-        # Стартовая сущность из имени инструмента приходит без идентификатора:
-        # его несёт сама запись, до которой мы только сейчас дошли.
         if inherited is not None and inherited[1] is None and isinstance(inherited[0], str):
             record_id = _positive_id(mapping.get("id"))
             if record_id is not None:
@@ -504,16 +418,10 @@ def _record_address(
     return (entity, record_id)
 
 
-# Stage 309: the placeholder format lives in exactly two functions — a builder
-# and a detector. A shared regex alone would not be enough: a test that checks
-# the detector with the same regex only proves the regex matches itself, while
-# the generator quietly drifts away.
 ADDRESSED_PLACEHOLDER_ENTITIES = frozenset({"client", "user", "pet", "supplier"})
 _ADDRESSED_PLACEHOLDER_RE = re.compile(
     r"\[(?:" + "|".join(sorted(ADDRESSED_PLACEHOLDER_ENTITIES)) + r"):[1-9]\d*:[A-Za-z0-9_]+\]"
 )
-# Real MCP arguments are shallow; anything deeper is a malformed call, not a
-# legitimate payload we failed to handle.
 _ARGUMENT_SCAN_MAX_DEPTH = 50
 
 
@@ -658,24 +566,16 @@ def sanitize_report_value(text: str, *, trusted_titles: frozenset[str] = frozens
     if not text:
         return text
     if text in trusted_titles and _EXPLICIT_FIO_LABEL_RE.search(text):
-        # The label is an independent person signal, including when it touches
-        # punctuation. Never leave a surname beside a partial mask.
         return REDACTED_NAME
-    # Only the original, whole cell may receive the owner-approved exception.
-    # Normalisation or a partial match must never create catalog equality.
     catalog_match = _catalog_may_skip_generic_triple(text, trusted_titles)
     cleaned = _normalize_soft_punctuation(text)
     cleaned = _EMAIL_RE.sub(REDACTED_EMAIL, cleaned)
-    # The address goes first so that what remains can be judged on its own: a
-    # leftover street marker then means a street name, not an address.
     cleaned = _ADDRESS_RE.sub(REDACTED_ADDRESS, cleaned)
     if not _STREET_MARKER_RE.search(cleaned):
         cleaned = _redact_full_names(cleaned, skip_generic=catalog_match)
         cleaned = _PATRONYMIC_RE.sub(REDACTED_NAME, cleaned)
         cleaned = _INITIALS_RE.sub(_redact_report_initials, cleaned)
 
-    # Stage 277 stands outside the street guard on purpose: it carries its own,
-    # which looks at the pair rather than at the whole value.
     cleaned = redact_given_name_pairs(cleaned)
     cleaned = _LOWER_PATRONYMIC_RE.sub(
         lambda match: REDACTED_NAME if _is_given_name(match.group(1)) else match.group(0),
@@ -718,12 +618,8 @@ def _safe_report_money_decimal(value: str) -> bool:
 
 
 def _safe_report_decimal_cell(column: str, value: str) -> bool:
-    # A fixed-scale quantity can look phone-shaped even when the matcher starts
-    # at the integer digit (for example 8.3400000000). The vetted heading and
-    # whole-cell format provide the boundary for this new exception.
     if _is_extended_quantity_heading(column) and column not in report_money_columns([column]):
         return not value.startswith(("+", "-")) and bool(_REPORT_MONEY_DECIMAL_RE.fullmatch(value))
-    # Keep the pre-existing money and exact quantity contracts as they were.
     return _safe_report_money_decimal(value)
 
 
@@ -744,10 +640,6 @@ def _report_decimal_columns(columns: Any) -> set[str]:
     }
 
 
-# Ответ на «дай одну запись» приходит без ключа-контейнера: `get_client_by_id`
-# отдаёт `{"data": {"id": 42, ...}}`, и назвать сущность нечем — кроме имени
-# инструмента, который её вернул. Для всего ответа этого мало (в нём бывает
-# несколько сущностей), но для корня ровно достаточно.
 _ENTITY_BY_TOOL = {
     "get_client_by_id": "client",
     "get_client_profile": "client",
@@ -852,42 +744,20 @@ def _sanitize_value(
     if not isinstance(value, str):
         return value
 
-    # A tool may deliberately return the already-addressed final value (the
-    # daily schedule does this for doctor_name). Reclassifying it by the outer
-    # response key would silently change its resolver field.
     if _ADDRESSED_PLACEHOLDER_RE.fullmatch(value):
         return value
 
     entity = address[0] if address else None
     if key and _is_free_text_key(key):
-        # Свободный текст чистится всегда — и внутри записи, не относящейся к
-        # человеку. «Запись не про человека» верно для её **полей**: название
-        # товара, телефон филиала. Для текста, который набирают руками, оно не
-        # верно: туда попадает что угодно. Найдено ревью дифа — сентинел
-        # выключал очистку заодно, и телефон с почтой уходили сырыми.
-        #
-        # Адресности здесь нет намеренно: найденное внутри текста ФИО может
-        # принадлежать владельцу, врачу или третьему лицу, и адрес записи о
-        # нём ничего не говорит.
         cleaned = sanitize_text(value)
-        # В режиме отчёта — оба слоя, а не первый вместо второго. Пары
-        # «Фамилия Имя» по словарю ловит именно `sanitize_report_value`, и без
-        # неё защита отчёта зависела от того, как клиника назвала колонку:
-        # `c1` чистилась строже, чем `description`. Дефект старше этапа 308.
         return sanitize_report_value(cleaned) if report_mode else cleaned
     if entity is _NOT_A_PERSON and not report_mode:
-        # Название вакцины, роли, породы, контакты филиала — не персональные
-        # данные, и маскировать их значит терять данные без выигрыша.
         return value
     if key:
         replacement = _redaction_for_key(key, entity=entity)
         if replacement is not None:
             return _addressed_placeholder(key, record=record, address=address) or replacement
     if report_mode:
-        # Report AI's generated row may carry a fixed-scale numeric decimal.
-        # Only a complete cell in a vetted numeric column can bypass a phone
-        # match confined to its fractional digits. Never alter the shared
-        # matcher, free text, previews or CSV cells.
         if (
             quantity_path == "row_cell"
             and key is not None

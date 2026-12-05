@@ -7,10 +7,6 @@ from collections.abc import Iterator
 from datetime import date
 
 
-# A phone is either a contiguous 10–15 digit number, a deliberately structured
-# local form, or an explicitly international grouped form. Prefixless 3/3/2/2
-# groups require a nearby contact marker: clinical rows and SVG coordinates
-# must not become personal data.
 _PHONE_RE = re.compile(
     r"(?<!\d)(?:"
     r"(?:\+\d{10,11}|[0-79]\d{9}|\d{11})"

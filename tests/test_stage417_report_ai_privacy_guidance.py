@@ -101,7 +101,6 @@ async def test_rating_scale_and_final_step_keep_their_meaning():
     rate = tools["rate_report_ai_job"].description
     helper = get_report_ai_prompt_helper_text()
     _assert_rating_contract(rate, helper)
-    # Break each protected surface in memory to prove this guard goes red.
     with pytest.raises(AssertionError):
         _assert_rating_contract(rate.replace("5–6 = решил частично", "5–6 = решил полностью"), helper)
     with pytest.raises(AssertionError):

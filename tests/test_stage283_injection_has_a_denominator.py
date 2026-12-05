@@ -113,7 +113,6 @@ async def test_a_failed_lookup_is_not_confused_with_no_match(monkeypatch) -> Non
     assert "get_pets|no_match|failure" not in counts
 
 
-# --- Этап 283.2 — «найдётся при разборе» и «дойдёт до агента» разные вещи ----
 
 
 @pytest.mark.asyncio
@@ -167,8 +166,6 @@ async def test_triage_separates_manual_reach_from_injection_reach(
     only_fingerprint = _cells("get_invoices")
     with_rules = _cells("get_pets")
 
-    # Найдутся при ручном разборе оба; дойдёт до агента при отказе — только
-    # тот, у кого есть написанное человеком правило.
     assert only_fingerprint[matchable_at] == "yes"
     assert only_fingerprint[injection_at] == "no"
     assert with_rules[matchable_at] == "yes"

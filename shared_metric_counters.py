@@ -150,8 +150,6 @@ class RedisMetricCounters:
         if family not in SHARED_COUNTER_FAMILIES or count <= 0:
             raise ValueError("Unsupported metric counter")
         if family == "mcp_transport_rejections_total":
-            # Old slots do not know this family and reject unknown fields in
-            # COUNTERS_KEY. A separate key keeps mixed-version rollout safe.
             self._redis.hincrby(MCP_TRANSPORT_COUNTERS_KEY, label_key, count)
             return
         if family == "mcp_handshake_total":
@@ -587,7 +585,6 @@ class RedisMetricCounters:
         for digest in digests:
             if not self.resolve_report_ai_guidance(digest, "abandoned_wait", now,
                                                    ttl_seconds, expiry_only=True):
-                # A resolved or missing record must leave the index too.
                 key = REPORT_AI_GUIDANCE_KEY_PREFIX + digest
                 if not self._redis.exists(key) or self._redis.hget(key, "outcome"):
                     self._redis.zrem(REPORT_AI_GUIDANCE_EXPIRY_INDEX, digest)
@@ -813,7 +810,7 @@ class RedisMetricCounters:
             result.update({family: {} for family in HISTOGRAM_FAMILIES})
             for key in self._redis.scan_iter(match=HISTOGRAM_KEY_PREFIX + "*"):
                 row = self._redis.hgetall(key)
-                if not row:  # SCAN can race with rollback cleanup.
+                if not row:
                     continue
                 family = row["family"]
                 if family not in HISTOGRAM_FAMILIES:

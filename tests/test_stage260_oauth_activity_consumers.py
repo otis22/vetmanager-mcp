@@ -59,8 +59,6 @@ async def _seed_oauth_only_account(session, *, now: datetime, used_at: datetime 
     )
     session.add(connection)
     await session.flush()
-    # A grant always belongs to a registered client; the live-access check
-    # requires that client to still be active, so the fixture must have one.
     session.add(
         OAuthClient(
             client_id="vm_oc_stage260",
@@ -137,7 +135,6 @@ async def test_silence_gauge_measures_oauth_account_from_its_last_request(sessio
         await scan_activation_telemetry(session, now=now)
 
     gauges = snapshot_service_metrics()["account_last_request_age_hours"]
-    # The snapshot keys accounts as strings — the gauge is a label, not an int.
     assert str(account_id) in gauges
     assert 2.5 <= gauges[str(account_id)] <= 3.5
 
@@ -180,7 +177,6 @@ def test_rendered_activation_state_counts_oauth_usage():
         oauth_grants=[used_grant],
     ) == "ready"
 
-    # A connected but never-used agent is still a step further than no access.
     assert compute_activation_state(
         active_connection={"id": 1},
         integration_health_status="active",
@@ -188,7 +184,6 @@ def test_rendered_activation_state_counts_oauth_usage():
         oauth_grants=[unused_grant],
     ) == "needs_client_use"
 
-    # No access of either kind stays "issue something first".
     assert compute_activation_state(
         active_connection={"id": 1},
         integration_health_status="active",
@@ -211,7 +206,6 @@ async def test_product_report_counts_oauth_only_account_as_live(session_factory)
         account_id = await _seed_oauth_only_account(
             session, now=now, used_at=now - timedelta(days=1)
         )
-        # Registered long ago, so it is old enough to qualify as dead.
         account = await session.get(Account, account_id)
         account.created_at = now - timedelta(days=60)
         await session.commit()
@@ -238,8 +232,6 @@ async def test_zombie_archiver_spares_oauth_only_account(session_factory, monkey
         )
         account = await session.get(Account, account_id)
         account.created_at = now - timedelta(days=60)
-        # Drop the connection: it is the only thing protecting such an account
-        # today, and the protection should not depend on it.
         connection = await session.scalar(
             select(VetmanagerConnection).where(VetmanagerConnection.account_id == account_id)
         )
@@ -321,7 +313,6 @@ async def test_live_access_ignores_spent_refresh_token(session_factory):
     async with session_factory() as session:
         assert account_id in await accounts_with_live_oauth_access(session, now=now)
 
-    # Expire the access token and leave only a refresh token that was already used.
     async with session_factory() as session:
         access = await session.scalar(select(_Access))
         access.expires_at = now - timedelta(minutes=1)

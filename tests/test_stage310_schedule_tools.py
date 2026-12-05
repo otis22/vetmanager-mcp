@@ -65,8 +65,6 @@ async def test_creating_a_shift_carries_the_type_upstream_requires():
 
     body = _body_of(route)
     assert body["type"] == 2
-    # Required by the model too, and 0 is what every real row on the stand
-    # carries. Leaving it out is what the model rejects, not the value.
     assert body["shedule_id"] == 0
     assert body["begin_datetime"] == "2027-03-01 09:00:00"
 
@@ -79,8 +77,6 @@ async def test_a_shift_without_a_type_never_reaches_the_clinic():
         return_value=httpx.Response(201, json={"data": {"id": 7}})
     )
     headers_patch, runtime_patch = bearer_runtime_patch()
-    # A missing required argument is rejected by argument validation, before
-    # the body runs at all — which is the point: the call never leaves us.
     with headers_patch, runtime_patch, pytest.raises(ValidationError):
         await mcp.call_tool(
             "create_timesheet",
@@ -98,9 +94,6 @@ async def test_a_shift_without_a_type_never_reaches_the_clinic():
 @pytest.mark.asyncio
 @respx.mock
 async def test_editing_a_shift_sends_only_what_changed():
-    # Stage 311 took the two time boundaries out of this test: they are now
-    # changed in pairs, because one of them alone cannot be checked against
-    # the other. Everything else still travels on its own.
     billing_mock()
     route = respx.put(f"{BASE}/rest/api/timesheet/7").mock(
         return_value=httpx.Response(200, json={"data": {"id": 7}})

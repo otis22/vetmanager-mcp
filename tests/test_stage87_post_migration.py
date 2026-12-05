@@ -28,9 +28,6 @@ DOMAIN = "testclinic"
 API_KEY = "test-key-mock"
 BASE = "https://testclinic.vetmanager.cloud"
 
-# Stage 109.4: removed dead `PROMPTS_SRC = Path(...).read_text()` module-level
-# load — never used by any test in this file, but crashed collection if
-# prompts.py moved (future subpackage reorg).
 
 
 def billing_mock():
@@ -65,7 +62,6 @@ def _query_of(route) -> dict:
     return {k: v[0] for k, v in q.items()}
 
 
-# ── tools/pet.py::create_pet ────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -89,7 +85,6 @@ async def test_create_pet_payload_uses_owner_id():
     assert "client_id" not in body
 
 
-# ── tools/operations.py::get_timesheets ──────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -112,7 +107,6 @@ async def test_get_timesheets_uses_doctor_id_filter():
         for f in filters
     ), f"expected doctor_id=7 filter, got {filters}"
 
-    # Must NOT send the legacy top-level userId query param.
     query = _query_of(route)
     assert "userId" not in query
 
@@ -133,7 +127,6 @@ async def test_get_timesheets_without_doctor_id_sends_no_filter():
     assert not any(f.get("property") == "doctor_id" for f in filters)
 
 
-# ── prompts.py: sweep verification ──────────────────────────────────────────
 
 
 async def _render_prompt_body(prompt_name: str, **kwargs) -> str:

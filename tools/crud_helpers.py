@@ -23,9 +23,6 @@ from vetmanager_client import VetmanagerClient
 
 T = TypeVar("T")
 
-# Stage 103.6: _instrumented_call is now canonical in service_metrics.
-# This re-export preserves backward compatibility for any future caller
-# (and for tests that may import _instrumented_call from crud_helpers).
 
 
 def total_order_sort(

@@ -105,9 +105,6 @@ async def test_get_report_ai_prompt_helper_tool_matches_prompt_body():
     assert "good.id" in helper_text
     assert "код/артикул/наименование товара" in helper_text
     assert "Пустой результат — это результат" in helper_text
-    # Этап 286: умолчание для выручки — исполненные счета, а не касса.
-    # Прежняя строка закрепляла обратное и вернула бы то самое расхождение,
-    # ради устранения которого этап и делался.
     assert "Источник — выставленные счета со статусом «исполнен»" in helper_text
     assert "6–10 секунд" in helper_text
     assert "а не данные клиники" in helper_text
@@ -173,7 +170,6 @@ def test_report_ai_guidance_descriptions_name_helper_and_fallback_policy():
     assert "XYZ" not in job_description
 
     data_description = SPECIAL_TOOL_DESCRIPTIONS["get_report_ai_job_data"]
-    # Этап 350: релиз снял старое ограничение рендера.
     assert "10000 rows" in data_description
     assert "limited=true" in data_description
     assert "csv_export_url" in data_description
@@ -234,7 +230,6 @@ async def test_report_ai_guidance_reaches_live_tool_descriptions():
     assert "XYZ" not in job_description
 
     data_description = tools_by_name["get_report_ai_job_data"].description
-    # Этап 350: релиз снял старое ограничение рендера.
     assert "10000 rows" in data_description
     assert "limited=true" in data_description
     assert "csv_export_url" in data_description

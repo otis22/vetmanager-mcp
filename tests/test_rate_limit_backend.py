@@ -20,7 +20,6 @@ from service_metrics import render_prometheus_metrics, snapshot_service_metrics
 from web_security import check_rate_limit
 
 
-# ── In-memory backend ────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -79,7 +78,6 @@ async def test_in_memory_isolated_per_namespace():
     assert await backend.count_in_window("register", "user1", window_seconds=60) == 0
 
 
-# ── Redis backend (via fakeredis) ────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -145,7 +143,6 @@ async def test_redis_backend_reset_all_only_clears_own_prefix():
     assert await client.get("other:key") == "should-survive"
 
 
-# ── Factory selection ────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -316,7 +313,6 @@ async def test_shutdown_rate_limit_backend_closes_redis_client(monkeypatch):
     ]
 
 
-# ── Resilient Redis backend (mid-operation fallback) ────────────────────────
 
 
 class _BrokenRedis:
@@ -415,7 +411,6 @@ async def test_resilient_redis_strict_timeout_propagates_and_records_metric():
     assert snapshot["rate_limit_backend_degraded_total"]["strict_failure"] >= 1
 
 
-# ── Concurrency / interleaving ──────────────────────────────────────────────
 
 
 @pytest.mark.asyncio

@@ -117,8 +117,6 @@ def test_persistent_log_handler_rotates_and_bounds_files(tmp_path, monkeypatch):
     две недели хранения в сутки, стоило нагрузке нарезать 15 файлов за день.
     """
     monkeypatch.setattr("structured_logging.PERSISTENT_LOG_MAX_BYTES", 1)
-    # 10 байт — ровно «two\n» плюс «three\n»: бюджет держит два последних файла
-    # и срезает самый старый.
     monkeypatch.setattr("structured_logging.PERSISTENT_LOG_MAX_TOTAL_BYTES", 10)
     handler = PersistentRotatingFileHandler(str(tmp_path))
     handler.setFormatter(logging.Formatter("%(message)s"))
@@ -134,9 +132,6 @@ def test_mcp_compose_contract_enables_persistent_and_error_tracking_envs():
     compose = Path("docker-compose.yml").read_text()
 
     for value in (
-        # Этап 285: список, а не отображение. `- ERROR_TRACKING_DSN` без
-        # значения передаёт настройку, только если она задана; прежняя форма
-        # `${X:-}` клала в контейнер пустую строку.
         "- PERSISTENT_LOG_PATH=/var/log/vetmanager-mcp",
         "- ERROR_TRACKING_DSN\n",
         "- ERROR_TRACKING_ENVIRONMENT=${ERROR_TRACKING_ENVIRONMENT:-production}",
@@ -157,10 +152,6 @@ def test_release_is_a_build_arg_not_a_runtime_compose_override():
     assert "ENV ERROR_TRACKING_RELEASE=${ERROR_TRACKING_RELEASE}" in dockerfile
     assert "ERROR_TRACKING_RELEASE: ${GIT_SHA:-unknown}" in compose
 
-    # Этап 285: проверка наличия строки не различала блоки, и сторож остался
-    # зелёным, когда имя ошибочно попало ещё и в `environment`. На проде
-    # GIT_SHA не экспортирован — подстановка дала бы `unknown` и затёрла
-    # настоящий SHA, вшитый в образ. Поэтому проверяется именно блок.
     mcp_service = compose[compose.index("\n  mcp:"):compose.index("\n  prometheus:")]
     environment_block = mcp_service[mcp_service.index("    environment:"):]
 

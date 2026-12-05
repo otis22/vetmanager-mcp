@@ -26,8 +26,6 @@ from observability_logging import RUNTIME_LOGGER
 
 CUSTOM_CLINIC_HOSTS_ENV = "CUSTOM_CLINIC_HOSTS"
 
-# Разбор дешёвый, но `validate_domain` вызывается на каждом запросе рантайма,
-# поэтому результат держим до тех пор, пока не изменилось само значение.
 _parsed_cache: tuple[str, dict[str, str]] | None = None
 
 

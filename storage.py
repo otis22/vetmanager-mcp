@@ -102,10 +102,6 @@ def create_database_engine(database_url: str | None = None) -> AsyncEngine:
     if normalized_url.startswith("postgresql"):
         pool_size, max_overflow = validate_mcp_pool_budget()
         kwargs.update({
-            # Этап 285: env_int терпит пустое значение и возвращает дефолт;
-            # сырой int("") ронял бы старт при `DB_POOL_SIZE=` в .env.
-            # Для single-process legacy конфигурации ноль остаётся допустим;
-            # режим трёх slot запрещает pool_size=0 через startup guard.
             "pool_size": pool_size,
             "max_overflow": max_overflow,
             "pool_timeout": 30,

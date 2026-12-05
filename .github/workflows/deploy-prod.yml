@@ -9,7 +9,6 @@ permissions:
   actions: read
   contents: read
 
-# Releases share one Compose project and nginx site. Queue every cutover.
 concurrency:
   group: deploy-prod
   cancel-in-progress: false
@@ -33,7 +32,6 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
-          # Refuse stale Tests replays independently of baseline/API availability.
           main_sha="$(git rev-parse refs/remotes/origin/main)"
           checkout_sha="$(git rev-parse HEAD)"
           if [ "$HEAD_SHA" != "$main_sha" ] || [ "$checkout_sha" != "$HEAD_SHA" ]; then
@@ -43,7 +41,6 @@ jobs:
           base_sha="$(python3 scripts/deploy_baseline.py)" || base_sha=""
           should_deploy=true
           if [ -z "${base_sha}" ]; then
-            # Never silently skip a deploy without a proven successful baseline.
             echo "should_deploy=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -53,8 +50,6 @@ jobs:
               exit 1
             fi
           fi
-          # Both rename paths and raw non-ASCII names must reach the classifier.
-          # An error in either side of the pipe explicitly requires deployment.
           if decision="$(git -c core.quotepath=false diff --name-only -z --no-renames \
             "${base_sha}" "${HEAD_SHA}" | ./scripts/deploy_scope_check.sh)"; then
             case "$decision" in
@@ -157,8 +152,6 @@ jobs:
 
       - name: Verify public MCP read-only tool
         id: public_smoke
-        # External DNS/TLS can be unavailable from the runner after a healthy
-        # internal cutover. Report it without triggering another deployment.
         continue-on-error: true
         env:
           PROD_SMOKE_BEARER_TOKEN: ${{ secrets.PROD_SMOKE_BEARER_TOKEN }}

@@ -261,7 +261,7 @@ def test_nightly_api_only_reaches_inventory(monkeypatch, tmp_path):
     monkeypatch.setattr("sys.argv", ["nightly", "--evidence-dir", str(tmp_path / "evidence")])
     calls = []
     monkeypatch.setattr(nightly, "run_command", lambda name, *a: calls.append(name) or 1)
-    assert nightly.main() == 1  # intentional inventory failure, no real execution
+    assert nightly.main() == 1
     assert calls == ["inventory"]
     summary = json.loads((tmp_path / "evidence/artifact/summary.json").read_text())
     assert len(summary["not_configured"]) == 6

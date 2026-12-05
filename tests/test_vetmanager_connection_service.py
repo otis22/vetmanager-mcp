@@ -99,7 +99,7 @@ async def test_two_process_equivalent_saves_serialize_on_account_row(monkeypatch
 
         first = asyncio.create_task(save("clinic-a"))
         await asyncio.wait_for(first_inside.wait(), 5)
-        connection_service._ACCOUNT_SAVE_LOCKS.clear()  # independent slot memory
+        connection_service._ACCOUNT_SAVE_LOCKS.clear()
         second = asyncio.create_task(save("clinic-b"))
         await asyncio.sleep(.15)
         assert len(entered) == 1, "second slot crossed the PG account lock"

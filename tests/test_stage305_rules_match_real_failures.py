@@ -47,12 +47,11 @@ class RealFailure:
     events: int
     tool: str
     exc: BaseException
-    covered_by: str | None  # slug правила или None, если правила быть не должно
+    covered_by: str | None
     note: str
 
 
 CORPUS: tuple[RealFailure, ...] = (
-    # --- контракт фильтра и сортировки: апстрим отвечает 406 ---
     RealFailure(
         4, "get_admissions",
         VetmanagerError("Upstream API error (HTTP 406) — Invalid sort item name: <date_admission>.", 406),
@@ -78,7 +77,6 @@ CORPUS: tuple[RealFailure, ...] = (
         VetmanagerError("Upstream API error (HTTP 406) — Invalid sort item: property is required.", 406),
         "upstream-rejects-field-name", "PYTHON-V",
     ),
-    # --- тот же класс, но отказал наш собственный валидатор ---
     RealFailure(
         2, "get_cassa_closes",
         SortPropertyValidationError(
@@ -86,19 +84,16 @@ CORPUS: tuple[RealFailure, ...] = (
         ),
         "upstream-rejects-field-name", "наш валидатор, PYTHON-7",
     ),
-    # --- запись без клиники ---
     RealFailure(
         5, "create_medical_card",
         VetmanagerError("Upstream API error (HTTP 500) — No Clinic selected", 500),
         "write-needs-clinic", "PYTHON-15",
     ),
-    # --- экспорт отчёта ---
     RealFailure(
         4, "get_report_export_download",
         reportable_error("Getting report export file failed HTTP 404."),
         "report-export-not-available", "PYTHON-H",
     ),
-    # --- ошибка вызывающего: достижимо с этапа 307 ---
     RealFailure(
         4, "save_report_ai_job_as_report",
         ToolInputError(
@@ -114,7 +109,6 @@ CORPUS: tuple[RealFailure, ...] = (
         ),
         "report-export-not-available", "PYTHON-N",
     ),
-    # --- то, на что правила в этом этапе быть НЕ должно ---
     RealFailure(
         5181, "get_invoice_by_id",
         VetmanagerUpstreamUnavailable("VM API circuit breaker half-open for alternativa; probe already in flight"),
@@ -127,32 +121,8 @@ CORPUS: tuple[RealFailure, ...] = (
     ),
 )
 
-# Раздел «недостижимо по замыслу» опустел на этапе 307. Он существовал ради
-# двух классов выше: они стали `ToolInputError` уже после того, как их события
-# записались в Sentry (этап 265.6 — 27.08.2026, этап 280 — 04.09.2026), и
-# потому несли подпись механизма, не проходя через него сегодня. Этап 307
-# разделил приглашение сообщить о дефекте и доставку playbook — обвинение
-# по-прежнему выключено, а playbook доезжает, и правила под них стали
-# осмысленными.
-#
-# Урок, ради которого этот комментарий остаётся: корпус из Sentry показывает
-# поведение кода **на момент события**, а не сегодняшнее.
 
 
-# Этап 307, найдено ревью дифа. `INVALID_TRANSITION` — один код на четыре
-# разные ситуации (`tools/report_ai.py:682`): подтверждение не из
-# `needs_confirmation`, сохранение из неподходящего статуса, запрос данных до
-# сохранения, недопустимый переход. Правило под одну из них не смеет отвечать
-# за остальные: playbook «сначала подтверди кандидата» на запросе данных из
-# `ready_to_save` уводит агента не туда.
-#
-# Мало сузить правило до инструмента: один и тот же
-# `save_report_ai_job_as_report` отказывает и из `queued`, и из
-# `needs_confirmation`, а подтверждать кандидата можно только во втором
-# случае. Найдено вторым прогоном ревью дифа.
-#
-# Корпус выше состоит из настоящих событий Sentry и потому эти случаи не
-# ловит — их там просто не было. Точность проверяется отдельно.
 OTHER_TRANSITIONS: tuple[RealFailure, ...] = (
     RealFailure(
         0, "get_report_ai_job_data",
@@ -270,11 +240,6 @@ def test_the_older_rules_still_match_what_they_were_written_for() -> None:
     текстовый маркер, и правило обязано узнать собственный отказ.
     """
     for item in SEED_ISSUES:
-        # Условий может быть несколько, и все они обязательны. Внутри условия
-        # смотрим на оператор: `contains_any` довольствуется одним маркером,
-        # `contains_all` требует всех. Этап 307 завёл первое правило со вторым
-        # оператором, и прежняя выборка «первый маркер каждого условия» стала
-        # собирать текст, которому правило не отвечает.
         markers: list[str] = []
         for condition in item.match_rules["all"]:
             if condition["field"] != "normalized_error_text":

@@ -39,53 +39,23 @@ _TOOL_ERROR_CAPTURE_MARKER = "_vetmanager_mcp_error_tracking_handled"
 _configured = False
 _ACCOUNT_FEEDBACK_PATH = "/account/agent-feedback"
 
-# Substrings matched case-insensitively against header/cookie/body keys.
-# Any key containing one of these is replaced with _REDACTED.
 _SENSITIVE_KEY_PATTERNS = (
     "token", "key", "secret", "auth", "api", "cookie", "bearer", "password",
     "credential", "session", "csrf",
-    # Webhook/HMAC/JWT ecosystem (Stripe, GitHub, Slack webhooks etc.)
     "signature", "jwt", "hmac", "otp", "passphrase",
-    # Stage 100.4: OAuth2 DPoP proof-of-possession + generic "signed" prefix
     "dpop", "signed",
-    # Personal/request routing data. Clinic domain deliberately is not here:
-    # owner approved it as incident-diagnostic metadata for stage 233.5.
     "client_ip", "x-forwarded-for", "x-real-ip", "remote_addr", "ip_address",
     "email", "phone", "login", "password",
-    # Stage 281: who is calling us. Found on 4 of 80 production events as
-    # `X-Openai-Subject` — a stable identifier of the caller's end user, kept
-    # because no familiar word appeared in its name. `X-Openai-Session` beside
-    # it was cleaned only by the accident of the word "session".
     "subject",
-    # Stage 278: names holding a report export locator. The address itself is a
-    # public link to the uncleaned file, so it is a credential in everything but
-    # name.
     "locator", "csv_file", "csv_semicolon_file", "xlsx_file", "html_file",
     "export_url", "download_url",
 )
-# Stage 278: a URL sitting in a local variable is almost never the thing that
-# explains a crash, and here one of them is the key to a clinic's whole export.
-# Key names catch `locator`; this catches the same address hiding inside a
-# `payload` that no key name marks as sensitive.
 _URL_IN_VALUE_RE = re.compile(r"https?://[^\s'\"<>\\]+")
 
-# Stage 281: the caller's own request metadata, copied out of the headers into
-# a local variable. Headers are cleaned in `request.headers`; the copy in
-# `vars.meta_dict` was not, and carried `x-codex-turn-metadata` — 310 characters
-# including the caller's workspace filesystem path. Matched exactly, not as a
-# substring: bare `meta` and `metadata` are too common to redact blindly, and a
-# tracking system that hides ordinary variables stops explaining its own crashes.
 _CALLER_METADATA_KEYS = frozenset({"meta_dict", "_meta"})
 
-# The same blob also arrives under its own names — as a header, in `extra`, or
-# as a frame variable of its own. Review of stage 281 found that the wrapper
-# names above protected it only while it stayed wrapped, so protection depended
-# on the shape of the event rather than on what the field is.
 _CALLER_METADATA_PATTERNS = ("turn-metadata", "tooluseid", "threadid")
 
-# Exact allowlist of keys that would match a sensitive pattern but are
-# actually safe to keep (observability metadata, not credentials).
-# Lowered before comparison.
 _SAFE_KEY_WHITELIST = frozenset({
     "x-request-id",
     "x-correlation-id",
@@ -98,11 +68,9 @@ _SAFE_KEY_WHITELIST = frozenset({
     "accept-language",
     "host",
     "referer",
-    # `api`-substring false positives: version/protocol metadata, not creds.
     "api-version",
     "x-api-version",
     "api_version",
-    # Generic HTTP response metadata occasionally echoed into events.
     "retry-after",
     "location",
     "date",
@@ -166,12 +134,6 @@ def _redact_urls_in_value(value: Any) -> Any:
     return value
 
 
-# A copy of a mapping is as revealing as the original. `headers = dict(...)` is
-# an ordinary line — one lives in `auth_audit.py` — and captured in a frame it
-# carried the whole header map under the safe outer name `headers`, past the
-# scrubber that had just cleaned those very values one level up. Depth is
-# bounded so that a pathological structure cannot turn sanitizing into the
-# failure it was meant to describe.
 _MAX_REDACTION_DEPTH = 12
 
 
@@ -241,8 +203,6 @@ def _affected_account_id(tags: Any) -> str | None:
     if not isinstance(tags, dict):
         return None
     account_id = tags.get("account_id")
-    # `isdecimal` alone accepts Unicode digits — '١٢٣' would ride into the field
-    # and count as a separate person in Sentry.
     if isinstance(account_id, str) and account_id.isascii() and account_id.isdecimal():
         return account_id
     return None
@@ -281,14 +241,9 @@ def _sanitize_event(event: dict[str, Any], hint: dict[str, Any] | None) -> dict[
         not (isinstance(tags, dict) and tags.get(_MANUAL_TOOL_FAILURE_TAG) == _MANUAL_TOOL_FAILURE_VALUE)
         and _event_exception_is_marked(hint)
     ):
-        # The FastMCP boundary already emitted its safe manual event. Drop only
-        # the automatic re-capture of that same marked exception chain.
         return None
 
     if _is_private_handled_event(event):
-        # Starlette may attach the submitted form/request automatically. This
-        # handled route event is diagnostic only; account_id + stack frames are
-        # sufficient and avoid domains, emails, logins and credentials.
         request = event.get("request")
         request_data = request.get("data") if isinstance(request, dict) else None
         domain = request_data.get("domain") if isinstance(request_data, dict) else None
@@ -299,11 +254,6 @@ def _sanitize_event(event: dict[str, Any], hint: dict[str, Any] | None) -> dict[
             and domain
         ):
             event.setdefault("tags", {})["clinic_domain"] = domain
-        # Stage 243: Sentry counts affected users by `user.id`, and this is the
-        # only place that decides what a private event carries. Whatever
-        # Starlette attached goes; the account is put back from the tag that has
-        # already been through the sanitizer, so nothing but that number can
-        # reach the field.
         affected_account = _affected_account_id(tags)
         for key in ("request", "user", "contexts", "breadcrumbs", "extra"):
             event.pop(key, None)
@@ -311,15 +261,9 @@ def _sanitize_event(event: dict[str, Any], hint: dict[str, Any] | None) -> dict[
             event["user"] = {"id": affected_account}
     request = event.get("request")
     if isinstance(request, dict):
-        # Stage 316: dashboard feedback is deliberately stored as authored in
-        # the database. It must never become an incidental Sentry attachment
-        # if this POST raises before its handler returns a safe response.
         url = request.get("url")
         if isinstance(url, str) and url.split("?", 1)[0].endswith(_ACCOUNT_FEEDBACK_PATH):
             request.pop("data", None)
-        # Stage 276: the export path is the authorization for the file; Sentry
-        # keeps `request.url` verbatim, and the header scrubbing below never
-        # looked at it.
         url = request.get("url")
         if isinstance(url, str):
             request["url"] = scrub_report_export_path(url)
@@ -340,8 +284,6 @@ def _sanitize_event(event: dict[str, Any], hint: dict[str, Any] | None) -> dict[
         if isinstance(data, dict):
             request["data"] = _redact_mapping(data)
 
-        # Stage 100.1: WSGI/ASGI env often contains HTTP_AUTHORIZATION /
-        # HTTP_COOKIE / HTTP_X_VM_API_KEY copies of headers.
         env = request.get("env")
         if isinstance(env, dict):
             request["env"] = _redact_mapping(env)
@@ -350,7 +292,6 @@ def _sanitize_event(event: dict[str, Any], hint: dict[str, Any] | None) -> dict[
     if isinstance(extra, dict):
         event["extra"] = _redact_mapping(extra)
 
-    # Stage 100.1: breadcrumbs[*].data often carry auth-flow payloads.
     breadcrumbs = event.get("breadcrumbs")
     if isinstance(breadcrumbs, dict):
         values = breadcrumbs.get("values")
@@ -361,9 +302,6 @@ def _sanitize_event(event: dict[str, Any], hint: dict[str, Any] | None) -> dict[
                     if isinstance(bc_data, dict):
                         bc["data"] = _redact_mapping(bc_data)
 
-    # Stage 100.1: exception.values[*].stacktrace.frames[*].vars — local
-    # variables captured on exception often contain bearer tokens, passwords,
-    # api keys assigned to local vars before the raise.
     exception = event.get("exception")
     if isinstance(exception, dict):
         exc_values = exception.get("values")
@@ -395,7 +333,6 @@ def _sanitize_event(event: dict[str, Any], hint: dict[str, Any] | None) -> dict[
                                 else _redact_mapping(f_vars)
                             )
 
-    # Stage 100.1: contexts and user scope carry runtime metadata.
     contexts = event.get("contexts")
     if isinstance(contexts, dict):
         for ctx_name, ctx_val in list(contexts.items()):
@@ -408,8 +345,6 @@ def _sanitize_event(event: dict[str, Any], hint: dict[str, Any] | None) -> dict[
 
     tags = event.get("tags")
     if isinstance(tags, dict):
-        # Internal opt-in controls sanitizer behaviour but is not useful as an
-        # indexed Sentry tag after the event has been made safe.
         tags.pop(_MANUAL_TOOL_FAILURE_TEXT_TAG, None)
         event["tags"] = _redact_mapping(tags)
 
@@ -439,8 +374,6 @@ _SAFE_TRANSPORT_LOG_FILTER = _SafeTransportLogFilter()
 
 
 def _install_transport_log_filters() -> None:
-    # urllib3 emits through several module loggers during retries/TLS, not
-    # only connectionpool. Logger filters do not apply to propagated children.
     for logger_name in (
         "sentry_sdk.errors", "sentry_sdk.envelopes", "urllib3",
         "urllib3.connection", "urllib3.connectionpool", "urllib3.poolmanager",
@@ -470,9 +403,6 @@ def _network_failure_class(exc: BaseException) -> str:
         if isinstance(cause, OSError) and cause.errno in {errno.ENETUNREACH, errno.EHOSTUNREACH, errno.ENETDOWN, errno.EHOSTDOWN}:
             return "route"
         network_exception |= isinstance(cause, (OSError, UrllibHTTPError))
-        # urllib3's NameResolutionError and NewConnectionError inherit its
-        # timeout base even for DNS and ENETUNREACH. Inspect their root cause
-        # before accepting any timeout wrapper.
         timeout_exception |= (
             isinstance(cause, (TimeoutError, UrllibTimeoutError))
             and not isinstance(cause, NewConnectionError)
@@ -511,8 +441,6 @@ class ObservableSentryTransport(HttpTransport):
         try:
             super()._send_request(body, headers, endpoint_type, envelope=envelope)
         except Exception:
-            # The SDK has already called record_lost_event. Prevent its outer
-            # worker wrapper from logging the raw exception, URL or request.
             pass
         finally:
             self._failure.reason = None
@@ -554,8 +482,6 @@ class ObservableSentryTransport(HttpTransport):
                 extra={"event_name": "sentry_delivery_lost", "reason": reason, "count": pending + count},
             )
         except Exception:
-            # This callback can run on the caller when the SDK queue is full.
-            # A broken metric or logger must not alter the MCP response.
             pass
 
 
@@ -571,13 +497,6 @@ def configure_error_tracking() -> bool:
     if backend not in SUPPORTED_ERROR_TRACKING_BACKENDS:
         raise RuntimeError(f"Unsupported error tracking backend: {backend}")
 
-    # Stage 266: FastMCP reports every tool failure on its own boundary — with
-    # `exc_info` for anything unexpected, without it for a FastMCPError. The
-    # default logging integration turns those error records into events, before
-    # our middleware has seen the failure and regardless of what it decides.
-    # Measured live 28.08.2026: three deliberately wrong arguments opened three
-    # issues this way. `capture_tool_failure` is the one channel we control, so
-    # it is the only one left open.
     ignore_logger(_FASTMCP_TOOL_LOGGER)
 
     traces_sample_rate = float((os.environ.get("ERROR_TRACKING_TRACES_SAMPLE_RATE") or "0").strip())
@@ -605,19 +524,14 @@ def set_affected_account(account_id: int | None) -> None:
     """
     if not _configured or not sentry_sdk.is_initialized():
         return
-    # The same invariant the tag path holds: a real account id or nobody. A
-    # bool is an int in Python and would have been written down as "True".
     named = (
         account_id
         if isinstance(account_id, int) and not isinstance(account_id, bool) and account_id > 0
         else None
     )
     try:
-        # None clears rather than skips: leaving the previous account in place
-        # would put somebody else's id on an unauthenticated call.
         sentry_sdk.set_user({"id": str(named)} if named is not None else None)
     except Exception:
-        # Error tracking must never alter the call it is describing.
         return
 
 
@@ -632,7 +546,6 @@ def capture_handled_connection_failure(exc: BaseException, *, account_id: int) -
             scope.clear_breadcrumbs()
             sentry_sdk.capture_exception(exc)
     except Exception:
-        # Error tracking must never alter a user-visible handled failure.
         return
 
 
@@ -659,8 +572,6 @@ def mark_tool_error_as_handled(exc: BaseException) -> None:
         try:
             setattr(exc, _TOOL_ERROR_CAPTURE_MARKER, True)
         except Exception:
-            # The marker is an optimisation; immutable unusual exceptions do
-            # not alter the user-visible failure or traversal of its cause.
             pass
         next_exc = exc.__cause__
         if not isinstance(next_exc, BaseException):
@@ -705,5 +616,4 @@ def capture_tool_failure(
             scope.clear_breadcrumbs()
             sentry_sdk.capture_exception(exc)
     except Exception:
-        # Error tracking must never alter a tool failure seen by an MCP client.
         return

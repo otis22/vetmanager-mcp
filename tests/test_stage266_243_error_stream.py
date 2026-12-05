@@ -43,7 +43,6 @@ async def _raising(exc):
     return _call
 
 
-# ── 266: the channel we close ────────────────────────────────────────────────
 
 
 def test_the_logger_that_duplicated_everything_is_shut_off(monkeypatch):
@@ -58,7 +57,6 @@ def test_the_logger_that_duplicated_everything_is_shut_off(monkeypatch):
     ignored.assert_called_once_with(FASTMCP_TOOL_LOGGER)
 
 
-# ── 266: what we must not lose along with it ─────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -116,7 +114,6 @@ async def test_the_callers_own_mistake_stays_uncaptured():
     capture.assert_not_called()
 
 
-# ── 243: the field Sentry counts by ──────────────────────────────────────────
 
 
 def _manual_event(**tags):
@@ -174,7 +171,6 @@ def test_an_ordinary_event_is_not_given_a_user():
     assert "user" not in event
 
 
-# ── 243: the paths we do not raise ourselves ─────────────────────────────────
 
 
 def test_an_unhandled_failure_still_knows_whose_call_it_was(monkeypatch):
@@ -204,4 +200,4 @@ def test_naming_the_account_never_breaks_the_call(monkeypatch):
     monkeypatch.setattr(error_tracking, "_configured", True)
     with patch.object(error_tracking.sentry_sdk, "is_initialized", return_value=True):
         with patch.object(error_tracking.sentry_sdk, "set_user", side_effect=RuntimeError("boom")):
-            error_tracking.set_affected_account(42)  # must not raise
+            error_tracking.set_affected_account(42)

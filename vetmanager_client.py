@@ -49,21 +49,6 @@ def allow_pet_status_internal_read(path: str):
         yield
     finally:
         _pet_status_internal_read.reset(token)
-# Stage 103d BC note: the `_BREAKER_*` names below are re-exports of the
-# canonical constants in `vm_transport.breaker`. They are snapshots — the
-# breaker logic itself reads `vm_transport.breaker.BREAKER_*` at call time,
-# so tests that want to override thresholds must patch those module
-# attributes directly (`monkeypatch.setattr("vm_transport.breaker.BREAKER_COOLDOWN_SECONDS", ...)`),
-# not the re-exported underscore names here.
-#
-# Stage 114b policy (2026-04-19): **KEEP** — explicit owner decision.
-# Rationale: these underscore re-exports serve an active test-patch
-# surface (stage91/96/101/105 tests read them as reference values).
-# Stage 113.1 migrated runtime to `breaker_failure_threshold()` accessor
-# so the snapshot-vs-live divergence is documented + tested.
-# Stage 113.1 also documents that runtime reads go through accessors,
-# not through these re-exports. Removal would touch 5+ test files;
-# ROI low until a next-generation refactor.
 from vm_transport.breaker import (
     BREAKER_COOLDOWN_SECONDS as _BREAKER_COOLDOWN_SECONDS,
     BREAKER_FAILURE_THRESHOLD as _BREAKER_FAILURE_THRESHOLD,
@@ -106,25 +91,13 @@ from vm_transport.retry import (
     parse_retry_after as _parse_retry_after,
 )
 
-# Stage 108.9: legacy REQUEST_TIMEOUT removed — actual timeouts live in
-# vm_transport/pool.py::REQUEST_TIMEOUTS (connect=5, read=20, write=10, pool=2).
 REQUEST_GAP_SECONDS = 0.05
-# Bound a whole retrying GET even when upstream repeatedly advises a long
-# Retry-After. There is no inbound MCP request deadline in this runtime.
 READ_REQUEST_BUDGET_SECONDS = 30.0
 _READ_REQUEST_MIN_REMAINING_SECONDS = 0.25
 
-# Shared httpx.AsyncClient pool (stage 99.4) lives in vm_transport.pool —
-# re-exported above.
 
 
-# ── Public test-helpers (stage 101.2, rewritten in 106.7) ───────────────────
 
-# Stage 265.3: this module stayed the import point for pieces that moved into
-# `vm_transport` when it was split (stage 103d). Callers and tests still reach
-# them through here — `tests/test_stage109_bc_invariants.py` asserts on that
-# identity — so the re-exports are a deliberate facade, listed explicitly
-# rather than left looking like forgotten imports.
 __all__ = [
     "CACHE_TTL_SECONDS",
     "CACHE_TTL_SHORT_SECONDS",
@@ -188,11 +161,6 @@ def get_shared_http_client_state() -> dict:
     }
 
 
-# Circuit breaker (per-domain) lives in vm_transport.breaker — see
-# import block above. Re-exports cover: _DomainBreaker, _breakers,
-# _breakers_global_lock, _get_breaker, _check_breaker_allows,
-# _breaker_record_success, _breaker_record_failure, get_breaker_state,
-# force_breaker_open, reset_breakers, _BREAKER_* constants.
 
 
 def _masked_secret(value: str) -> str:
@@ -214,8 +182,6 @@ class VetmanagerClient:
     """
 
     def __init__(self) -> None:
-        # Bearer is required unless the tool wrapper already resolved and set
-        # request-local credentials for this MCP call.
         if get_current_runtime_credentials() is None:
             get_bearer_token()
         self._vetmanager_auth: VetmanagerAuthContext | None = None
@@ -230,8 +196,6 @@ class VetmanagerClient:
         self._last_request_started_at = 0.0
         self._pace_lock = asyncio.Lock()
         self._credentials_lock = asyncio.Lock()
-        # One client instance serves one Report AI tool call. Keep only safe
-        # transport metadata so uncertain writes can be reconciled by operator.
         self.last_outbound_correlation_id: str | None = None
         self.last_response_status_code: int | None = None
         self.generated_outbound_correlation = False
@@ -286,16 +250,10 @@ class VetmanagerClient:
         return f"{base_url}?{query}"
 
     def _cache_key(self, method: str, full_url: str) -> str:
-        # Include account_id for strict isolation between accounts even if they
-        # share identical credentials. Falls back to fingerprint-only key for
-        # legacy callers without account context.
         account_segment = f"acct:{self._account_id}" if self._account_id is not None else "acct:none"
         return f"{method.upper()}|{full_url}|{self._api_key_fingerprint()}|{account_segment}"
 
     def _entity_from_path(self, path: str) -> str:
-        # Stage 103d: thin wrapper over vm_transport.cache_policy.entity_from_path
-        # kept as an instance method for back-compat with tests that call it via
-        # the client; the free function is the canonical location.
         return _entity_from_path_fn(path)
 
     @staticmethod
@@ -348,10 +306,6 @@ class VetmanagerClient:
         if not self._vetmanager_auth:
             raise AuthError("Runtime credentials are not initialized.", status_code=401)
         headers = self._vetmanager_auth.build_headers()
-        # Propagate correlation id to upstream so VM-side logs can be
-        # joined with our incoming request logs. For non-HTTP transports
-        # (stdio, tests) get_current_request_context() returns {} — fall
-        # back to a fresh UUID so upstream logs are still distinguishable.
         generated_correlation = getattr(self, "generated_outbound_correlation", False)
         ctx = {} if generated_correlation else get_current_request_context()
         correlation_id = ctx.get("correlation_id") if ctx else None
@@ -363,16 +317,11 @@ class VetmanagerClient:
 
     def _require_scope(self, method: str, path: str) -> None:
         required_scope = required_scope_for_request(method, path)
-        # Stage 475: only the two internal reads of the protected write tool
-        # may use pets.write in place of their normal read scopes.
         if (method.upper() == "GET" and required_scope in {"pets.read", "reference.read"}
                 and "pets.write" in self._scopes and _pet_status_internal_read.get()
                 and path == _pet_status_internal_read.get()):
             return
         if required_scope == REQUEST_NOT_MAPPED:
-            # Stage 274: the layer exists to catch a tool reaching past its own
-            # declaration. Letting through what it does not recognise made it
-            # agree with every such mistake.
             RUNTIME_LOGGER.warning(
                 "rest_scope_request_not_mapped",
                 extra={"event": "rest_scope_request_not_mapped", "http_method": method.upper()},
@@ -383,13 +332,7 @@ class VetmanagerClient:
                 error_code=SCOPE_DENIED_ERROR_CODE,
             )
         if required_scope is None:
-            # Stage 274: an unmapped read still goes through, and is counted.
-            # Refusing reads by mistake breaks every listing at once, so the
-            # door closes on them only after a release of watching this number.
             record_rest_unmapped_read()
-            # Only the entity, never the rest of the path: an unmapped path is
-            # by definition one nobody has looked at, and its later segments
-            # may carry a record id or a phone number.
             entity = "/".join(path.split("?", 1)[0].strip("/").split("/")[:3])
             RUNTIME_LOGGER.warning(
                 "rest_scope_unmapped_read",
@@ -397,11 +340,6 @@ class VetmanagerClient:
             )
             return
         if required_scope not in self._scopes:
-            # Stage 264: a bare "lacks required scope" leaves the caller unable
-            # to tell a missing capability from a malformed request, so it
-            # retries or gives up. Say that the operation exists, name the
-            # access that grants it in the words the account page uses, and say
-            # who can grant it — retrying with this token changes nothing.
             granting = get_presets_granting_scope(required_scope)
             grants = f" Access presets that include it: {', '.join(granting)}." if granting else ""
             raise AuthError(
@@ -410,15 +348,10 @@ class VetmanagerClient:
                 " Ask your account administrator for a token with that access;"
                 " repeating the call with the current token will fail the same way.",
                 status_code=403,
-                # Callers used to recognise this by a substring of the message,
-                # which quietly went stale the moment the wording improved.
                 error_code=SCOPE_DENIED_ERROR_CODE,
             )
 
     async def _request(self, method: str, path: str, **kwargs: Any) -> Any:
-        # Stage 403: the retry budget must include host resolution and a
-        # continuously progressing transfer, which httpx phase timeouts do
-        # not bound. Keep the deadline for one logical, retry-enabled GET.
         if method.upper() == "GET" and kwargs.get("retry", True):
             read_deadline = time.monotonic() + READ_REQUEST_BUDGET_SECONDS
             budget = asyncio.timeout_at(read_deadline)
@@ -455,8 +388,6 @@ class VetmanagerClient:
         try:
             result = await self._request_core(method, path, **kwargs)
         except VetmanagerError as exc:
-            # A timeout or server error can occur after Vetmanager applied the
-            # write. Keep the durable fence until the outcome is checked.
             if (not self._write_dispatch_started or
                     exc.status_code is not None and 400 <= exc.status_code < 500):
                 await self._finish_cache_write_barrier(tag)
@@ -483,8 +414,6 @@ class VetmanagerClient:
         try:
             await asyncio.shield(cache_write_barrier.finish_write(tag))
         except Exception as exc:
-            # The committed active_writes fence stays in PG; do not make a
-            # completed upstream write look safe to retry automatically.
             RUNTIME_LOGGER.error("Cache write barrier remains active", extra={
                 "event_name": "cache_write_barrier_finish_failed",
                 "error_class": type(exc).__name__,
@@ -503,8 +432,6 @@ class VetmanagerClient:
             record_upstream_failure(target="host_resolution", reason="timeout")
             raise
         except asyncio.CancelledError:
-            # The caller's GET deadline can expire while billing is still
-            # resolving. A voluntary client cancellation is not a timeout.
             if _read_budget is not None and _read_budget.expired():
                 record_upstream_failure(target="host_resolution", reason="timeout")
                 raise HostResolutionTimeoutError(
@@ -541,17 +468,9 @@ class VetmanagerClient:
                 if cached is not None:
                     return cached
 
-        # Circuit breaker fast-path: if domain is currently OPEN and cooldown
-        # has not elapsed, fail fast instead of waiting the full timeout.
         domain_key = self._domain or "unknown"
-        # Этап 291: запоминаем, впущены ли мы как проба. Повторная проверка
-        # перед вторым заходом иначе видит наш же `probe_in_flight` и решает,
-        # что пробует кто-то другой, — так домен `alternativa` заперся
-        # 04.09.2026 на серии 429 от Ветменеджера.
         _holding_the_probe = await _check_breaker_allows(domain_key)
 
-        # Stage 98.1: capture correlation_id once so structured warnings on
-        # timeout / network / retry can tie back to the inbound MCP request.
         _corr_ctx = {} if getattr(self, "generated_outbound_correlation", False) else get_current_request_context()
         outbound_correlation_id = _corr_ctx.get("correlation_id") if _corr_ctx else None
 
@@ -587,14 +506,6 @@ class VetmanagerClient:
             )
 
         attempt = 0
-        # Stage 106.1 (F2 fix): `_check_breaker_allows` above may have
-        # transitioned to HALF_OPEN with probe_in_flight=True. If the retry
-        # loop terminates via an UNEXPECTED exception (asyncio CancelledError
-        # on task cancel, shutdown, KeyboardInterrupt), none of the
-        # record_success/record_failure branches runs and probe_in_flight
-        # stays True forever — wedging the domain in HALF_OPEN.
-        # Flag gets set True after any normal branch ran its breaker hook;
-        # finally records failure if nothing ran (unexpected exit).
         _breaker_resolved = False
 
         async def settle_probe_before_budget_timeout() -> VetmanagerTimeoutError:
@@ -613,13 +524,6 @@ class VetmanagerClient:
 
         try:
             while True:
-                # Stage 105.2 (B2 fix): re-check breaker before each retry attempt.
-                # If a concurrent request tripped the breaker between our initial
-                # check (above the while loop) and this retry, abort immediately
-                # with VetmanagerUpstreamUnavailable instead of wasting more
-                # round-trips against a known-dead upstream.
-                # Держателю пробы перепроверяться не о чем: он и есть тот,
-                # кого ждёт брейкер.
                 if attempt > 0 and not _holding_the_probe:
                     try:
                         await _check_breaker_allows(domain_key)
@@ -634,8 +538,6 @@ class VetmanagerClient:
                     remaining = remaining_read_budget()
                     if remaining is not None and remaining < _READ_REQUEST_MIN_REMAINING_SECONDS:
                         raise await settle_probe_before_budget_timeout()
-                    # Started AFTER pace_requests so upstream latency metric
-                    # reflects only the httpx round-trip, not client-side pacing.
                     started = time.monotonic()
                     client = await _get_shared_http_client()
                     request_kwargs = dict(kwargs)
@@ -654,35 +556,20 @@ class VetmanagerClient:
                         duration_seconds=elapsed,
                     )
 
-                    # Retryable HTTP status for idempotent reads only.
                     if (
                         upper_method == "GET"
                         and response.status_code in _RETRY_STATUS_CODES
                         and attempt < max_retries
                     ):
-                        # Stage 113b.2: sustained 502/503/504 should pressure the
-                        # breaker per ATTEMPT, not per logical GET call.
-                        # Keep 429 out of breaker accounting — rate limiting is
-                        # not an upstream health signal.
                         if response.status_code in {502, 503, 504}:
                             await _breaker_record_failure(domain_key)
                         retry_after = _parse_retry_after(response.headers.get("Retry-After"))
                         delay = _backoff_seconds(attempt, retry_after)
                         remaining = remaining_read_budget()
                         if remaining is not None and delay + _READ_REQUEST_MIN_REMAINING_SECONDS > remaining:
-                            # Preserve an already received 429/5xx rather than
-                            # disguising it as a local timeout. A 5xx was
-                            # already accounted for immediately above.
                             if response.status_code in {502, 503, 504}:
                                 _breaker_resolved = True
                             self._raise_for_status(response, path=path)
-                        # Stage 112.5 (super-review 2026-04-19): all retry
-                        # decisions at DEBUG to avoid false alert noise for
-                        # self-healing retries. Terminal failure still
-                        # escalates at WARNING via vm_upstream_timeout /
-                        # vm_upstream_network_error at the raise site.
-                        # Stage 112.3: emit entity instead of full path to
-                        # avoid leaking customer IDs into log aggregation.
                         RUNTIME_LOGGER.debug(
                             "VM upstream retryable status",
                             extra={
@@ -700,7 +587,6 @@ class VetmanagerClient:
                         attempt += 1
                         continue
 
-                    # 5xx response — breaker needs to know BEFORE we raise.
                     if response.status_code >= 500:
                         await _breaker_record_failure(domain_key)
                         _breaker_resolved = True
@@ -710,11 +596,6 @@ class VetmanagerClient:
                     _breaker_resolved = True
                     payload = response.json()
                     if should_cache_get:
-                        # TTLs read through module-level names so existing tests
-                        # that monkey-patch `vetmanager_client.CACHE_TTL_*` keep
-                        # working. Stage 103d: cache_policy.ttl_for_entity is
-                        # the canonical location, but we don't route through it
-                        # here to preserve the patch surface.
                         entity_name = self._entity_from_path(path)
                         ttl = (
                             CACHE_TTL_SHORT_SECONDS
@@ -745,14 +626,6 @@ class VetmanagerClient:
                 except httpx.TimeoutException as exc:
                     elapsed = time.monotonic() - started
                     if attempt < max_retries:
-                        # Stage 107.10: DEBUG log for intermediate retries so
-                        # latency investigations can see how many attempts
-                        # timed out and at which backoff each.
-                        # Stage 112.3 (super-review 2026-04-19): emit entity
-                        # name instead of full path to avoid leaking customer
-                        # IDs (e.g. /rest/api/client/12345 → "client") into
-                        # log aggregation. Full path is reconstructable via
-                        # correlation_id join if debugging needs it.
                         RUNTIME_LOGGER.debug(
                             "VM upstream timeout on retry attempt",
                             extra={
@@ -772,7 +645,6 @@ class VetmanagerClient:
                         await asyncio.sleep(delay)
                         attempt += 1
                         continue
-                    # Stage 105.2 (B2 fix): ONE breaker failure per logical call.
                     await _breaker_record_failure(domain_key)
                     _breaker_resolved = True
                     reason = classify_transport_error(exc)
@@ -798,17 +670,10 @@ class VetmanagerClient:
                         "Timeout requesting Vetmanager upstream. Please retry shortly."
                     ) from exc
                 except (AuthError, NotFoundError):
-                    # True 4xx (401/403/404) — upstream is alive, just rejected
-                    # the request. During HALF_OPEN probe this MUST clear
-                    # probe_in_flight (stage 96.4).
                     await _breaker_record_success(domain_key)
                     _breaker_resolved = True
                     raise
                 except VetmanagerError as exc:
-                    # Final 4xx (including exhausted 429 retries) means the
-                    # upstream is reachable and replied coherently; do not
-                    # count it as breaker failure. 5xx / transport-like VM
-                    # errors were already recorded above.
                     if exc.status_code is not None and 400 <= exc.status_code < 500:
                         await _breaker_record_success(domain_key)
                         _breaker_resolved = True
@@ -823,7 +688,6 @@ class VetmanagerClient:
                         await asyncio.sleep(delay)
                         attempt += 1
                         continue
-                    # Stage 105.2 (B2 fix): one breaker failure per logical call.
                     await _breaker_record_failure(domain_key)
                     _breaker_resolved = True
                     reason = classify_transport_error(exc)
@@ -850,13 +714,6 @@ class VetmanagerClient:
                         "Network error requesting Vetmanager upstream. Please retry shortly."
                     ) from exc
         finally:
-            # Stage 106.1 (F2 fix): clear breaker probe_in_flight on any
-            # UNEXPECTED exit (CancelledError, shutdown, KeyboardInterrupt).
-            # Normal branches set `_breaker_resolved = True` after running
-            # their record_success/record_failure hook.
-            #
-            # Local budget cancellation is not an upstream transport failure
-            # in CLOSED state. A HALF_OPEN probe still must release its slot.
             if not _breaker_resolved and (
                 _holding_the_probe or _read_budget is None or not _read_budget.expired()
             ):
@@ -943,10 +800,6 @@ class VetmanagerClient:
                             retry_after_seconds = delay
             except ValueError:
                 pass
-            # Stage 98.5: only 5xx counts as upstream failure (upstream health
-            # signal). 4xx >=400 (400/405/409/422 etc.) is a client-side issue
-            # — surfacing it as upstream_failures_total inflates the counter
-            # on local bugs and wakes SRE on-call with false positives.
             if response.status_code >= 500:
                 record_upstream_failure(
                     target="vetmanager_api", reason=classify_http_status(response.status_code)

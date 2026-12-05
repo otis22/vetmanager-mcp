@@ -28,7 +28,7 @@ async def _add_expiry_notice(result: ToolResult, account_id: int, bearer_token_i
             meta=result.meta,
             is_error=result.is_error,
         )
-        candidate.to_mcp_result()  # Fail before spending the claim if this FastMCP shape changes.
+        candidate.to_mcp_result()
         prepared_days = days
         return candidate
 
@@ -72,8 +72,6 @@ class ToolErrorTrackingMiddleware(Middleware):
         notice_slot = token_expiry_notice.open_notice_subject()
         try:
             result = await call_next(context)
-            # FastMCP 3.4.7 returns ToolResult.is_error here; errors raised by
-            # tools take the exception path below. Baseline helpers are excluded.
             structured = getattr(result, "structured_content", None)
             failed_payload = isinstance(structured, dict) and structured.get("success") is False
             if (context.message.name not in {"report_problem", "get_report_ai_prompt_helper"}
@@ -106,23 +104,11 @@ class ToolErrorTrackingMiddleware(Middleware):
                         pass
             return result
         except ValidationError:
-            # Stage 266: arguments that do not match the schema — the caller's
-            # own mistake, one level before our own validation. FastMCP logs it
-            # as a warning and it has never produced an event; widening the
-            # catch below must not hand it one.
             raise
         except FastMCPError as exc:
             mark_tool_error_as_handled(exc)
-            # Stage 265.6: the caller's own mistake is not a failure of this
-            # service. Live evidence 27.08.2026 — PYTHON-Y is an open issue
-            # reading `ToolInputError: Invalid feedback severity.`
             if isinstance(exc, ToolInputError):
                 raise
-            # Этап 306: sort назван рядом с filter. Раньше это было незаметно —
-            # sort-ошибка наследник ValueError, и `except FastMCPError` её не
-            # ловил вовсе. После расширения перехвата она приходит сюда
-            # `ToolError`ом и без этой строки попадала бы в Sentry как дефект
-            # продукта, хотя это такой же отказ контракта, как filter.
             if not _exception_chain_contains(
                 exc, (FilterPropertyValidationError, SortPropertyValidationError)
             ):

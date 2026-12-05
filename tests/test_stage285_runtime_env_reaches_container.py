@@ -32,9 +32,6 @@ ROOT = Path(__file__).resolve().parents[1]
 _ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{2,}$")
 _RATE_LIMIT_SUFFIXES = ("_ATTEMPTS", "_WINDOW_SECONDS")
 _NOT_RUNTIME = {"tests", "scripts", "alembic", ".venv", "__pycache__"}
-# Список, а не отображение: `- NAME` передаёт значение только если оно задано.
-# Разбор объявлений живёт здесь в одном экземпляре — сторож этапа 284 берёт
-# его отсюда же, чтобы две регулярки не разъехались при смене формы записи.
 _DECLARED = re.compile(r"^      -\s*([A-Z0-9_]+)", re.M)
 _IMAGE_ENV = re.compile(r"^ENV\s+([A-Z0-9_]+)=", re.M)
 

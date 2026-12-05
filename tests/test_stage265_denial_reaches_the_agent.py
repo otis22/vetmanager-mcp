@@ -21,8 +21,6 @@ from tests.runtime_factories import make_runtime_credentials
 from tool_access_registry import TOOL_REQUIRED_SCOPES
 from token_scopes import SCOPE_CLIENTS_READ
 
-# Tools reachable with any non-empty token; their denial is a different case,
-# covered in tests/test_stage264_scope_denial_is_explained.py.
 from tool_scope_security import BASELINE_ALLOWED_TOOLS
 
 _RESTRICTED_TOOLS = sorted(
@@ -58,7 +56,6 @@ async def test_denial_names_the_capability_and_the_next_step(tool_name, monkeypa
     with pytest.raises(ToolError) as denied:
         await wrapped()
 
-    # The preflight must stop the call, not merely decorate its failure.
     assert body_ran is False, f"{tool_name} executed its body despite missing scopes"
 
     message = str(denied.value)
@@ -98,12 +95,11 @@ async def test_the_http_connector_receives_the_same_explanation(monkeypatch):
     middleware = oauth_security.OAuthChallengeMiddleware()
     context = SimpleNamespace(message=SimpleNamespace(name="save_report_ai_job_as_report"))
 
-    async def call_next(_context):  # pragma: no cover - must not be reached
+    async def call_next(_context):  # pragma: no cover
         raise AssertionError("the denied tool must not be forwarded")
 
     result = await middleware.on_call_tool(context, call_next)
 
-    # The middleware hands back a wrapper; what the connector sends is inside.
     mcp_result = result.to_mcp_result()
     text = mcp_result.content[0].text
     assert "save_report_ai_job_as_report" in text

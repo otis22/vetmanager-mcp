@@ -29,7 +29,7 @@ def configuration_errors(env: dict[str, str]) -> list[str]:
     }
     for name, keys in required_sets.items():
         if name == "API key":
-            continue  # TEST_DOMAIN can also belong to a complete user-token contour.
+            continue
         present = [key for key in keys if env.get(key)]
         if present and len(present) != len(keys):
             errors.append(f"{name}: incomplete configuration; required: {', '.join(keys)}")

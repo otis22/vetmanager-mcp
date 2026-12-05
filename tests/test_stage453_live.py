@@ -29,7 +29,6 @@ def _payload(response):
 
 @pytest.mark.asyncio
 async def test_real_http_handshake_is_visible_by_account_and_minute(tmp_path, monkeypatch, caplog):
-    # An earlier Alembic test can leave the runtime logger disabled in-process.
     monkeypatch.setattr(observation.RUNTIME_LOGGER.logger, "disabled", False)
     database = tmp_path / "handshake-live.sqlite"
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{database}")
@@ -37,7 +36,7 @@ async def test_real_http_handshake_is_visible_by_account_and_minute(tmp_path, mo
     engine = storage.create_database_engine(f"sqlite:///{database}")
     async with engine.begin() as connection:
         await connection.run_sync(storage.Base.metadata.create_all)
-    token = "vm_st_" + "l" * 43  # synthetic test credential
+    token = "vm_st_" + "l" * 43
     async with storage.get_session_factory()() as session:
         account = Account(email="stage453-live@example.invalid")
         session.add(account)

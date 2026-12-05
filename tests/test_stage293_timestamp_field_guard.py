@@ -26,17 +26,10 @@ from vm_datetime import VM_TIMESTAMP_FIELDS
 
 TOOLS_DIR = Path(__file__).resolve().parents[1] / "tools"
 
-# Функции, отдающие голую дату `YYYY-MM-DD`. Список пополняется по месту:
-# обёртки над ними ищутся в самом модуле — первая версия сторожа знала только
-# `parse_date_param` и **не поймала главный случай**, потому что `get_invoices`
-# берёт даты через локальную обёртку `_parse_date_range`. Сторож, не ловящий
-# дефект, ради которого написан, — это зелёный тест на пустом месте.
 BARE_DATE_PRODUCERS = {"parse_date_param", "calculate_inactive_window"}
 
-# Обёртки, превращающие голую дату в границу суток.
 WHOLE_DAY_WRAPPERS = {"day_start", "next_day_start", "_day_start", "_next_day_start"}
 
-# Имена, под которыми в коде вызываются построители сравнений.
 COMPARISON_BUILDERS = {
     "gte", "lte", "lt", "gt",
     "_filter_gte", "_filter_lte", "_filter_lt", "_filter_gt",
@@ -99,7 +92,6 @@ def _is_whole_day_bound(node: ast.expr) -> bool:
     if isinstance(node, ast.Call):
         return _called_name(node) in WHOLE_DAY_WRAPPERS
     if isinstance(node, ast.JoinedStr):
-        # `f"{day} 00:00:00"` — тот же смысл, записанный руками.
         return any(
             isinstance(part, ast.Constant)
             and isinstance(part.value, str)

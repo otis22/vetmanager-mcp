@@ -41,7 +41,6 @@ OUR_EXCEPTIONS = frozenset({
     "AuthError",
 })
 UPSTREAM_EXCEPTIONS = frozenset({"VetmanagerError"})
-# Marker for "upstream text, read where it should not be read".
 _INLINE_UPSTREAM = "VetmanagerError (inline)"
 TEXT_METHODS = frozenset({"lower", "upper", "strip", "startswith", "endswith", "find", "split"})
 SKIP_DIRS = ("tests/", "alembic/", ".venv/", "scripts/check_error_text_matching.py")
@@ -100,9 +99,7 @@ class _Scanner(ast.NodeVisitor):
         self.path = path
         self.findings: list[Finding] = []
         self.text_reading_helpers: set[str] = set()
-        # name -> exception type it is bound to
         self._scopes: list[dict[str, str]] = [{}]
-        # name -> exception type whose *message* it holds, after `m = str(exc)`
         self._text_scopes: list[dict[str, str]] = [{}]
 
     def _bound(self, name: str) -> str | None:
@@ -125,15 +122,9 @@ class _Scanner(ast.NodeVisitor):
                     scope[node.name] = type_name
                     break
                 if type_name in UPSTREAM_EXCEPTIONS:
-                    # Upstream wording is a real signal, but reading it inline
-                    # hides the dependency: the branch quietly relies on a
-                    # sentence Vetmanager may reword. Allowed in a named
-                    # classifier, where it is visible and testable.
                     scope[node.name] = _INLINE_UPSTREAM
                     break
             else:
-                # A name rebound to something else must not inherit an outer
-                # binding — that was the first version's mistake.
                 scope[node.name] = ""
         self._scopes.append(scope)
         self._text_scopes.append({})
@@ -162,7 +153,6 @@ class _Scanner(ast.NodeVisitor):
         self._text_scopes.pop()
         self._scopes.pop()
 
-    # ── conditions are where a decision happens ──────────────────────────
     def visit_If(self, node: ast.If) -> None:
         self._check_condition(node.test)
         self.generic_visit(node)
@@ -176,7 +166,6 @@ class _Scanner(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Return(self, node: ast.Return) -> None:
-        # `return str(exc).startswith(...)` is a decision the caller acts on.
         if node.value is not None and _is_boolean_shape(node.value):
             self._check_condition(node.value)
         self.generic_visit(node)
@@ -206,7 +195,6 @@ class _Scanner(ast.NodeVisitor):
     def _check_condition(self, test: ast.expr) -> None:
         for node in ast.walk(test):
             if isinstance(node, ast.Name):
-                # `if "x" in message` where message came from str(exc)
                 carried = self._holds_text(node.id)
                 if carried:
                     self.findings.append(Finding(
@@ -271,7 +259,6 @@ class _Scanner(ast.NodeVisitor):
                 if node.args[1].value in {"args", "message"}:
                     return _read_name(node.args[0]), f'getattr(..., "{node.args[1].value}")'
         if isinstance(node, ast.IfExp):
-            # `msg = str(exc) if flag else ""` still ends up holding the text.
             for branch in (node.body, node.orelse):
                 name, how = self._text_read(branch)
                 if name:
@@ -280,7 +267,6 @@ class _Scanner(ast.NodeVisitor):
             value = node.value
             if isinstance(value, ast.Attribute) and value.attr == "args":
                 return _read_name(value.value), ".args[...]"
-        # f"{exc}" renders the message just as str() does.
         if isinstance(node, ast.JoinedStr):
             for part in node.values:
                 if isinstance(part, ast.FormattedValue):
@@ -290,7 +276,6 @@ class _Scanner(ast.NodeVisitor):
                     inner, how = self._text_read(part.value)
                     if inner:
                         return inner, f"f-string/{how}"
-        # "%s" % exc does too.
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mod):
             for operand in (node.right,):
                 name = _read_name(operand)
@@ -321,7 +306,6 @@ def _exception_names(node: ast.expr | None) -> list[str]:
     if isinstance(node, ast.Attribute):
         return [node.attr]
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        # `exc: "ToolError"` is the same statement, just quoted.
         return [node.value.strip().split("[")[0].split(".")[-1]]
     if isinstance(node, ast.Tuple):
         return [name for element in node.elts for name in _exception_names(element)]
@@ -345,8 +329,6 @@ def _text_reading_helpers(tree: ast.AST) -> set[str]:
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
         all_args = [*node.args.args, *node.args.posonlyargs, *node.args.kwonlyargs]
-        # A parameter annotated as an upstream error is the sanctioned form:
-        # the dependency on their wording is declared right in the signature.
         params = {
             arg.arg
             for arg in all_args

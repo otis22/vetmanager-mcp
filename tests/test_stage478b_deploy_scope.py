@@ -55,7 +55,6 @@ def test_stage478_6_cumulative_docs_ci_only_diff():
 
 
 def test_stage478_6_delete_and_runtime_rename_classify_both_paths():
-    # git diff --no-renames emits the deleted path, or both sides of a rename.
     new_path = b"scripts/ci_test_impact.py\0"
     assert decide(new_path) == b"false"
     assert decide(b"server.py\0" + new_path) == b"true"

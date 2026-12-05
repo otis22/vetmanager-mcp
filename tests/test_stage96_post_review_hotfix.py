@@ -53,7 +53,6 @@ def _body_of(route) -> dict:
     return json.loads(route.calls.last.request.content)
 
 
-# ── 96.1 update_admission payload mapping ───────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -121,7 +120,6 @@ async def test_update_admission_only_sends_provided_fields():
     }
 
 
-# ── 96.2 get_client_profile status IN tuple ─────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -141,7 +139,6 @@ async def test_get_client_profile_next_admission_uses_status_in_tuple():
     with headers_patch, runtime_patch:
         await mcp.call_tool("get_client_profile", {"client_id": 7})
 
-    # next_admission call is the last GET to /admission with limit=1.
     found_in_filter = False
     for call in adm_route.calls:
         url = str(call.request.url)
@@ -153,13 +150,11 @@ async def test_get_client_profile_next_admission_uses_status_in_tuple():
             if f.get("property") == "status":
                 assert f.get("operator") == "IN"
                 assert set(f["value"]) == set(ACTIVE_ADMISSION_STATUSES)
-                # Ensure the phantom 'active' value is NOT in there.
                 assert "active" not in f["value"]
                 found_in_filter = True
     assert found_in_filter, "next_admission call must use status IN tuple"
 
 
-# ── 96.3 Partial-gather re-raises CancelledError ─────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -168,7 +163,6 @@ async def test_get_client_profile_reraises_cancelled_error(monkeypatch):
     """CancelledError is BaseException — partial-gather must not swallow it."""
     billing_mock()
 
-    # Make /client raise CancelledError
     async def _cancel(request):
         raise asyncio.CancelledError()
 
@@ -185,7 +179,6 @@ async def test_get_client_profile_reraises_cancelled_error(monkeypatch):
             await mcp.call_tool("get_client_profile", {"client_id": 9})
 
 
-# ── 96.4 Breaker 4xx on probe clears probe_in_flight ────────────────────────
 
 
 @pytest.mark.asyncio
@@ -198,27 +191,22 @@ async def test_half_open_probe_404_clears_probe_in_flight():
     from vetmanager_client import force_breaker_open, get_breaker_state
 
     await vm_client_module.reset_breakers()
-    # Force OPEN with elapsed cooldown → next check admits probe.
     await force_breaker_open(DOMAIN, cooldown_elapsed=True)
 
-    # Admit the probe — sets state=half_open, probe_in_flight=True.
     await vm_client_module._check_breaker_allows(DOMAIN)
     snap = get_breaker_state(DOMAIN)
     assert snap is not None
     assert snap["state"] == "half_open"
     assert snap["probe_in_flight"] is True
 
-    # Simulate 4xx handling path in _request: calls _breaker_record_success.
     await vm_client_module._breaker_record_success(DOMAIN)
 
-    # Breaker must now be closed and probe_in_flight cleared.
     snap = get_breaker_state(DOMAIN)
     assert snap is not None
     assert snap["state"] == "closed"
     assert snap["probe_in_flight"] is False
 
 
-# ── 96.5 in_/not_in reject empty list ────────────────────────────────────────
 
 
 def test_in_rejects_empty_list():
@@ -236,7 +224,6 @@ def test_not_in_rejects_empty_list():
         not_in("status", [])
 
 
-# ── 96.6 _parse_retry_after rejects non-finite + clamps ──────────────────────
 
 
 def test_parse_retry_after_rejects_inf():

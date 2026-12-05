@@ -43,7 +43,6 @@ from auth_audit import (
 )
 
 
-# ── fixtures ────────────────────────────────────────────────────────────────
 
 
 @pytest.fixture
@@ -80,7 +79,6 @@ async def seeded_session(tmp_path: Path, sqlite_session_factory_builder, now_utc
     factory = await sqlite_session_factory_builder(tmp_path / "metrics.db")
 
     async with factory() as s:
-        # Accounts
         a1 = Account(email="live1@example.com", password_hash="h", status=ACCOUNT_STATUS_ACTIVE,
                      created_at=now_utc - timedelta(days=60), updated_at=now_utc - timedelta(days=60))
         a2 = Account(email="live2@example.com", password_hash="h", status=ACCOUNT_STATUS_ACTIVE,
@@ -94,14 +92,12 @@ async def seeded_session(tmp_path: Path, sqlite_session_factory_builder, now_utc
         s.add_all([a1, a2, a3, a4, a5])
         await s.flush()
 
-        # Connections (only A1, A2, A3 have active connection; A4, A5 none)
         for acc in (a1, a2, a3):
             s.add(VetmanagerConnection(
                 account_id=acc.id, auth_mode="domain_api_key", status="active",
                 created_at=now_utc - timedelta(days=30), updated_at=now_utc - timedelta(days=30),
             ))
 
-        # Tokens
         t1 = ServiceBearerToken(account_id=a1.id, name="t1", token_prefix="sbt_t1",
                                 token_hash="h1", status=TOKEN_STATUS_ACTIVE,
                                 created_at=now_utc - timedelta(days=30))
@@ -123,7 +119,6 @@ async def seeded_session(tmp_path: Path, sqlite_session_factory_builder, now_utc
         s.add_all([t1, t2, t3, t4, t5])
         await s.flush()
 
-        # Usage stats (only for tokens that have been used)
         s.add(TokenUsageStat(bearer_token_id=t1.id, request_count=50,
                              last_used_at=now_utc - timedelta(days=3)))
         s.add(TokenUsageStat(bearer_token_id=t2.id, request_count=120,
@@ -131,20 +126,16 @@ async def seeded_session(tmp_path: Path, sqlite_session_factory_builder, now_utc
         s.add(TokenUsageStat(bearer_token_id=t3.id, request_count=10,
                              last_used_at=now_utc - timedelta(days=40)))
 
-        # Logs — success events in various time windows
         for offset_hours in (2, 5, 30, 50, 250, 500):
-            # 2h, 5h → 24h; 30h, 50h → 7d; 250h, 500h → 30d
             s.add(TokenUsageLog(
                 account_id=t1.account_id,
                 bearer_token_id=t1.id, event_type=TOKEN_EVENT_AUTH_SUCCEEDED,
                 event_at=now_utc - timedelta(hours=offset_hours),
             ))
-        # Creation / revocation
         s.add(TokenUsageLog(account_id=t4.account_id, bearer_token_id=t4.id, event_type=TOKEN_EVENT_CREATED,
                             event_at=now_utc - timedelta(hours=12)))
         s.add(TokenUsageLog(account_id=t5.account_id, bearer_token_id=t5.id, event_type=TOKEN_EVENT_REVOKED,
                             event_at=now_utc - timedelta(days=2)))
-        # Failures
         s.add(TokenUsageLog(account_id=t1.account_id, bearer_token_id=t1.id, event_type=TOKEN_EVENT_AUTH_RATE_LIMITED,
                             event_at=now_utc - timedelta(hours=2)))
         s.add(TokenUsageLog(account_id=t3.account_id, bearer_token_id=t3.id, event_type=TOKEN_EVENT_AUTH_FAILED_IP_DENIED,
@@ -157,7 +148,6 @@ async def seeded_session(tmp_path: Path, sqlite_session_factory_builder, now_utc
     return factory
 
 
-# ── accounts counters ──────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -165,56 +155,41 @@ async def test_accounts_counters(seeded_session, now_utc):
     m = await collect_metrics(seeded_session, now=now_utc, top_n=10)
     a = m["accounts"]
     assert a["total"] == 5
-    assert a["new_24h"] == 1          # A4
-    assert a["new_7d"] == 1           # A4 (A2 is 10d — outside)
-    assert a["new_30d"] == 2          # A4 + A2
+    assert a["new_24h"] == 1
+    assert a["new_7d"] == 1
+    assert a["new_30d"] == 2
 
 
 @pytest.mark.asyncio
 async def test_live_dead_classification(seeded_session, now_utc):
     m = await collect_metrics(seeded_session, now=now_utc, top_n=10)
     a = m["accounts"]
-    # live = request within 7d: A1 (3d) + A2 (1d)
     assert a["live_7d"] == 2
-    # dead = registered > 30d AND no request in 30d:
-    #   A3 (last_used 40d ago, >30d) + A5 (registered 40d ago, token never used)
-    # A1 made request 3d ago → not dead; A4 registered 12h ago → not old enough
     assert a["dead_30d"] == 2
-    # no_tokens: A4 only
     assert a["no_tokens"] == 1
-    # no_active_connection: A4 + A5
     assert a["no_active_connection"] == 2
 
 
-# ── tokens counters ────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
 async def test_tokens_counters(seeded_session, now_utc):
     m = await collect_metrics(seeded_session, now=now_utc, top_n=10)
     t = m["tokens"]
-    # active = status=active AND (no expiry OR expiry > now): T1, T2, T3, T4
     assert t["total_active"] == 4
-    # expiring in 7d: T2 (expires in 5d)
     assert t["expiring_in_7d"] == 1
-    # issued in 24h: T4 (via TOKEN_EVENT_CREATED 12h ago)
     assert t["issued_24h"] == 1
-    # revoked in 24h: 0 (T5 revoked 2d ago — outside 24h window)
     assert t["revoked_24h"] == 0
-    # revoked 7d: T5
     assert t["revoked_7d"] == 1
-    # Stage 116.2: expired_auto_24h present in schema; 0 events seeded.
     assert t["expired_auto_24h"] == 0
 
 
-# ── requests + top accounts ────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
 async def test_requests_counters(seeded_session, now_utc):
     m = await collect_metrics(seeded_session, now=now_utc, top_n=10)
     r = m["requests"]
-    # SUCCEEDED events: 2h, 5h (24h) + 30h, 50h (7d) + 250h, 500h (30d)
     assert r["total_24h"] == 2
     assert r["total_7d"] == 4
     assert r["total_30d"] == 6
@@ -224,7 +199,6 @@ async def test_requests_counters(seeded_session, now_utc):
 async def test_top_accounts_ranked(seeded_session, now_utc):
     m = await collect_metrics(seeded_session, now=now_utc, top_n=3)
     top = m["requests"]["top_accounts"]
-    # All six successful request events in the fixed 30-day window belong to A1.
     assert len(top) == 1
     assert top[0]["request_count"] == 6
 
@@ -278,7 +252,6 @@ async def test_top_accounts_uses_30_day_window_not_lifetime_stat(seeded_session,
     assert metrics["requests"]["total_30d"] == 13
 
 
-# ── failures breakdown ─────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -292,7 +265,6 @@ async def test_failures_breakdown(seeded_session, now_utc):
     assert f["by_event_30d"].get(TOKEN_EVENT_AUTH_FAILED_EXPIRED, 0) == 1
 
 
-# ── dead accounts list ─────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -300,10 +272,9 @@ async def test_dead_accounts_listed_with_masked_email(seeded_session, now_utc):
     m = await collect_metrics(seeded_session, now=now_utc, top_n=10)
     dead = m["accounts"]["dead_list"]
     emails = {d["email"] for d in dead}
-    # Every email must be masked
     for e in emails:
         assert "***" in e, f"email not masked: {e}"
-    assert len(dead) == 2  # A3 + A5
+    assert len(dead) == 2
 
 
 @pytest.mark.asyncio
@@ -315,11 +286,10 @@ async def test_dead_accounts_last_request_at_is_utc_aware(seeded_session, now_ut
     assert all(row["last_request_at"].endswith("+00:00") for row in with_last_request)
 
 
-# ── email masking helper ───────────────────────────────────────────────────
 
 
 def test_mask_email_short():
-    assert _mask_email("a@b.com") == "***@***"  # too short to reveal safely
+    assert _mask_email("a@b.com") == "***@***"
 
 
 def test_mask_email_normal():
@@ -330,7 +300,6 @@ def test_mask_email_none():
     assert _mask_email(None) == "***"
 
 
-# ── output formats ─────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -395,7 +364,6 @@ async def test_async_main_converts_aware_now_override_to_utc(monkeypatch, capsys
     assert parsed["generated_at"] == "2026-04-18T09:00:00+00:00"
 
 
-# ── business events counter ────────────────────────────────────────────────
 
 
 def test_record_business_event_increments_counter():

@@ -40,7 +40,6 @@ def bearer_runtime_patch(domain=DOMAIN, api_key=API_KEY):
     )
 
 
-# ── Client tools ─────────────────────────────────────────────────────────────
 
 
 
@@ -66,7 +65,6 @@ async def test_get_payment_by_id():
     assert result["data"]["payment_type"] == "cash"
 
 
-# ── Finance: ClosingOfInvoices ────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -90,7 +88,6 @@ async def test_get_closing_of_invoice_by_id():
     assert result["data"]["payment_type"] == "card"
 
 
-# ── Finance: InvoiceDocument ──────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -132,7 +129,6 @@ async def test_add_invoice_document():
     assert result["data"]["invoice_id"] == 50
 
 
-# ── Finance: Cassa ────────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -156,7 +152,6 @@ async def test_get_cassa_by_id():
     assert result["data"]["main_cassa"] == 1
 
 
-# ── Finance: CassaClose ───────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -180,7 +175,6 @@ async def test_get_cassa_close_by_id():
     assert result["data"]["status"] == "closed"
 
 
-# ── Warehouse: GoodGroup ──────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -204,7 +198,6 @@ async def test_get_good_group_by_id():
     assert result["data"]["status"] == "ACTIVE"
 
 
-# ── Warehouse: GoodSaleParam ──────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -228,7 +221,6 @@ async def test_get_good_sale_param_by_id():
     assert result["data"]["min_price"] == "400.00"
 
 
-# ── Warehouse: PartyAccount ───────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -252,7 +244,6 @@ async def test_get_party_account_by_id():
     assert result["data"]["price"] == "45.00"
 
 
-# ── Warehouse: PartyAccountDoc ────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -276,7 +267,6 @@ async def test_get_party_account_doc_by_id():
     assert result["data"]["cost"] == "450.00"
 
 
-# ── Warehouse: StoreDocument ──────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -300,7 +290,6 @@ async def test_get_store_document_by_id():
     assert result["data"]["summa"] == "4500.00"
 
 
-# ── Warehouse: Suppliers ──────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock

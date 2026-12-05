@@ -10,8 +10,6 @@ from shared_metric_counters import (
 )
 
 
-# Independent public exposition contract: deleting HELP, TYPE and all samples
-# of one family together must still break the guard.
 EXPECTED_METRIC_TYPES = {
     "histogram": """
         tool_call_duration_seconds billing_api_duration_seconds
@@ -109,8 +107,6 @@ def test_all_recorders_reach_a_shared_family(monkeypatch):
     metrics.record_report_ai_rating_purge(outcome="success")
     metrics.record_business_event("bearer_token_issued")
 
-    # Cache events originate in request_cache and are exercised separately by
-    # test_stage385_shared_metric_counters.py.
     cache_families = {"cache_hits_total", "cache_misses_total",
                       "cache_invalidations_total", "cache_evictions_total"}
     assert set(counters) == SHARED_COUNTER_FAMILIES - cache_families - {"mcp_session_retries_total"}

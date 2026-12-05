@@ -14,7 +14,7 @@ class Sample:
     timestamp: datetime
     signal: str
     slot: str
-    state: str  # ok, fail, missing
+    state: str
 
 
 @dataclass(frozen=True)
@@ -28,7 +28,7 @@ class Incident:
     outer_window_seconds: float | None
     start_confirmed: bool
     recovery_confirmed: bool
-    verdict: str  # observed_over_30m, within_30m, uncertain
+    verdict: str
 
 
 def classify_incidents(samples: list[Sample], *, cadence_seconds: int) -> list[Incident]:

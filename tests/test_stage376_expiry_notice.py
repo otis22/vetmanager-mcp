@@ -165,7 +165,6 @@ async def test_claim_concurrent_sessions_one_winner(tmp_path, sqlite_session_fac
         claim_expiry_notice(account_id, token_id, now=now, session_factory=factory),
     )
     assert sum(value is not None for value in results) == 1
-    # A new engine models a worker restart: the claim lives in the database.
     second_factory = await sqlite_session_factory_builder(tmp_path / "expiry-race.db")
     assert await claim_expiry_notice(account_id, token_id, now=now, session_factory=second_factory) is None
 

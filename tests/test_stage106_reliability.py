@@ -59,16 +59,12 @@ async def test_cancelled_probe_clears_breaker_probe_in_flight(monkeypatch):
     """
     monkeypatch.setattr("vm_transport.retry.random.uniform", lambda a, b: 0.0)
 
-    # Force breaker OPEN with elapsed cooldown — next check transitions to HALF_OPEN.
     await force_breaker_open(DOMAIN, cooldown_elapsed=True)
     state_before = get_breaker_state(DOMAIN)
     assert state_before["state"] == "open", state_before
 
     billing_mock()
 
-    # The mock side_effect raises CancelledError from inside httpx — simulates
-    # task cancellation (or any unexpected exception that our except branches
-    # don't handle) AFTER _check_breaker_allows set probe_in_flight=True.
     async def _raise_cancel(request):
         raise asyncio.CancelledError()
 
@@ -79,9 +75,6 @@ async def test_cancelled_probe_clears_breaker_probe_in_flight(monkeypatch):
         with pytest.raises(asyncio.CancelledError):
             await VetmanagerClient().get("/rest/api/client/1")
 
-    # After cancellation, breaker state should NOT be wedged in HALF_OPEN with
-    # probe_in_flight=True — the finally clause should have recorded failure,
-    # which in HALF_OPEN state transitions back to OPEN with probe_in_flight=False.
     state_after = get_breaker_state(DOMAIN)
     assert state_after is not None
     assert state_after["probe_in_flight"] is False, (
@@ -94,7 +87,6 @@ async def test_concurrent_first_init_creates_single_pool_client():
     """F3: N concurrent get_shared_http_client() calls on a fresh loop must
     settle on ONE AsyncClient instance, not leak N-1 orphans.
     """
-    # reset_shared_http_client runs via conftest fixture; start clean.
     from vm_transport.pool import (
         _shared_http_clients,
         current_loop_key,
@@ -104,16 +96,13 @@ async def test_concurrent_first_init_creates_single_pool_client():
     key = current_loop_key()
     _shared_http_clients.pop(key, None)
 
-    # Fire 8 concurrent first-init calls.
     clients = await asyncio.gather(*[get_shared_http_client() for _ in range(8)])
 
-    # All 8 callers must see the SAME client instance.
     first = clients[0]
     assert all(c is first for c in clients), (
         "concurrent first-init returned different AsyncClient instances "
         "(race — lock missing)"
     )
 
-    # Dict should contain exactly one entry for this loop.
     assert key in _shared_http_clients
     assert _shared_http_clients[key] is first

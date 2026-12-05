@@ -7,7 +7,6 @@ from exceptions import VetmanagerError
 
 DOMAIN_PATTERN = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 
-# Stage 196: hostname suffixes users paste along with the clinic subdomain.
 _KNOWN_HOST_SUFFIXES = (".vetmanager.ru", ".vetmanager.cloud")
 
 
@@ -27,9 +26,6 @@ def normalize_domain_input(raw: str) -> str:
             break
     domain = domain.split("/", 1)[0].split("?", 1)[0]
     domain = domain.rstrip(".")
-    # Этап 292: клиника на собственном домене вводит тот адрес, который видит в
-    # браузере. Ключ аккаунта не выводится из адреса — он берётся из настроенной
-    # карты, то есть его один раз выяснил человек.
     configured_key = account_key_for_custom_host(domain)
     if configured_key is not None:
         return configured_key
@@ -63,7 +59,6 @@ def validate_domain(domain: str) -> str:
     return normalized
 
 
-# ── IP mask validation and matching ──────────────────────────────────────────
 
 _OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
 _OCTET_OR_WILDCARD = rf"(?:{_OCTET}|\*)"

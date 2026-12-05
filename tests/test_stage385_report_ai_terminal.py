@@ -29,7 +29,7 @@ def test_terminal_outcome_is_atomic_across_two_slot_observers(monkeypatch):
     job = {"id": 385001, "status": "saved"}
 
     report_ai._observe_report_ai_lifecycle(job, now=10.0)
-    report_ai._reset_report_ai_queue_observations()  # independent slot memory
+    report_ai._reset_report_ai_queue_observations()
     selected[0] = workers[1]
     report_ai._observe_report_ai_lifecycle(job, now=11.0)
 
@@ -219,8 +219,8 @@ def test_failed_lifecycle_write_cannot_create_uncounted_tombstone(monkeypatch):
     monkeypatch.setattr(backend, "observe_report_ai_lifecycle", fail_once)
     job = {"id": 385006, "status": "saved"}
     report_ai._observe_report_ai_lifecycle(job, now=10.0)
-    report_ai._observe_report_ai_lifecycle(job, now=11.0)  # local finalized refresh
-    report_ai._reset_report_ai_queue_observations()  # another slot after Redis recovers
+    report_ai._observe_report_ai_lifecycle(job, now=11.0)
+    report_ai._reset_report_ai_queue_observations()
     report_ai._observe_report_ai_lifecycle(job, now=12.0)
     assert calls[0] == 3
     assert backend.snapshot()["report_ai_job_terminal_outcomes_total"] == {"saved": 1}

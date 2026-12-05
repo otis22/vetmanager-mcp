@@ -85,9 +85,6 @@ pytestmark = pytest.mark.real_api
 
 
 def vc() -> VetmanagerClient:
-    # Stage 109.1: use canonical factory so private-attr access is centralised
-    # in runtime_factories. Renames of VetmanagerClient internals need only
-    # one edit instead of three test-file copies.
     from tests.runtime_factories import make_client_with_resolved_runtime
     return make_client_with_resolved_runtime(TEST_DOMAIN, TEST_API_KEY)
 
@@ -189,7 +186,6 @@ async def call(coro):
     return await coro
 
 
-# ── Host resolution ───────────────────────────────────────────────────────────
 
 @skip_if_no_creds
 @pytest.mark.asyncio
@@ -220,7 +216,6 @@ async def test_real_two_instances_are_independent():
     assert base1 == base2
     assert c1 is not c2
 
-# ── Entity endpoints ──────────────────────────────────────────────────────────
 
 @skip_if_no_creds
 @pytest.mark.asyncio
@@ -341,8 +336,6 @@ async def test_real_report_ai_create_and_bounded_poll_non_polluting():
     )
     assert len(intent) > 1000
     with headers_patch, runtime_patch:
-        # The resolver itself writes the process cache; this must be the same
-        # process and credentials as the following Report AI POST.
         await call(clinic_timezone.resolve_clinic_timezone(1, client_factory=vc))
         assert clinic_timezone._CACHE
         created = _tool_payload(await call(mcp.call_tool(
@@ -547,8 +540,6 @@ async def test_real_get_users():
 async def test_real_get_users_with_user_token_mode():
     """User-token mode should pass the same runtime/client path as API-key mode."""
     user_token = await resolve_real_user_token()
-    # Stage 109.1: single factory call handles user_token header +
-    # app_name automatically via make_vetmanager_auth_context.
     from tests.runtime_factories import make_client_with_resolved_runtime
     client = make_client_with_resolved_runtime(
         TEST_DOMAIN, user_token, auth_mode=VETMANAGER_AUTH_MODE_USER_TOKEN,
@@ -564,7 +555,7 @@ def test_real_web_account_can_issue_bearer_and_call_tool(live_server_url: str, r
     with httpx.Client(
         base_url=live_server_url,
         follow_redirects=True,
-        timeout=60,  # Test resolver can take 27.6 seconds in the measured worst case.
+        timeout=60,
     ) as client:
         register = _post_with_csrf_sync(
             client,
@@ -710,8 +701,6 @@ async def test_real_get_invoices():
 @skip_if_no_creds
 @pytest.mark.asyncio
 async def test_real_get_medical_cards():
-    # The lowercase path answers 404 and `call()` turns that into a skip, so the
-    # assertion below never ran. Use the same casing as every other card read.
     result = await call(vc().get("/rest/api/MedicalCards", params={"limit": 5, "offset": 0}))
     assert "data" in result
     assert result["data"].get("medicalCards") is not None
@@ -814,12 +803,9 @@ async def test_real_nonexistent_client_raises():
     assert result.get("success") is True
     data = result.get("data", {})
     assert type(data.get("totalCount")) is int and data["totalCount"] == 0
-    # The test REST contour has returned both exact empty shapes. Neither
-    # contains a client record, and any additional field remains a failure.
     assert data.get("client") in ([], {"merge_history": []})
 
 
-# ── Reference entities ────────────────────────────────────────────────────────
 
 @skip_if_no_creds
 @pytest.mark.asyncio
@@ -891,7 +877,6 @@ async def test_real_get_combo_manual_items():
     assert "data" in result
 
 
-# ── Finance entities ──────────────────────────────────────────────────────────
 
 @skip_if_no_creds
 @pytest.mark.asyncio
@@ -1031,7 +1016,6 @@ async def test_real_get_cassa_closes():
     assert "data" in result
 
 
-# ── Warehouse entities ────────────────────────────────────────────────────────
 
 @skip_if_no_creds
 @pytest.mark.asyncio
@@ -1075,7 +1059,6 @@ async def test_real_get_suppliers():
     assert "data" in result
 
 
-# ── Clinical entities ─────────────────────────────────────────────────────────
 
 @skip_if_no_creds
 @pytest.mark.asyncio
@@ -1098,7 +1081,6 @@ async def test_real_get_diagnoses():
     assert "data" in result
 
 
-# ── Operational entities ──────────────────────────────────────────────────────
 
 @skip_if_no_creds
 @pytest.mark.asyncio
@@ -1133,8 +1115,6 @@ async def test_real_get_properties():
     if payload.get("data", {}).get("totalCount") != raw_data.get("totalCount"):
         pytest.fail("get_properties changed the real totalCount")
 
-    # Never put a raw property_value in an assertion expression or failure
-    # message: this test runs against a real clinic and CI logs are public.
     rendered = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     for raw_row, row in zip(raw_rows, rows, strict=True):
         if not isinstance(raw_row, dict) or not isinstance(row, dict):
@@ -1149,8 +1129,6 @@ async def test_real_get_properties():
             and isinstance(raw_value, str)
             and len(raw_value) >= 24
         ):
-            # Keep an opaque fingerprint only; the branch below deliberately
-            # has a constant failure string and cannot disclose raw_value.
             raw_fingerprint = hashlib.sha256(raw_value.encode()).digest()
             if raw_value in rendered and raw_fingerprint:
                 pytest.fail("a long property value leaked through get_properties")
@@ -1163,7 +1141,6 @@ async def test_real_get_anonymous_clients():
     assert "data" in result
 
 
-# ── Profile tools ─────────────────────────────────────────────────────────────
 
 @skip_if_no_creds
 @pytest.mark.asyncio
@@ -1246,7 +1223,6 @@ async def test_real_get_pet_profile_66():
     assert next_date != "", "Expected next vaccination date to be set for pet 66"
 
 
-# ── Warehouse: get_good_stock_balance ─────────────────────────────────────────
 
 @skip_if_no_creds
 @pytest.mark.asyncio

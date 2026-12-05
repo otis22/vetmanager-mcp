@@ -37,8 +37,6 @@ def _billing_mock():
     )
 
 
-# Every one of these is the caller getting an argument wrong. None of them is
-# a defect in this service, so none of them may invite a bug report.
 BAD_ARGUMENTS = [
     ("get_good_combination", {"tag_id": 0, "clinic_id": 1}),
     ("get_good_combination", {"tag_id": 5, "clinic_id": 0}),

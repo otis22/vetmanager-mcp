@@ -35,7 +35,6 @@ from token_scopes import (
 )
 
 SCHEDULE_TOOLS = ("create_timesheet", "update_timesheet", "delete_timesheet")
-# What front desk must keep being unable to do, right alongside the new power.
 RECORD_DELETING_TOOLS = ("delete_client", "delete_pet")
 
 
@@ -98,8 +97,6 @@ def test_deleting_a_shift_asks_for_the_schedule_right():
         "/rest/api/client/5",
         "/rest/api/pet/5",
         "/rest/api/invoice/5",
-        # An entity the mapping has never heard of: the default must hold, or
-        # this stage turns stage 270's fail-closed guard into a hole.
         "/rest/api/somethingNew/5",
     ],
 )
@@ -110,11 +107,6 @@ def test_deleting_anything_else_still_asks_for_the_record_right(path):
 @pytest.mark.parametrize(
     "path",
     [
-        # The scope check reads the path as written; the HTTP client resolves
-        # dot segments afterwards. Before this stage every DELETE needed the
-        # same right, so a path that read as one entity and travelled as
-        # another bought nothing. Giving the schedule a cheaper right is what
-        # makes the difference worth exploiting.
         "/rest/api/timesheet/../client/5",
         "/rest/api/timesheet/./../pet/5",
         "/rest/api/./timesheet/../client/5",
@@ -127,7 +119,6 @@ def test_a_path_that_travels_elsewhere_is_refused(path):
 @pytest.mark.parametrize(
     "path",
     [
-        # We do not decode the path; something between us and the clinic may.
         "/rest/api/timesheet/%2e%2e/client/5",
         "/rest/api/timesheet/%2E%2E/client/5",
         "/rest/api/%2e/timesheet/%2e%2e/pet/5",

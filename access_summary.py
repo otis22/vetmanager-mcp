@@ -49,9 +49,6 @@ class AccessArea:
     write_scope: str | None = None
 
 
-# Named by what the right actually opens, not by the scope's own name:
-# reports live on `report_ai.write`, and the schedule got a name of its own in
-# stage 310 — until then it was hiding under `analytics.write`.
 ACCESS_AREAS: tuple[AccessArea, ...] = (
     AccessArea("клиенты", SCOPE_CLIENTS_READ, SCOPE_CLIENTS_WRITE),
     AccessArea("питомцы", SCOPE_PETS_READ, SCOPE_PETS_WRITE),
@@ -66,19 +63,10 @@ ACCESS_AREAS: tuple[AccessArea, ...] = (
     AccessArea("отчёты", None, SCOPE_REPORT_AI_WRITE),
 )
 
-# What the delete right actually removes. Pinned by a test against the tools
-# that require it, so a third deleting tool cannot appear without this line
-# being corrected.
 DELETABLE_RECORDS = "клиенты и питомцы"
 
-# Stage 310: the schedule right removes rows too. A shift has no deleted
-# status, so `delete_timesheet` erases it — and a page that answered "нет"
-# here would be making the exact promise stage 273 built this line to keep.
 DELETABLE_SHIFTS = "смены графика"
 
-# Stage 310: kept supported so manifests of keys issued earlier still parse,
-# but no tool asks for it any more. Listed here because every right must be
-# accounted for, and a right that opens nothing has no area on the screen.
 STALE_SCOPES = frozenset({SCOPE_ANALYTICS_WRITE})
 
 NOTHING = "нет"

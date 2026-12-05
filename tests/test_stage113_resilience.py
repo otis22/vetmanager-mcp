@@ -35,7 +35,6 @@ async def _reset_billing_resolver_between_tests():
     await reset_billing_resolver()
 
 
-# ── 113.F7: TTL cache ──────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -72,7 +71,6 @@ async def test_resolver_does_not_cache_errors():
     with pytest.raises(HostResolutionError):
         await resolve_vetmanager_host(DOMAIN)
 
-    # Second call must hit upstream — error must not poison cache.
     result = await resolve_vetmanager_host(DOMAIN)
     assert result == RESOLVED
     assert call_count == 2
@@ -90,8 +88,6 @@ async def test_resolver_parallel_calls_collapse_to_single_http():
         resolve_vetmanager_host(DOMAIN) for _ in range(10)
     ])
     assert all(r == RESOLVED for r in results)
-    # Best case: 1 request. Acceptable worst-case under weak locking: up to a few.
-    # Require ≤ 2 (the first may not be cached yet when the second enters).
     assert route.call_count <= 2, (
         f"expected parallel calls to share upstream result, got "
         f"{route.call_count} HTTP requests"
@@ -109,7 +105,6 @@ def test_billing_resolver_cache_ttl_constant_is_positive():
     assert BILLING_RESOLVER_CACHE_TTL_SECONDS > 0
 
 
-# ── 113.1: breaker env accessors ───────────────────────────────────────────
 
 
 def test_breaker_threshold_accessor_reads_current_env(monkeypatch):

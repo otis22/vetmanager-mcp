@@ -22,7 +22,6 @@ from vetmanager_client import (
 DOMAIN = "stage101-test"
 
 
-# ── 101.5 HALF_OPEN failed probe → OPEN with fresh cooldown ─────────────────
 
 
 @pytest.mark.asyncio
@@ -41,10 +40,8 @@ async def test_half_open_probe_failure_reopens_with_fresh_cooldown():
 
     await reset_breakers()
 
-    # Force into OPEN state, elapsed past cooldown so next check admits a probe.
     await force_breaker_open(DOMAIN, cooldown_elapsed=True)
 
-    # Admit probe.
     await vm_client_module._check_breaker_allows(DOMAIN)
     state = get_breaker_state(DOMAIN)
     assert state is not None
@@ -53,19 +50,15 @@ async def test_half_open_probe_failure_reopens_with_fresh_cooldown():
 
     t_before_failure = time.monotonic()
 
-    # Probe failed.
     await vm_client_module._breaker_record_failure(DOMAIN)
 
     state = get_breaker_state(DOMAIN)
     assert state is not None
-    # Must transition back to OPEN with fresh cooldown.
     assert state["state"] == "open"
     assert state["probe_in_flight"] is False
-    # opened_at should be approximately 'now' (after t_before_failure).
     assert state["opened_at"] >= t_before_failure - 0.01
 
 
-# ── 101.7 Sanitizer redacts unlisted api-* key ──────────────────────────────
 
 
 def test_sanitizer_redacts_unlisted_api_prefixed_key():
@@ -76,7 +69,6 @@ def test_sanitizer_redacts_unlisted_api_prefixed_key():
         "x-api-client-id": "secret-client-id",
         "x-api-secret": "hunter2",
         "x-custom-api-token": "t0k3n",
-        # Safe allowlisted:
         "x-api-version": "2024-06",
     }}}
     _sanitize_event(event, None)
@@ -84,7 +76,6 @@ def test_sanitizer_redacts_unlisted_api_prefixed_key():
     assert hdrs["x-api-client-id"] == "[Filtered]"
     assert hdrs["x-api-secret"] == "[Filtered]"
     assert hdrs["x-custom-api-token"] == "[Filtered]"
-    # Allowlisted one preserved.
     assert hdrs["x-api-version"] == "2024-06"
 
 
@@ -113,7 +104,6 @@ def test_sanitizer_redacts_stacktrace_frame_vars():
     _sanitize_event(event, None)
     vars_out = event["exception"]["values"][0]["stacktrace"]["frames"][0]["vars"]
     assert vars_out["bearer_token"] == "[Filtered]"
-    # Non-sensitive local preserved.
     assert vars_out["user_count"] == 42
 
 

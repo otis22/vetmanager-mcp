@@ -49,11 +49,6 @@ async def test_update_response_contract_still_differs_from_the_read() -> None:
         if not usable:
             pytest.skip("No medical card with patient/doctor/clinic context on this contour.")
 
-        # The stage 245 live test writes to the first usable card; sharing it
-        # would let the two overwrite each other's marker and restore the wrong
-        # baseline. Search from the far end instead — and skip cards the
-        # listing offers but a direct read does not serve (this contour has
-        # rows that answer 404 by id).
         stored = None
         card_id = None
         for candidate in reversed(usable[1:]):
@@ -69,11 +64,6 @@ async def test_update_response_contract_still_differs_from_the_read() -> None:
                 continue
             if "recomendation" not in record:
                 continue
-            # Readable is not the same as writable here: some listed cards
-            # answer 404 to a PUT. The probe sends only the context fields and
-            # never `recomendation` — an update merges into the stored record,
-            # so a rejected candidate keeps its value untouched, including a
-            # NULL that resending as "" would have quietly overwritten.
             probe = {field: record[field] for field in _CONTEXT}
             if (await client.put(f"{_CARD_PATH}/{candidate_id}", json=probe)).status_code >= 400:
                 continue
@@ -81,11 +71,6 @@ async def test_update_response_contract_still_differs_from_the_read() -> None:
             break
 
         if stored is None:
-            # A contour with a single writable card would otherwise make this
-            # guard skip silently — and a vendor fix would go unnoticed, which
-            # is the whole point of the test. Fall back to the shared card:
-            # the suite runs sequentially, so the only real hazard is two
-            # concurrent live runs against one contour.
             first = usable[0]
             response = await client.get(f"{_CARD_PATH}/{int(first['id'])}")
             record = response.json().get("data", {}).get("medicalCards") if response.status_code == 200 else None
@@ -107,8 +92,6 @@ async def test_update_response_contract_still_differs_from_the_read() -> None:
         try:
             written = await client.put(f"{_CARD_PATH}/{card_id}", json=body)
         finally:
-            # A restore that quietly fails leaves somebody else's card holding
-            # this test's marker, so it is verified rather than assumed.
             body["recomendation"] = original
             restored = await client.put(f"{_CARD_PATH}/{card_id}", json=body)
             restored.raise_for_status()
@@ -121,21 +104,17 @@ async def test_update_response_contract_still_differs_from_the_read() -> None:
         assert written is not None
         payload = written.json()
 
-        # 1. A successful update answers 201 Created.
         assert written.status_code == 201, (
             "Vetmanager now answers an update with "
             f"{written.status_code} — task 12353 may be fixed; drop the workaround."
         )
 
-        # 2. The write payload key is lowercase where the read key is camelCase.
         data = payload["data"]
         assert "medicalcards" in data, (
             "The write key changed — check whether it now matches the read key "
             "`medicalCards`, and simplify tools/medical_card.py if so."
         )
 
-        # 3. The write echoes only what was sent (plus the derived client_id),
-        #    so it cannot be used as the record's new state.
         echoed = data["medicalcards"]
         assert set(echoed) <= set(body) | {"client_id"}, (
             "The write response now carries more than the sent fields — it may "

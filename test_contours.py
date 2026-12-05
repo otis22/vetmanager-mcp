@@ -43,5 +43,5 @@ def get_test_contour(name: str) -> TestContour:
     """Return one named contour or raise a stable configuration error."""
     try:
         return TEST_CONTOURS[name]
-    except KeyError as exc:  # pragma: no cover - defensive programming
+    except KeyError as exc:  # pragma: no cover
         raise ValueError(f"Unknown test contour: {name}") from exc

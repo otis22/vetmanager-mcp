@@ -219,7 +219,6 @@ class RedisRateLimitBackend:
         await self._redis.delete(self._redis_key(namespace, key))
 
     async def reset_all(self) -> None:
-        # Production safety: only delete keys with our prefix
         async for key in self._redis.scan_iter(match="vmrl:*"):
             await self._redis.delete(key)
 
@@ -293,7 +292,6 @@ class _ResilientRedisBackend:
             return None
         except Exception as exc:
             if self._strict:
-                # Strict mode: propagate the error so the request fails closed.
                 record_rate_limit_backend_degraded("strict_failure")
                 RUNTIME_LOGGER.error(
                     "Redis rate limit operation failed in strict mode.",

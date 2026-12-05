@@ -62,7 +62,6 @@ ACTIVATION_REASON_CLASSES = (
     "upstream_5xx",
     "network",
     "internal",
-    # Kept for historical rows written before stage 233. New writes must not use it.
     "vetmanager_error",
     "validation_error",
     "unknown",
@@ -343,12 +342,6 @@ class ServiceBearerToken(Base):
         default=False,
         server_default="0",
     )
-    # Stage 155: NOT NULL — wildcard ('*.*.*.*') stored explicitly; no
-    # implicit "NULL means unrestricted" fallback in production code.
-    # Web flow requires explicit user confirmation for wildcard issuance.
-    # Python-side default exists only to keep ORM-direct test fixtures
-    # green; the production write path (`issue_service_bearer_token`)
-    # makes `ip_mask` a required argument with no default — see AC #3.
     allowed_ip_mask: Mapped[str] = mapped_column(
         String(64), nullable=False, default="*.*.*.*",
     )
@@ -472,9 +465,6 @@ class TokenUsageLog(Base):
             "event_type",
             "event_at",
         ),
-        # Stage 260: a row belongs to exactly one credential kind. Without the
-        # constraint the table would silently accept a row with neither
-        # subject — invisible to both channel aggregates — or with both.
         CheckConstraint(
             "(bearer_token_id IS NOT NULL AND oauth_access_token_id IS NULL)"
             " OR (bearer_token_id IS NULL AND oauth_access_token_id IS NOT NULL)",
@@ -864,8 +854,6 @@ class KnownIssueNoMatchTrace(Base):
     possible_pii: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
 
 
-# Stage 151: persistent log of every known-issue match — broader source-of-truth
-# than agent_feedback_reports.known_issue_id (which is gated by dedup/cap).
 KNOWN_ISSUE_MATCH_SOURCES = ("injection", "report", "auto")
 
 
@@ -874,8 +862,6 @@ class KnownIssueMatchEvent(Base):
 
     __tablename__ = "known_issue_match_events"
     __table_args__ = (
-        # Hardcoded literal kept in sync with KNOWN_ISSUE_MATCH_SOURCES via
-        # CHECK definition mirrored in alembic/versions/20260502_000012.
         CheckConstraint(
             "source IN ('injection', 'report', 'auto')",
             name="ck_known_issue_match_events_source",

@@ -246,8 +246,6 @@ def project_list_result(
 
     projected = []
     relations = LIST_RELATIONS[tool_name]
-    # OpenAPI documents this client object, but its nested fields are not an
-    # exposed include contract. Recognize and omit it only in explicit projections.
     hidden_relations = (
         frozenset({"client_type_data"})
         if tool_name == "get_clients" and (selection is not None or include is not None)

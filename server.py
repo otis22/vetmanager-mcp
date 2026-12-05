@@ -286,8 +286,6 @@ def _run_http_server(*, transport: str, host: str, port: int, path: str,
     """Run the FastMCP HTTP app while preserving FastMCP's Uvicorn defaults."""
     app = _create_http_app(transport=transport, path=path, stateless_http=stateless_http)
     streamable = transport in {"http", "streamable-http"}
-    # Этап 289.4: ответы /mcp должны нести идентификатор запроса — иначе
-    # клиенту (и нашему смоуку) нечем связать свой отказ с нашим журналом.
     served_app = RequestContextHeaderMiddleware(
         MCPTransportObservationMiddleware(
             MCPBearerTransportMiddleware(WriteAdmissionMiddleware(app), path=path),
@@ -324,7 +322,6 @@ def _run_http_server(*, transport: str, host: str, port: int, path: str,
 
 
 def _create_http_app(*, transport: str, path: str, stateless_http: bool | None = None):
-    # Each POST must work on any worker and after the previous worker exits.
     if stateless_http is None:
         stateless_http = transport in {"http", "streamable-http"}
     return mcp.http_app(path=path, transport=transport,
@@ -382,12 +379,8 @@ mcp = VetmanagerMCP(
 )
 mcp.add_middleware(OAuthChallengeMiddleware())
 mcp.add_middleware(InvoiceFailureDiagnosticsMiddleware())
-# Must remain after OAuth middleware: its call_next executes inside the
-# request-local RuntimeCredentials context, which supplies account_id safely.
 mcp.add_middleware(ToolErrorTrackingMiddleware())
 mcp.add_middleware(FeedbackValidationMiddleware())
-# Stage 271: catalogue only. Registered last and implementing just
-# `on_list_tools`, so the call chain above is untouched.
 mcp.add_middleware(ToolVisibilityMiddleware())
 mcp.add_middleware(ExecutionAdmissionMiddleware())
 mcp.add_middleware(IdentifierAliasMiddleware())
@@ -425,9 +418,6 @@ if __name__ == "__main__":
         "validate_feedback_runtime_config",
         lambda: validate_feedback_runtime_config(database_url=get_database_url()),
     )
-    # Этап 292: карта собственных адресов клиник живёт только в `.env` на
-    # сервере и при пересборке машины теряется молча. В журнал идёт её размер —
-    # число, не адреса, — чтобы «доехала или нет» было видно сразу.
     _run_startup_step("log_custom_clinic_hosts", log_custom_clinic_hosts)
     transport, host, port, path = _run_startup_step(
         "transport_config",

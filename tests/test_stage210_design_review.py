@@ -17,7 +17,6 @@ from storage_models import Account
 from tool_access_registry import TOKEN_PRESET_LABELS
 from web_html import render_account_page
 
-# --------------------------------------------------------------------------- helpers
 
 _NON_TEXT_TAGS = {"script", "style"}
 
@@ -138,7 +137,6 @@ def _account_html(**overrides) -> str:
     return render_account_page(account, **kwargs)
 
 
-# ------------------------------------------------------------------- landing: D-1
 
 def test_technical_block_has_a_visible_affordance() -> None:
     """D-1: the collapsed block must look like a disclosure, as every other one does."""
@@ -160,7 +158,6 @@ def test_technical_block_summary_says_who_it_is_for() -> None:
     assert "ключ доступа" in summary.lower()
 
 
-# ------------------------------------------------------------------- landing: D-2
 
 def test_flow_diagram_is_public_and_jargon_free() -> None:
     """D-2: the best explainer on the page must not be hidden behind a disclosure."""
@@ -197,12 +194,10 @@ def test_duplicated_content_is_removed_from_the_technical_block() -> None:
 
     assert "Примеры задач по ролям" not in html
     assert "Что можно спросить после подключения" not in html
-    # The examples themselves stay on the page, in their public homes.
     assert "Кто из врачей работает сегодня?" in html
     assert "У всех ли принятых сегодня пациентов заполнены медкарты?" in html
 
 
-# ------------------------------------------------------------------- landing: D-3
 
 def test_connection_config_lives_in_one_place() -> None:
     """D-3: two developer disclosures 3000px apart split the setup instructions."""
@@ -213,7 +208,6 @@ def test_connection_config_lives_in_one_place() -> None:
     assert "mcpServers" in _developer_block(html), "config must sit with the commands"
 
 
-# ------------------------------------------------------------------- landing: L-1..L-4
 
 def test_start_steps_are_not_repeated_twice() -> None:
     """L-1: two sections described the same three steps 2000px apart."""
@@ -246,7 +240,6 @@ def test_low_contrast_captions_use_a_readable_ink() -> None:
     assert "color: var(--ink-300);\n      letter-spacing: 0.04em;" not in html
 
 
-# ------------------------------------------------------------------- landing: L-6
 
 def test_landing_states_the_service_is_free() -> None:
     """L-6: price was mentioned once, only in the mobile sticky bar."""
@@ -274,7 +267,6 @@ def test_time_estimate_is_stated_once() -> None:
     assert render_landing_page().count("2 минуты") == 1
 
 
-# ------------------------------------------------------------------- landing: L-5
 
 def test_sticky_bar_waits_until_the_hero_cta_scrolls_away() -> None:
     """L-5: the bar covered the bottom 90px of content from the first screen."""
@@ -286,7 +278,6 @@ def test_sticky_bar_waits_until_the_hero_cta_scrolls_away() -> None:
     assert "body { padding-bottom: calc(88px" in html, "content must clear the fixed bar"
 
 
-# ------------------------------------------------------------------- cabinet: K-1
 
 def test_destructive_actions_are_not_styled_as_the_primary_action() -> None:
     """K-1: 13 terracotta buttons, each irreversibly breaking a connection."""
@@ -307,7 +298,6 @@ def test_logout_is_secondary_and_destructive_actions_confirm() -> None:
     assert "data-confirm=" in html, "irreversible actions must ask before firing"
 
 
-# ------------------------------------------------------------------- cabinet: K-3
 
 def test_cabinet_speaks_russian() -> None:
     """K-3: half the interface was English, mixed with Russian in adjacent cells."""
@@ -346,7 +336,6 @@ def test_cabinet_keeps_technical_identifiers_in_latin() -> None:
     assert "admissions.read" in html
 
 
-# ------------------------------------------------------------------- cabinet: K-2
 
 def test_legacy_warning_gets_a_full_width_row() -> None:
     """K-2: the warning was wrapped into a 78px column and broke mid-word."""
@@ -359,7 +348,6 @@ def test_legacy_warning_gets_a_full_width_row() -> None:
     assert "подключите ChatGPT заново" in html
 
 
-# ------------------------------------------------------------------- cabinet: K-4
 
 def test_finished_tokens_are_folded_away_from_working_ones() -> None:
     """K-4: 9 of 13 rows were expired or revoked and took 70% of the section."""
@@ -401,7 +389,6 @@ def test_the_connection_in_use_is_marked() -> None:
     assert "Используется сейчас" in html
 
 
-# ------------------------------------------------------------------- cabinet: K-6, K-7, K-8
 
 def test_summary_metrics_come_before_the_long_lists() -> None:
     """K-6: the two longest lists were open, the reason to visit was collapsed."""
@@ -438,7 +425,6 @@ def test_access_mode_choices_are_finger_sized() -> None:
     assert "accent-color: var(--accent)" in html
 
 
-# ------------------------------------------------------------------- cabinet: K-5, K-9
 
 def test_cabinet_uses_the_same_typography_as_the_landing() -> None:
     """K-5: two screens of one product rendered in different typefaces."""
@@ -466,7 +452,6 @@ def test_cabinet_disclosures_match_the_landing() -> None:
     assert "Подробнее" in html
 
 
-# ------------------------------------------------------------------- contract guards
 
 def test_raw_token_never_leaks_into_the_lists() -> None:
     """Contract 4.2.14: the raw token is shown exactly once, at creation."""
@@ -503,7 +488,6 @@ def test_every_token_status_renders(status: str) -> None:
     assert f"status-{status}" in html
 
 
-# ------------------------------------------------- external review follow-ups
 
 def test_issued_key_block_speaks_russian() -> None:
     """The one-time block after creating a key kept English privacy labels.
@@ -551,7 +535,6 @@ def test_a_record_is_separated_from_the_next_one_not_from_its_own_details() -> N
     assert ".token-table .detail-row:has(+ .note-row) > td { border-bottom: 0; }" in html
 
 
-# ------------------------------------------------------- 210.7: coding agents
 
 def test_section_is_named_after_coding_agents() -> None:
     """The block was called "technical setup", which said nothing about who it is for."""
@@ -617,8 +600,6 @@ def test_agent_list_is_stated_once() -> None:
 
     assert "Работает через MCP: <strong>" not in block
     assert "или другой MCP-совместимый агент" not in block
-    # The names survive only where they identify a control or a hint, never as
-    # a third restatement of the same list in prose.
     prose = block[block.find("</summary>") : block.find('class="agent-tabs"')]
     assert "Cursor" not in prose
 
@@ -654,7 +635,6 @@ def test_key_note_only_talks_about_the_key() -> None:
     note = note[: note.find("</div>", note.find("</div>") + 1)]
 
     assert "Настройку удобнее делать с компьютера" not in note
-    # The tip keeps its place next to the steps, inside the same copy block.
     assert "Настройку удобнее делать с компьютера" in html
 
 

@@ -561,7 +561,6 @@ async def test_account_page_shows_privacy_and_reauth_notices(tmp_path: Path, mon
         response = await client.get("/account")
 
     assert response.status_code == 200
-    # Stage 210: same promise, written for a clinic rather than an engineer.
     assert "Для обычных ответов сервис запрашивает данные у Vetmanager" in response.text
     assert "выгрузки отчётов: их очищенная копия временно хранится на сервере до трёх суток" in response.text
     assert "Логин и пароль Vetmanager не сохраняются" in response.text
@@ -839,7 +838,7 @@ async def test_failed_replacement_keeps_existing_connection_without_extra_probe(
     assert failed.status_code == 400
     assert "Vetmanager не принял логин или пароль" in failed.text
     assert "Сохранённое подключение не проверялось" in failed.text
-    assert after_failed - before == 1  # CSRF page only; no post-submit probe.
+    assert after_failed - before == 1
     assert old_probe.call_count == after_failed + 1
     assert "<strong>Health:</strong> <code>active</code>" in refreshed.text
     async with storage.get_session_factory()() as session:
@@ -1485,8 +1484,6 @@ async def test_account_token_issue_supports_access_preset_and_depersonalized_pol
         )
 
     assert response.status_code == 200
-    # Stage 210: the issued-token block speaks Russian; the English preset
-    # labels stay in tool_access_registry for MCP scope-denied messages.
     assert "Уровень доступа:</strong> Регистратура" in response.text
     assert "Персональные данные:</strong> Очистка включена; остаточные данные возможны" in response.text
     assert "Регистратура" in response.text
@@ -1688,9 +1685,6 @@ async def test_account_token_revoke_updates_status_and_writes_audit_log(tmp_path
             await session.execute(
                 select(TokenUsageLog)
                 .where(TokenUsageLog.bearer_token_id == 1)
-                # Stage 154: exclude pre-expiry warning rows that the dashboard
-                # scanner emits as a side-effect — this assertion targets
-                # lifecycle events only.
                 .where(TokenUsageLog.event_type.notin_(_EXPIRY_WARNING_EVENT_TYPES))
                 .order_by(TokenUsageLog.id.asc())
             )
@@ -1764,7 +1758,6 @@ async def test_account_token_logs_capture_request_metadata(tmp_path: Path, monke
             await session.execute(
                 select(TokenUsageLog)
                 .where(TokenUsageLog.bearer_token_id == 1)
-                # Stage 154: exclude pre-expiry warning rows (dashboard scanner side-effect).
                 .where(TokenUsageLog.event_type.notin_(_EXPIRY_WARNING_EVENT_TYPES))
                 .order_by(TokenUsageLog.id.asc())
             )
@@ -1990,7 +1983,6 @@ async def test_reauth_submit_replaces_invalid_user_token_connection(tmp_path: Pa
     assert "Повторная авторизация выполнена, user token обновлён." in response.text
     assert "fresh-user-token" not in response.text
     assert "new-password-123" not in response.text
-    # Two CSRF page loads probe the stale connection; the third call validates the fresh token.
     assert validation_route.call_count - prior_validation_calls == 3
     assert "<strong>Health:</strong> <code>active</code>" in response.text
 

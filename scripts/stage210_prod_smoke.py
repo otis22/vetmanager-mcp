@@ -27,7 +27,6 @@ DEFAULT_BASE_URL = "https://vetmanager-mcp.vromanichev.ru"
 
 PUBLIC_PATHS = ("/", "/register", "/login", "/healthz", "/readyz")
 
-# Strings the cabinet used to show a clinic admin in English.
 FORBIDDEN_CABINET_TEXT = (
     "ChatGPT connections",
     "Full access",
@@ -44,7 +43,6 @@ FORBIDDEN_CABINET_TEXT = (
     "Privacy и auth transparency",
 )
 
-# Wording that would promise a tariff later; the service is free, full stop.
 FORBIDDEN_LANDING_TEXT = ("тариф", "пробный", "триал", "подписк", "пока бесплатно", "без карты")
 
 

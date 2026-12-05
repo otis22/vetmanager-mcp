@@ -67,15 +67,10 @@ async def gather_sections(
     coros = [coro for _, coro, _ in sections]
     results = await asyncio.gather(*coros, return_exceptions=True)
 
-    # Cooperative cancellation must propagate — never swallow CancelledError.
     for r in results:
         if isinstance(r, asyncio.CancelledError):
             raise r
 
-    # Stage 102.7: structured section_errors shape for programmatic
-    # consumption by LLM clients:
-    #   {section_name: {"error_type": str, "retryable": bool, "message": str}}
-    # Free-text flat string form is kept as `.str` rendering for log field.
     def _classify(exc: Exception) -> tuple[str, bool]:
         if isinstance(exc, VetmanagerUpstreamUnavailable):
             return ("upstream_unavailable", True)
@@ -90,17 +85,9 @@ async def gather_sections(
         if isinstance(exc, NotFoundError):
             return ("not_found", False)
         if isinstance(exc, VetmanagerError):
-            # Generic VM error (incl. 5xx wrap) — usually retryable.
             return ("vetmanager_error", True)
         return ("unexpected", False)
 
-    # Stage 107.5 (F9 fix): AuthError messages may embed a masked API key
-    # fragment (e.g. `"Invalid or missing API key (ab***yz)"`). Logging
-    # that fragment to section_errors[name].message ships it to the log
-    # aggregator. Scrub AuthError to exception-class-name only; other
-    # exception types remain in the response for tokens with personal-data
-    # access. The log below records only classification: upstream prose may
-    # contain clinic personal data regardless of the caller's token policy.
     section_errors: dict[str, dict] = {}
     payloads: list[dict] = []
     for (name, _, fallback), result in zip(sections, results):
@@ -121,10 +108,6 @@ async def gather_sections(
             payloads.append(result)
 
     if section_errors:
-        # Stage 107.4 (obs F4 fix): propagate correlation_id / request_id
-        # into the aggregator_partial log so SREs can join it with the
-        # upstream vm_upstream_timeout / vm_upstream_network_error events
-        # from the same request chain.
         _ctx = get_current_request_context() or {}
         RUNTIME_LOGGER.warning(
             f"{tool_name} partial failure",

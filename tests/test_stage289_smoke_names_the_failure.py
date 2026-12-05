@@ -57,9 +57,9 @@ class _Handler(BaseHTTPRequestHandler):
     """Отвечает как настоящий сервер до шага, который велено провалить."""
 
     behaviour = "tool_error"
-    protocol_version = "HTTP/1.0"  # соединение закрывается после ответа
+    protocol_version = "HTTP/1.0"
 
-    def log_message(self, *args) -> None:  # noqa: D401 — тишина в выводе теста
+    def log_message(self, *args) -> None:  # noqa: D401
         return
 
     send_request_id = True
@@ -75,7 +75,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def do_POST(self) -> None:  # noqa: N802 — имя задано базовым классом
+    def do_POST(self) -> None:  # noqa: N802
         raw = self.rfile.read(int(self.headers.get("content-length", 0)))
         request = json.loads(raw) if raw else {}
         method = request.get("method")
@@ -178,9 +178,6 @@ def stub_server():
     started: list = []
     yield start
     for server, thread in started:
-        # `shutdown()` останавливает цикл, но слушающий сокет оставляет
-        # открытым: набор гоняется с `-W error`, и ResourceWarning про него
-        # превращается в ошибку теста.
         server.shutdown()
         server.server_close()
         thread.join(timeout=5)

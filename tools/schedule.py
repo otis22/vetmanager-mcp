@@ -23,21 +23,10 @@ from tools.crud_helpers import paginate_all
 from validators import is_relative_date_param, parse_date_param
 from clinic_timezone import clinic_local_today
 
-# Admissions that START before the requested window can STILL overlap into
-# it (e.g. a 2h procedure that began at 23:30 the previous day). We fetch
-# them by widening the admission_date lower bound by this slack, then filter
-# client-side by real overlap with the work window. 24h covers any
-# realistic appointment length (longest observed procedures are under 8h).
 _ADMISSION_BACK_SLACK = timedelta(hours=24)
 
-# Safety cap on total rows fetched per entity to prevent runaway memory
-# use if a doctor has an abnormally dense schedule over a 31-day window.
-# 31 days × ~20 slots/day = ~620 admissions expected; cap at 5× headroom.
 _MAX_ROWS_PER_ENTITY = 3000
 
-# Only these generic upstream titles are safe to repeat in a reportable error.
-# Other titles may contain staff or patient names; operators can inspect them
-# through the normal, permission-controlled get_timesheets tool.
 _SAFE_TIMESHEET_TITLES = frozenset({
     "Рабочее время", "Выходной", "Нерабочее время", "Дежурство",
     "Отпуск", "Больничный",
@@ -145,8 +134,6 @@ def register(mcp: FastMCP) -> None:
         if (end_date - start_date).days > 31:
             raise ToolInputError("date range cannot exceed 31 days")
 
-        # Window bounds (fetched datetime strings are inclusive-start,
-        # exclusive-end: [window_start, window_end)).
         window_start = datetime.combine(start_date, datetime.min.time())
         window_end = datetime.combine(
             end_date + timedelta(days=1), datetime.min.time()
@@ -154,7 +141,6 @@ def register(mcp: FastMCP) -> None:
         fetch_end_str = window_end.strftime("%Y-%m-%d %H:%M:%S")
         fetch_start_str = window_start.strftime("%Y-%m-%d %H:%M:%S")
 
-        # --- Fetch timesheet rows for this doctor overlapping the window ---
         ts_filters: list = [
             _filter_eq("doctor_id", doctor_id),
             _filter_lt("begin_datetime", fetch_end_str),
@@ -163,10 +149,6 @@ def register(mcp: FastMCP) -> None:
         if clinic_id:
             ts_filters.append(_filter_eq("clinic_id", clinic_id))
 
-        # --- Fetch active admissions, widened backward by _ADMISSION_BACK_SLACK ---
-        # This catches long admissions that started just before the window
-        # and still overlap into it (e.g. a 23:30 admission with 2h duration
-        # extending into the next day). Client-side overlap filter below.
         adm_fetch_lower = window_start - _ADMISSION_BACK_SLACK
         adm_fetch_lower_str = adm_fetch_lower.strftime("%Y-%m-%d %H:%M:%S")
 
@@ -202,7 +184,6 @@ def register(mcp: FastMCP) -> None:
         timesheet_rows, _ = timesheet_result
         admission_rows, _ = admission_result
 
-        # --- Build work intervals from timesheet, grouped by clinic_id ---
         clinics_seen: dict[int, list[tuple[datetime, datetime]]] = {}
         unknown_rows: list[dict] = []
         unknown_busy_by_clinic: dict[int, list[tuple[datetime, datetime]]] = {}
@@ -248,10 +229,6 @@ def register(mcp: FastMCP) -> None:
                 "подтверждено рабочее название, повторите запрос с work_title."
             )
 
-        # --- Build busy intervals partitioned by clinic_id ---
-        # Filter client-side: keep only admissions that truly overlap the
-        # window. The wider fetch_lower catches long-running admissions that
-        # started before the window and still extend into it.
         busy_by_clinic: dict[int, list[tuple[datetime, datetime]]] = {}
         shared_busy: list[tuple[datetime, datetime]] = []
         for row in admission_rows:
@@ -266,7 +243,6 @@ def register(mcp: FastMCP) -> None:
                 row.get("admission_length"), fallback_minutes=slot_minutes
             )
             adm_end = adm_start + length
-            # Overlap: [adm_start, adm_end) ∩ [window_start, window_end) ≠ ∅
             if adm_end <= window_start or adm_start >= window_end:
                 continue
             cid = int(row.get("clinic_id") or 0)
@@ -275,7 +251,6 @@ def register(mcp: FastMCP) -> None:
             else:
                 shared_busy.append((adm_start, adm_end))
 
-        # --- Compute free slots per clinic, then flatten ---
         all_slots: list[dict] = []
         for cid, work in sorted(clinics_seen.items()):
             free = compute_free_slots(
@@ -286,9 +261,6 @@ def register(mcp: FastMCP) -> None:
                 min_slot_minutes=min_slot_minutes,
             )
             for slot_start, slot_end in free:
-                # Clip slots to the requested date range — a timesheet
-                # that starts before or ends after the window shouldn't
-                # leak out-of-range slots.
                 clipped_start = max(slot_start, window_start)
                 clipped_end = min(slot_end, window_end)
                 if clipped_end - clipped_start < timedelta(minutes=min_slot_minutes):

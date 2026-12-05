@@ -15,7 +15,7 @@ from tests.runtime_factories import make_client_with_resolved_runtime, patch_run
 TEST_DOMAIN = os.environ.get("TEST_DOMAIN", "")
 TEST_API_KEY = os.environ.get("TEST_API_KEY", "")
 _ENDPOINT = "/rest/api/MedicalCards"
-_CARD_ID = 2  # Dedicated synthetic devtr6 card; never select an arbitrary record.
+_CARD_ID = 2
 _BASELINE_SHA = "25ec919a7b7f95c3b6fa29ab0ab072d1dd6e50fefc62ec270d77ecc12e60b2fd"
 _PROBE_SHA = "9ff8364d6aa19d750889532d06c9749881a1679588af0a362bcfb0463b81d8e7"
 _CONTEXT_SHA = "d64866e6183a4a7952ffa44dff9d64dbc00d16c62993aa5e414a6672058ca15c"
@@ -214,7 +214,6 @@ async def test_live_medical_card_numeric_row_and_marked_phone() -> None:
             f"{_ENDPOINT}/{_CARD_ID}", json={**payload, "description": probe}))
         _checked_response("put", write_client, response, 201,
                           elapsed_ms=round((time.monotonic()-started)*1000, 1))
-        # MCP runs before direct fresh read-back so this GET cannot prime its cache.
         headers_patch, runtime_patch = patch_runtime_credentials(
             TEST_DOMAIN, TEST_API_KEY, is_depersonalized=True,
         )

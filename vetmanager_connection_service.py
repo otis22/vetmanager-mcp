@@ -332,8 +332,6 @@ async def _request_with_retry(
                 reason=reason,
                 duration_seconds=elapsed,
             )
-            # Этап 292: поломка сертификата на сервере клиники — не то же самое,
-            # что недоступный Ветменеджер, и чинится в другом месте.
             if reason == "tls_verification_failed":
                 log_terminal_failure(error_class=type(exc).__name__, reason=reason)
                 raise VetmanagerTlsError(
@@ -626,9 +624,6 @@ async def _save_connection(
     lock = await _get_account_save_lock(account_id)
     async with lock:
         async with session.begin():
-            # Lock the parent row even when this account has no connection yet.
-            # Connection row locks alone cannot serialize two worker processes
-            # creating the first active connection concurrently.
             await session.execute(
                 select(Account.id).where(Account.id == account_id).with_for_update())
             existing = None

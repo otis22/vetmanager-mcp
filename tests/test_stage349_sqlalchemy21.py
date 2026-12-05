@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def test_sqlalchemy_21_async_dependency_in_both_install_sources():
     version = importlib.metadata.version("sqlalchemy")
     assert (2, 1) <= tuple(map(int, version.split(".")[:2])) < (2, 2)
-    import greenlet  # noqa: F401 - async SQLAlchemy needs this at runtime
+    import greenlet  # noqa: F401
 
     expected = "sqlalchemy[asyncio]>=2.1,<2.2"
     docker_base = (ROOT / "Dockerfile").read_text().split("FROM base AS production", 1)[0]

@@ -15,7 +15,7 @@ from server import mcp
 from tests.runtime_factories import patch_runtime_credentials
 
 
-PARAM_ID = 816  # Known test good 418, clinic 1, unit 0.
+PARAM_ID = 816
 
 
 def sale_row(body: dict) -> dict:
@@ -106,7 +106,6 @@ async def main() -> None:
             if not answer.get("applied") or Decimal(str((await read())["price"])) != applied_decimal:
                 raise RuntimeError("Confirmed tool price was not observed")
         finally:
-            # Always attempt restoration, even when a preceding GET failed.
             await direct_price(original_price)
             if Decimal(str((await read())["price"])) != Decimal(original_price):
                 raise RuntimeError("Test row price was not restored")

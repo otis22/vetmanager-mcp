@@ -36,7 +36,7 @@ def test_alembic_upgrade_creates_bearer_service_tables(tmp_path: Path):
     assert "token_usage_logs" in table_names
     assert "agent_feedback_reports" in table_names
     assert "known_issues" in table_names
-    assert "known_issue_match_events" in table_names  # Stage 151
+    assert "known_issue_match_events" in table_names
     assert "oauth_clients" in table_names
     assert "oauth_grants" in table_names
     assert "oauth_authorization_codes" in table_names
@@ -375,17 +375,14 @@ def test_status_check_constraints_reject_invalid_values(tmp_path: Path):
     command.upgrade(config, "head")
 
     engine = create_engine(config.get_main_option("sqlalchemy.url"))
-    # SQLite needs PRAGMA to enforce CHECK constraints by default it does enforce them.
     with engine.connect() as conn:
         from sqlalchemy import text as _text
-        # Insert valid account status — must succeed
         conn.execute(_text(
             "INSERT INTO accounts (email, password_hash, status, created_at, updated_at) "
             "VALUES ('valid@example.com', 'hash', 'active', datetime('now'), datetime('now'))"
         ))
         conn.commit()
 
-        # Insert invalid account status — must fail
         with pytest.raises(IntegrityError):
             conn.execute(_text(
                 "INSERT INTO accounts (email, password_hash, status, created_at, updated_at) "
@@ -394,18 +391,15 @@ def test_status_check_constraints_reject_invalid_values(tmp_path: Path):
             conn.commit()
         conn.rollback()
 
-        # Get valid account_id
         row = conn.execute(_text("SELECT id FROM accounts WHERE email = 'valid@example.com'")).fetchone()
         account_id = row[0]
 
-        # Insert valid connection status
         conn.execute(_text(
             f"INSERT INTO vetmanager_connections (account_id, auth_mode, status, created_at, updated_at) "
             f"VALUES ({account_id}, 'domain_api_key', 'active', datetime('now'), datetime('now'))"
         ))
         conn.commit()
 
-        # Insert invalid connection status
         with pytest.raises(IntegrityError):
             conn.execute(_text(
                 f"INSERT INTO vetmanager_connections (account_id, auth_mode, status, created_at, updated_at) "
@@ -414,7 +408,6 @@ def test_status_check_constraints_reject_invalid_values(tmp_path: Path):
             conn.commit()
         conn.rollback()
 
-        # Insert invalid token status
         with pytest.raises(IntegrityError):
             conn.execute(_text(
                 f"INSERT INTO service_bearer_tokens (account_id, name, token_prefix, token_hash, status, created_at) "
@@ -429,12 +422,10 @@ def test_status_check_migration_normalizes_legacy_invalid_data(tmp_path: Path):
     from sqlalchemy import text as _text
 
     config = _make_alembic_config(tmp_path)
-    # Upgrade only to the migration BEFORE check constraints (revision 5)
     command.upgrade(config, "20260401_000005")
 
     engine = create_engine(config.get_main_option("sqlalchemy.url"))
     with engine.connect() as conn:
-        # Insert legacy rows with bogus statuses across all 3 tables
         conn.execute(_text(
             "INSERT INTO accounts (email, password_hash, status, created_at, updated_at) "
             "VALUES ('legacy@example.com', 'hash', 'pending_review', datetime('now'), datetime('now'))"
@@ -453,19 +444,15 @@ def test_status_check_migration_normalizes_legacy_invalid_data(tmp_path: Path):
         ))
         conn.commit()
 
-    # Now upgrade to head — should not fail; should normalize all bad rows
     command.upgrade(config, "head")
 
     with engine.connect() as conn:
-        # Account: invalid → 'active'
         assert conn.execute(_text(
             "SELECT status FROM accounts WHERE email = 'legacy@example.com'"
         )).fetchone()[0] == "active"
-        # Connection: invalid → 'disabled'
         assert conn.execute(_text(
             "SELECT status FROM vetmanager_connections WHERE auth_mode = 'domain_api_key'"
         )).fetchone()[0] == "disabled"
-        # Token: invalid → 'disabled'
         assert conn.execute(_text(
             "SELECT status FROM service_bearer_tokens WHERE name = 'legacy'"
         )).fetchone()[0] == "disabled"
@@ -554,7 +541,6 @@ def test_token_usage_log_subject_migration_backfills_account_and_guards_subject(
     assert "account_id" in columns
     assert "oauth_access_token_id" in columns
 
-    # Neither subject: the row would be invisible to both channel aggregates.
     with engine.connect() as conn:
         with pytest.raises(IntegrityError):
             conn.execute(_text(

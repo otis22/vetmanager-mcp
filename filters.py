@@ -81,11 +81,7 @@ from observability_logging import RUNTIME_LOGGER
 from service_metrics import record_business_event
 
 
-# Stage 235: public fields confirmed by the read-only devtr6 probe. Unprobed
-# endpoints deliberately have no entry and retain their existing behaviour.
 FILTER_FIELDS_BY_ENTITY: dict[str, frozenset[str]] = {
-    # Stage 348: fields checked against the external REST contract and with
-    # read-only filter/sort requests on devtr6 (HTTP 200 for every item).
     "medicalCards": frozenset({
         "admission_type", "clinic_id", "creator_id", "date_create", "date_edit",
         "description", "diagnos", "doctor_id", "id", "invoice", "meet_result_id",
@@ -129,21 +125,6 @@ FILTER_FIELDS_BY_ENTITY: dict[str, frozenset[str]] = {
     "userPosition": frozenset({"admission_length", "id", "title"}),
     "goodSaleParam": frozenset({"barcode", "clinic_id", "coefficient", "good_id", "id", "is_partial_sale", "is_skip_marking", "markup", "max_price", "min_price", "price", "price_formation", "status", "unit_sale_id"}),
     "good": frozenset({"barcode", "category_id", "code", "create_date", "description", "for_combination", "group_id", "id", "is_active", "is_call", "is_for_sale", "is_marking", "is_recipe", "is_warehouse_account", "prime_cost", "title", "unit_storage_id"}),
-    # Этап 235.7. Семь сущностей, которые до 04.09.2026 оставались без
-    # allowlist: на прежней пробе у них не было записей, и подтвердить поля
-    # было нечем. Проба повторена на `devtr6` 04.09.2026 — записи появились,
-    # все 68 полей приняты со статусом 200.
-    #
-    # Что именно подтверждено: поле **принимается** фильтром, а не то, что
-    # фильтр по нему действительно сужает выборку. Разница не теоретическая —
-    # известная проблема #24 была ровно про принятый и молча проигнорированный
-    # фильтр по имени клиента. Allowlist защищает от опечатки в имени поля,
-    # но не обещает, что апстрим отфильтрует.
-    #
-    # Из прежних исключений `MedicalCards` проверен отдельно в этапе 348 и
-    # добавлен выше. Три пути (`AllDiagnoses`, `anonymousList`,
-    # `messages/reports`) игнорируют общие `filter`/`sort` — проверено на
-    # devtr6; их аргументы сняты с публичных инструментов.
     "comboManualName": frozenset({"id", "is_readonly", "name", "title"}),
     "comboManualItem": frozenset({
         "combo_manual_id", "dop_param1", "dop_param2", "dop_param3", "id",
@@ -393,7 +374,6 @@ def build_list_query_params(
     primitives it serializes, eliminates the previous lazy import back to
     `filters.as_dict_list`.
     """
-    # Lazy import avoids pulling pydantic at filter-module import time.
     from validators import validate_list_params
 
     validate_list_params(limit, offset, max_offset=max_offset)
@@ -410,11 +390,6 @@ def build_list_query_params(
 
     if extra:
         for key, value in extra.items():
-            # Stage 106.4 (F6 fix): skip only None and empty string.
-            # Previously also dropped numeric zero, which silently converted
-            # `extra={"client_id": 0}` into an UNFILTERED query (full-table
-            # scan, privacy risk). Callers wanting to omit a default value
-            # should filter at the call site explicitly.
             if value is None or value == "":
                 continue
             params[key] = value

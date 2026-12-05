@@ -56,7 +56,6 @@ def main() -> int:
     try:
         sha = last_deployed_sha(GitHub(os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_TOKEN"]))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        # Avoid logging request URLs, credentials or response payloads.
         print("Deployment baseline unavailable; require deployment after freshness check.", file=sys.stderr)
         return 1
     print(sha)

@@ -108,8 +108,6 @@ async def claim_expiry_notice(
                     .returning(TokenUsageStat.id)
                 )
                 if claimed.scalar_one_or_none() is None:
-                    # A concurrent token change is indistinguishable from a recent
-                    # claim without another query. Count it in this broad bucket.
                     _CLAIM_SKIP.set("claim_recent")
                     return None
             return candidate

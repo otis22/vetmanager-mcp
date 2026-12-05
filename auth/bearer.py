@@ -297,7 +297,6 @@ async def resolve_bearer_auth_context(
             audit_best_effort=True,
         )
 
-    # IP mask enforcement (Stage 155: allowed_ip_mask is now NOT NULL).
     effective_mask = token.allowed_ip_mask
     if effective_mask != "*.*.*.*":
         client_ip, _ = get_request_audit_metadata()
@@ -317,14 +316,8 @@ async def resolve_bearer_auth_context(
             )
 
     try:
-        # Read the rate limiter through the `auth.rate_limit` module
-        # (not via a `from ... import` that would snapshot the object at
-        # import time) so `reset_bearer_rate_limiter()` — which rebinds
-        # the module-level singleton — takes effect on subsequent calls.
         await rate_limit.BEARER_RATE_LIMITER.check_or_raise(token.id)
     except RateLimitError as exc:
-        # Rate-limit branch re-raises RateLimitError (not AuthError), so it
-        # has its own log+commit sequence rather than using _reject.
         record_auth_failure(source="bearer_runtime", reason="rate_limited")
         audit_event = add_token_usage_log(
             session,

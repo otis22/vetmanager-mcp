@@ -118,7 +118,6 @@ class InMemoryTaggedCache:
         async with self._lock:
             self._cleanup_expired_unlocked()
 
-            # Remove old entry's tag associations if overwriting.
             if key in self._entries:
                 old_tags = self._entries[key].tags
                 for tag in old_tags:
@@ -128,7 +127,6 @@ class InMemoryTaggedCache:
                         if not keys:
                             self._tag_index.pop(tag, None)
 
-            # LRU eviction if at capacity.
             while len(self._entries) >= self._max_entries:
                 self._evict_lru_unlocked()
 

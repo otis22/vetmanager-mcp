@@ -22,10 +22,6 @@ LimitParam = Annotated[
     Field(ge=1, le=_LIMIT_MAX, description="Max records to return (1–100)."),
 ]
 
-# `strict` matters here: without it pydantic accepts True as the integer 1, and
-# a boolean would silently become a reference to diagnosis id 1.
-# The range check lives in the tool, so the refusal can name the catalogue the
-# ids come from; the schema only blocks what the tool cannot see afterwards.
 DiagnosisIdParam = Annotated[
     int,
     Field(strict=True, description="Diagnosis id from get_diagnoses."),
@@ -65,9 +61,6 @@ _SUPPORTED_DATE_FORMATS = (
     "YYYY-MM-DD, today, yesterday, tomorrow, "
     "+Nd/-Nd, +Nw/-Nw, +Nm/-Nm"
 )
-# Sane upper bounds for relative-date offsets. 20 years is plenty for any
-# realistic clinic scheduling/reporting query and prevents OverflowError
-# on absurdly large inputs like "+999999999m".
 _MAX_REL_DAYS = 20 * 366
 _MAX_REL_WEEKS = _MAX_REL_DAYS // 7
 _MAX_REL_MONTHS = 20 * 12
@@ -88,11 +81,9 @@ def _add_months(base: date, months: int) -> date:
 
     Example: 2026-01-31 + 1m → 2026-02-28 (not 2026-03-03).
     """
-    # Calculate target month/year
     total_month = base.month - 1 + months
     year = base.year + total_month // 12
     month = total_month % 12 + 1
-    # Clamp day to last day of target month
     if month == 12:
         last_day = 31
     else:
@@ -166,7 +157,6 @@ def parse_date_param(value: str, *, today: date | None = None) -> str:
                 f"relative date '{value}' resolves outside representable range"
             ) from exc
 
-    # Absolute ISO date.
     try:
         return date.fromisoformat(value.strip()).isoformat()
     except ValueError:
@@ -200,7 +190,4 @@ def validate_amount(amount: float) -> None:
         )
 
 
-# Stage 103.8: `build_list_query_params` moved to filters.py (co-located with
-# the Filter primitives it serializes). Re-exported here for BC — drop when
-# all external callers migrate.
 from filters import build_list_query_params  # noqa: E402,F401

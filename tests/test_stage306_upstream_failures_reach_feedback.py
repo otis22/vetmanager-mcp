@@ -72,7 +72,6 @@ async def wrap_failing_tool(sqlite_session_factory_builder, tmp_path, monkeypatc
     return _wrap
 
 
-# --- то, что должно доходить ------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -132,7 +131,6 @@ async def test_a_random_value_error_is_not_dragged_into_the_feedback_path(wrap_f
     assert raised.value is boom
 
 
-# --- то, что доходить не должно ---------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -183,7 +181,6 @@ async def test_caller_mistake_still_passes_without_a_hint(wrap_failing_tool) -> 
     assert HINT not in str(raised.value)
 
 
-# --- побочные следствия расширения ------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -237,7 +234,6 @@ async def test_the_lookup_counter_now_sees_the_real_stream(wrap_failing_tool) ->
     assert counts.get("get_invoice_by_id|no_match|failure") == 1
 
 
-# --- 306.6: инцидент собирается из настоящего отказа, а не из обёртки --------
 
 
 @pytest.mark.asyncio
@@ -260,8 +256,6 @@ async def test_a_rule_written_on_the_upstream_status_finds_the_issue(
             {"field": "http_status", "op": "eq", "value": 503},
         ],
     })
-    # Playbook по-английски не для красоты: `augment_tool_error` сериализует его
-    # с `ensure_ascii=True`, и кириллица доехала бы до агента в виде \uXXXX.
     playbook = json.dumps({
         "version": 1,
         "summary": "Circuit breaker is open: upstream refuses every request.",

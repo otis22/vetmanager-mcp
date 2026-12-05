@@ -94,7 +94,6 @@ def _structured(result) -> dict:
     return result.structured_content
 
 
-# ── The locator tool is gone ─────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -110,7 +109,6 @@ async def test_the_locator_tool_is_gone_for_good():
     assert TOOL_REQUIRED_SCOPES["get_report_export_download"] == (SCOPE_ANALYTICS_READ,)
 
 
-# ── The link ─────────────────────────────────────────────────────────────────
 
 
 def test_a_link_segment_is_thirty_two_hex_characters():
@@ -151,7 +149,6 @@ def test_the_same_report_exported_twice_does_not_overwrite_the_first_link():
     assert first != second
 
 
-# ── Cleaning the file ────────────────────────────────────────────────────────
 
 
 def _build(raw: bytes, *, delimiter: str = ",", depersonalize: bool = True):
@@ -206,8 +203,6 @@ def test_every_file_is_written_the_way_excel_opens_it():
         "\t=1+1",
         "   =1+1",
         "-cmd|'/c calc'!A0",
-        # A control or format character hides the `=` from a naive check and
-        # Excel looks straight past it.
         "\x1b=1+1",
         "\u200b=1+1",
         "\x00=1+1",
@@ -260,7 +255,6 @@ def test_a_file_in_the_other_encoding_is_read_rather_than_refused():
     assert REDACTED_NAME in text
 
 
-# ── Storing and serving ──────────────────────────────────────────────────────
 
 
 def _store(root: Path, *, subject_id: int = 11, text: str = "﻿a;b\r\n"):
@@ -370,7 +364,6 @@ def test_sweeping_removes_what_expired_and_keeps_what_did_not(export_root: Path)
     assert (export_root / fresh_owner / f"{fresh_name}.csv").exists()
 
 
-# ── The tool ─────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -551,7 +544,6 @@ async def test_a_build_still_running_says_so_without_naming_the_locator(export_r
     assert "selcdn" not in message
 
 
-# ── The route ────────────────────────────────────────────────────────────────
 
 
 def test_the_privacy_note_no_longer_sends_people_around_the_layers():

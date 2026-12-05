@@ -17,12 +17,7 @@ from validators import LimitParam
 from vetmanager_client import VetmanagerClient
 from runtime_auth import get_current_runtime_credentials
 
-# Этап 298. Сколько строк цены один вызов вправе переписать. Больше — работа
-# для отчёта и рук клиники, а не для одного вызова агента: цену видят клиенты,
-# и откатывать массовую ошибку придётся тоже руками.
 _PRICE_UPDATE_ROW_LIMIT = 50
-# Сколько строк инструмент вообще согласен прочитать, прежде чем сказать, что
-# такая переоценка делается не одним вызовом.
 _PRICE_UPDATE_FETCH_LIMIT = 500
 _PRICE_SCOPES = ("row", "good", "group")
 _MONEY = Decimal("0.01")
@@ -602,10 +597,6 @@ def register(mcp: FastMCP) -> None:
         try:
             return int(data.get("totalCount"))
         except (TypeError, ValueError):
-            # Finding внешнего ревью 06.09.2026. Считать длину пришедшего
-            # списка здесь нельзя: запрос идёт с `limit=1`, и группа на 112
-            # строк дала бы единицу — вариант выглядел бы проходящим. «Не
-            # знаю» и «одна строка» должны различаться.
             return None
 
     async def _group_row_counts(
@@ -726,22 +717,13 @@ def register(mcp: FastMCP) -> None:
             good = good if isinstance(good, dict) else {}
         good_rows = await _rows_for_good(good_id, clinic_id) if good_id else [row]
         group_id = int(good.get("group_id") or 0)
-        # Товары группы нужны превью и групповой записи. Записи одной
-        # строки они не нужны — finding внешнего ревью 06.09.2026: путь
-        # записи не должен зависеть от запросов, которых не использует.
         needs_group = not confirm or scope == "group"
         group_goods = await _goods_in_group(group_id) if group_id and needs_group else []
 
         if not confirm:
-            # Вызов должен повторяться буквально: без самой величины он падает на
-            # «Pass exactly one of new_price or change_percent» (внешнее ревью).
             _change_args = (
                 {"new_price": new_price} if new_price else {"change_percent": change_percent}
             )
-            # Этап 298.7. Вариант называет то, чем меряется предел, — строки. До
-            # этого групповой вариант выдавал число товаров и готовый вызов, а
-            # предел считал строки: на группе 66 стенда `devtr6` превью предлагало
-            # вызов, который сам же и отклонял (57 товаров, 112 строк, предел 50).
             group_ids = [int(member.get("id") or 0) for member in group_goods if member.get("id")]
             group_rows_total, group_rows_writable = await _group_row_counts(group_ids, clinic_id)
             good_writable = _writable_count(good_rows)
@@ -750,9 +732,6 @@ def register(mcp: FastMCP) -> None:
                 variant_scope: str, *, rows: int | None, writable: int | None,
                 note: str, call, **extra
             ) -> dict:
-                # Неизвестное число строк закрывает вариант так же, как
-                # превышение: предложить вызов, о котором нечего сказать,
-                # значит переложить проверку предела на клинику.
                 exceeds = writable is None or writable > _PRICE_UPDATE_ROW_LIMIT
                 if writable is None:
                     note = (
@@ -799,10 +778,6 @@ def register(mcp: FastMCP) -> None:
                         (
                             f"Все товары группы {group_id} — только процентом."
                             if change_percent
-                            # Finding второго прогона ревью 06.09.2026: вызов с
-                            # «укажите процент» внутри — записка, а не вызов, и
-                            # повтор падает на типе. Непустой `call` означает
-                            # «выполнимо», значит здесь его быть не должно.
                             else f"Все товары группы {group_id} — только процентом: "
                                  "повторите вызов с `change_percent`."
                         )
@@ -960,8 +935,6 @@ def register(mcp: FastMCP) -> None:
                 )
 
             try:
-                # «Стало» читается заново: эхо запроса подтверждает только то,
-                # что мы его отправили.
                 after = _price_row(await crud_get_by_id("/rest/api/goodSaleParam", item_id))
                 after_price = _money(after.get("price"), field="price")
             except Exception as exc:

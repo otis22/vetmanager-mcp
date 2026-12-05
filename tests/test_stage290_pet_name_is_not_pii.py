@@ -72,8 +72,6 @@ def test_a_first_name_in_free_text_stays(text: str, kept: str) -> None:
         "owner: Иванов",
         "client: Петрова",
         "клиент Сидорский",
-        # Найдено внешним ревью: попытка отличать имя от фамилии по списку
-        # суффиксов пропускала обычные фамилии, а не экзотику.
         "client: Толстой",
         "owner: Горький",
         "клиент Белая",
@@ -118,10 +116,6 @@ def test_a_pet_nickname_alone_no_longer_raises_the_pii_flag() -> None:
     assert not feedback.PRIVACY_REDACTIONS.intersection(result.redactions)
 
 
-# Поверхности, которые ОБЕЩАЮТ агенту поведение: три исполняемые и две
-# документационные. Внешнее ревью показало, что проверка только исполняемых
-# зелена при живых старых обещаниях в README и требованиях — а именно по ним
-# описания и переписывают в следующий раз.
 _PROMISING_SURFACES = (
     "server.py",
     "tool_descriptions.py",

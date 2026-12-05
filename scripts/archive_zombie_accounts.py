@@ -72,18 +72,12 @@ def _candidate_id_select(*, now: datetime):
             or_(TokenUsageStat.request_count > 0, TokenUsageStat.last_used_at.isnot(None)),
         )
     )
-    # Stage 260: the journal names the account directly, on either channel.
-    # Going through the bearer token would drop OAuth rows and archive an
-    # account that has been calling all along.
     request_log_exists = exists(
         select(TokenUsageLog.id).where(
             TokenUsageLog.account_id == Account.id,
             TokenUsageLog.event_type.in_(REQUEST_HISTORY_EVENTS),
         )
     )
-    # Stage 260: an account working through OAuth has no bearer trace at all.
-    # Before this the archiver read that absence as "never used" and only the
-    # active-connection check kept such an account alive — by accident.
     oauth_usage_exists = exists(
         select(OAuthAccessToken.id)
         .join(OAuthGrant, OAuthGrant.id == OAuthAccessToken.grant_id)

@@ -29,16 +29,6 @@ from exceptions import VetmanagerUpstreamUnavailable
 from observability_logging import RUNTIME_LOGGER
 from service_metrics import record_upstream_failure, record_upstream_request
 
-# Module-level constants — evaluated at import. These are kept for existing
-# tests that reference them as **default values** (e.g. `range(BREAKER_FAILURE_THRESHOLD)`
-# loop count). Stage 113.1: runtime no longer reads these directly —
-# `breaker_record_failure` / `check_breaker_allows` go through the
-# accessor functions below so `monkeypatch.setenv` takes effect.
-#
-# WARNING: patching these module attributes (e.g. `monkeypatch.setattr(...,
-# "BREAKER_FAILURE_THRESHOLD", 2)`) does NOT change runtime behavior any more.
-# Use `monkeypatch.setenv("BREAKER_FAILURE_THRESHOLD", "2")` instead. Listed as
-# a migration follow-up in stage 113 AssumptionLog.
 BREAKER_FAILURE_THRESHOLD = env_int("BREAKER_FAILURE_THRESHOLD", 5)
 BREAKER_WINDOW_SECONDS = env_float("BREAKER_WINDOW_SECONDS", 60.0)
 BREAKER_COOLDOWN_SECONDS = env_float("BREAKER_COOLDOWN_SECONDS", 30.0)
@@ -80,18 +70,15 @@ def breaker_cooldown_seconds() -> float:
 class DomainBreaker:
     """Per-domain circuit breaker state."""
 
-    state: str = "closed"  # closed | open | half_open
+    state: str = "closed"
     consecutive_failures: int = 0
     window_start: float = 0.0
     opened_at: float = 0.0
     probe_in_flight: bool = False
-    # Этап 291: без отметки времени у пробы нет срока годности, и брошенный
-    # флаг запирает домен навсегда — инцидент `alternativa` 04.09.2026.
     probe_started_at: float = 0.0
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
-# Registry is shared; `tests/conftest.py` clears it between tests.
 _breakers: dict[str, DomainBreaker] = {}
 _breakers_global_lock = asyncio.Lock()
 
@@ -148,16 +135,12 @@ async def check_breaker_allows(domain: str) -> bool:
                     f"retry after {cooldown - elapsed:.0f}s",
                     retry_after_seconds=cooldown - elapsed,
                 )
-            # Cooldown elapsed — transition to HALF_OPEN and admit one probe.
             breaker.state = "half_open"
             breaker.probe_in_flight = True
             breaker.probe_started_at = time.monotonic()
             return True
         if breaker.state == "half_open":
             if breaker.probe_in_flight and _probe_is_abandoned(breaker):
-                # Этап 291: о пробе никто не отчитался дольше срока годности.
-                # Причина не важна — отмена задачи, гибель воркера, ветка без
-                # хука: домен не может оставаться запертым из-за этого.
                 RUNTIME_LOGGER.warning(
                     "Circuit breaker probe abandoned; admitting a new one",
                     extra={
@@ -184,7 +167,6 @@ async def check_breaker_allows(domain: str) -> bool:
                     "probe already in flight",
                     retry_after_seconds=1.0,
                 )
-            # First caller after a previous probe cleared — admit as new probe.
             breaker.probe_in_flight = True
             breaker.probe_started_at = time.monotonic()
             return True
@@ -207,9 +189,6 @@ async def breaker_record_success(domain: str) -> None:
         breaker.probe_started_at = 0.0
         if breaker.state in ("half_open", "open"):
             breaker.state = "closed"
-            # Stage 107.9 (obs): log recovery transition so incidents have
-            # a clear "circuit closed at T" marker in logs; dashboards
-            # also see the transition via upstream_requests counter.
             RUNTIME_LOGGER.info(
                 "Circuit breaker recovered",
                 extra={
@@ -226,13 +205,10 @@ async def breaker_record_failure(domain: str) -> None:
         now = time.monotonic()
         previous_state = breaker.state
         if previous_state == "half_open":
-            # Probe failed — back to OPEN with fresh cooldown.
             breaker.state = "open"
             breaker.opened_at = now
             breaker.probe_in_flight = False
             breaker.probe_started_at = 0.0
-            # Stage 112.1 (super-review 2026-04-19): symmetric log for probe-fail
-            # transition; pairs with recovery log on success path.
             RUNTIME_LOGGER.warning(
                 "Circuit breaker re-opened after failed probe",
                 extra={
@@ -242,10 +218,8 @@ async def breaker_record_failure(domain: str) -> None:
                 },
             )
             return
-        # Stage 113.1: read env via accessor so test overrides take effect.
         window = breaker_window_seconds()
         threshold = breaker_failure_threshold()
-        # Increment within sliding window (covers CLOSED and OPEN sustained-failure paths).
         if breaker.window_start == 0.0 or (now - breaker.window_start) > window:
             breaker.window_start = now
             breaker.consecutive_failures = 1
@@ -254,9 +228,6 @@ async def breaker_record_failure(domain: str) -> None:
         if breaker.consecutive_failures >= threshold:
             breaker.state = "open"
             breaker.opened_at = now
-            # Stage 112.1: log ONLY on actual CLOSED→OPEN transition (not
-            # on every sustained failure while already OPEN). Codex review
-            # flagged duplicate emission under concurrent in-flight failures.
             if previous_state != "open":
                 RUNTIME_LOGGER.warning(
                     "Circuit breaker opened",

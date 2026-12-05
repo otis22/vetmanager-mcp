@@ -14,7 +14,7 @@ from server import mcp
 from tests.runtime_factories import patch_runtime_credentials
 
 
-PARAM_ID = 816  # Test good 418, clinic 1, sale unit 0; checked before this probe.
+PARAM_ID = 816
 CLINIC_ID = 1
 
 

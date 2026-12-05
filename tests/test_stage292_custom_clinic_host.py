@@ -43,7 +43,6 @@ def not_configured(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv(CUSTOM_CLINIC_HOSTS_ENV, raising=False)
 
 
-# ── Граница риска: пустая карта не меняет ничего ─────────────────────────────
 
 
 def test_without_configuration_a_custom_host_is_still_refused(not_configured: None) -> None:
@@ -72,7 +71,6 @@ def test_public_zones_work_with_and_without_configuration(configured: None) -> N
     )
 
 
-# ── Настроенная клиника ──────────────────────────────────────────────────────
 
 
 def test_configured_host_is_accepted_for_its_account(configured: None) -> None:
@@ -107,7 +105,6 @@ def test_the_other_origin_checks_still_apply_to_a_custom_host(
         validate_resolved_vetmanager_origin(bad_origin, domain=CLINIC_KEY)
 
 
-# ── Форма ────────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize(
@@ -126,7 +123,6 @@ def test_the_account_key_itself_still_works(configured: None) -> None:
     assert validate_domain(CLINIC_KEY) == CLINIC_KEY
 
 
-# ── Разбор карты ─────────────────────────────────────────────────────────────
 
 
 def test_missing_variable_is_an_empty_map(not_configured: None) -> None:
@@ -154,7 +150,6 @@ def test_a_host_with_a_scheme_or_slash_is_reduced_to_the_hostname(
     assert custom_clinic_hosts() == {CLINIC_KEY: CLINIC_HOST}
 
 
-# ── Адреса клиник не живут в репозитории ─────────────────────────────────────
 
 
 def test_no_clinic_address_is_hardcoded_into_the_allowlist() -> None:
@@ -166,16 +161,10 @@ def test_no_clinic_address_is_hardcoded_into_the_allowlist() -> None:
     )
 
 
-# Настоящие зоны верхнего уровня: `.py`, `.md`, `.yml` под это не попадают, а
-# `vm.clinic.example` — тем более, `example` не TLD. Список намеренно короткий:
-# сторож ловит копипасту живого адреса, а не изобретает валидатор доменов.
 _REAL_TLDS = "ru|by|com|net|org|kz|ua|cloud|io|dev"
 _LOOKS_LIKE_A_HOST = re.compile(rf"\b(?:[a-z0-9-]+\.)+(?:{_REAL_TLDS})\b")
 _OURS = ("vetmanager.ru", "vetmanager.cloud", "vetmanager2.ru")
 
-# Адреса, которые в этих файлах законны: наш собственный сайт и публичные
-# проекты. Список закрытый и это осознанно — новый чужой домен в файлах этапа
-# обязан пройти через человека, а не появиться молча.
 _KNOWN_PUBLIC = (
     "vromanichev.ru",
     "example.com",
@@ -186,9 +175,6 @@ _KNOWN_PUBLIC = (
     "opensource.org",
 )
 
-# Все файлы, которых касается этап, а не только те, где ошибку уже поймали:
-# второй ход внешнего ревью 04.09.2026 справедливо заметил, что сторож на
-# коротком списке остаётся зелёным при утечке в соседний изменённый файл.
 _STAGE_FILES = (
     "custom_clinic_hosts.py",
     "host_validation.py",
@@ -251,7 +237,6 @@ def test_no_real_clinic_address_leaks_into_the_repository() -> None:
     )
 
 
-# ── Неполная цепочка сертификата называется словами ──────────────────────────
 
 
 def _connect_error_from_broken_chain() -> httpx.ConnectError:
@@ -279,7 +264,6 @@ def test_the_clinic_is_told_what_to_fix_in_its_certificate() -> None:
     assert "не отвечает" not in text, "поломка клиники не должна выглядеть как поломка Ветменеджера"
 
 
-# ── Правки по внешнему ревью 04.09.2026 ──────────────────────────────────────
 
 
 @pytest.mark.parametrize(

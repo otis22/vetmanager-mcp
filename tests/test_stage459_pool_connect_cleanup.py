@@ -15,7 +15,6 @@ from vm_transport import pool
 @pytest.mark.parametrize('which', ['vm', 'resolver'])
 @pytest.mark.parametrize('scenario', ['cancel_connect', 'connect_timeout', 'before_send'])
 async def test_pool_client_closes_after_interrupted_request(monkeypatch, which, scenario):
-    # A real httpx client drives httpcore/AnyIO, but connect_tcp is intercepted.
     started = asyncio.Event()
     calls = []
 
@@ -32,7 +31,7 @@ async def test_pool_client_closes_after_interrupted_request(monkeypatch, which, 
     registry = pool._shared_http_clients if which == 'vm' else host_resolver._shared_clients_by_loop
     if os.environ.get('STAGE459_MUTATE_POOL_CLOSE') == '1':
         async def reset():
-            registry.clear()  # intentional red mutation: drop client without aclose
+            registry.clear()
     client = await getter()
     loop = asyncio.get_running_loop()
     assert registry[loop] is client

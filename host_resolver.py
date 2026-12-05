@@ -42,7 +42,6 @@ from upstream_transport import classify_http_status, classify_transport_error
 
 BILLING_API = "https://billing-api.vetmanager.cloud/host/{domain}"
 BILLING_API_ALIAS = "https://billing-api.vetmanager.ru/host/{domain}"
-# Four billing attempts plus two shorter clinic probes fit the 30-second GET budget.
 _REQUEST_TIMEOUT = httpx.Timeout(connect=5.6, read=5.6, write=2.0, pool=1.0)
 _DEFAULT_MAX_RETRIES = 1
 GUESSED_HOST_CACHE_TTL_SECONDS = 15.0
@@ -57,12 +56,6 @@ BILLING_RESOLVER_CACHE_TTL_SECONDS = env_float(
 
 _resolved_host_cache: dict[str, tuple[str, float, str | None]] = {}
 
-# Stage 113.F7 (Codex arbitration follow-up): per-loop shared client to
-# avoid "attached to different event loop" errors when callers run under
-# `asyncio.run()` (tests, notebook reloads, future scripts). Mirrors the
-# per-loop pattern in `vm_transport/pool.py`. Each loop gets its own
-# AsyncClient + lock, resolving the residual correctness risk that would
-# otherwise require full 113c-scope refactor.
 _shared_clients_by_loop: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
     WeakKeyDictionary()
 )
@@ -105,10 +98,7 @@ async def _get_shared_client() -> httpx.AsyncClient:
         client = _shared_clients_by_loop.get(key)
         if client is not None and not client.is_closed:
             return client
-        # Match httpx's default trust roots and environment overrides.
         tls = httpx.create_ssl_context(verify=True, trust_env=True)
-        # OpenSSL 3.5 otherwise offers a large post-quantum ClientHello. The
-        # classic P-256 share works through the container network path.
         tls.set_ecdh_curve("prime256v1")
         client = httpx.AsyncClient(timeout=_REQUEST_TIMEOUT, verify=tls)
         try:
@@ -129,8 +119,6 @@ async def reset_billing_resolver() -> None:
     _resolved_host_cache.clear()
     errors = []
     current_loop = asyncio.get_running_loop()
-    # A shielded lookup can outlive its caller. Keep its client available until
-    # cancellation has actually completed; a resistant task remains retryable.
     for loop, inflight in list(_inflight_resolutions_by_loop.items()):
         owned = list(inflight.items())
         tasks = {task for _, task in owned}
@@ -178,13 +166,10 @@ async def reset_billing_resolver() -> None:
     for loop in list(_shared_clients_locks):
         if loop not in _shared_clients_by_loop:
             _shared_clients_locks.pop(loop, None)
-    # Этап 285: ноль — законное значение, поэтому positive_only отключён.
     grace_seconds = env_float(
         "VM_HTTP_CLIENT_CLOSE_GRACE_SECONDS", 0.0, positive_only=False
     )
     if grace_seconds > 0:
-        # Let asyncio SSL/socket transports finish close callbacks before pytest's
-        # unraisable-warning collector runs under `-W error`.
         await asyncio.sleep(grace_seconds)
     if errors:
         raise ExceptionGroup("Billing resolver client cleanup failed", errors)
@@ -211,7 +196,6 @@ async def resolve_vetmanager_host(
         VetmanagerError: Network error after all retries.
     """
     domain = validate_domain(domain)
-    # Stage 113.F7: cache fast-path. Hit skips HTTP + TLS entirely.
     cached = _resolved_host_cache.get(domain)
     if cached is not None:
         value, expires_at, guess_method = cached
@@ -346,8 +330,6 @@ async def _resolve_vetmanager_host_uncached_impl(
                     )
                 return resolved
             except HostResolutionError as exc:
-                # 5xx may be transient; an authoritative 4xx or invalid body
-                # must never turn into a guessed clinic address.
                 if getattr(exc, "billing_5xx", False) and source == "cloud":
                     last_error = exc
                     primary_failure_reason = "http_5xx"

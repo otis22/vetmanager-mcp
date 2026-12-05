@@ -307,7 +307,7 @@ def test_stopped_slot_cannot_resurrect_cache_gauge():
     backend = RedisMetricCounters(fakeredis.FakeRedis(decode_responses=True))
     backend.publish_cache_entries("stopped-slot", 3)
     backend.clear_cache_entries("stopped-slot")
-    backend.publish_cache_entries("stopped-slot", 3)  # delayed queued publish
+    backend.publish_cache_entries("stopped-slot", 3)
     assert backend.snapshot()["cache_entries"] == 0
 
 

@@ -13,7 +13,7 @@ from request_context import RequestContextHeaderMiddleware
 from shared_metric_counters import COUNTERS_KEY, RedisMetricCounters, wait_pending
 
 
-TOKEN = "vm_st_" + "x" * 43  # synthetic, never a credential
+TOKEN = "vm_st_" + "x" * 43
 INIT = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
     "protocolVersion": "2025-03-26", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}}).encode()
 LIST = b'{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
@@ -21,7 +21,6 @@ LIST = b'{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
 
 @pytest.fixture(autouse=True)
 def _enable_runtime_log_after_migration_tests(monkeypatch):
-    # Alembic fileConfig in an earlier suite test may disable this logger.
     monkeypatch.setattr(observation.RUNTIME_LOGGER.logger, "disabled", False)
 
 

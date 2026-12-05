@@ -54,7 +54,7 @@ async def _clean_breakers():
 async def _wedge_the_probe(*, age_seconds: float) -> None:
     """Воспроизводит инцидент: half_open с пробой, о которой никто не отчитался."""
     await force_breaker_open(DOMAIN, cooldown_elapsed=True)
-    await check_breaker_allows(DOMAIN)  # впускает пробу, ставит флаг
+    await check_breaker_allows(DOMAIN)
     breaker = await get_breaker(DOMAIN)
     async with breaker.lock:
         assert breaker.probe_in_flight is True
@@ -75,7 +75,6 @@ async def test_an_abandoned_probe_stops_locking_the_domain(monkeypatch) -> None:
     monkeypatch.setenv("BREAKER_PROBE_TIMEOUT_SECONDS", "60")
     await _wedge_the_probe(age_seconds=61.0)
 
-    # Не должно бросать: проба брошена, впускаем новую.
     await check_breaker_allows(DOMAIN)
 
     state = get_breaker_state(DOMAIN)

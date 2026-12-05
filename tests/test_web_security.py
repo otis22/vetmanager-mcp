@@ -113,23 +113,18 @@ def test_password_validation_rejects_weak_passwords():
     """Password validator must enforce minimum complexity."""
     from web_auth import _validate_password_strength
 
-    # Too short
     with pytest.raises(ValueError, match="не менее"):
         _validate_password_strength("Abc1")
 
-    # No uppercase
     with pytest.raises(ValueError, match="заглавную"):
         _validate_password_strength("abcdefgh123")
 
-    # No lowercase
     with pytest.raises(ValueError, match="строчную"):
         _validate_password_strength("ABCDEFGH123")
 
-    # No digit
     with pytest.raises(ValueError, match="цифру"):
         _validate_password_strength("Abcdefghij")
 
-    # Valid password — should not raise
     _validate_password_strength("Strong-Pass-123")
 
 

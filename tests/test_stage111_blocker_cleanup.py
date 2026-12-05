@@ -57,7 +57,6 @@ async def _post_with_csrf(
     return await client.post(path, data=request_data)
 
 
-# ── F1: /metrics auth gate ─────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -137,7 +136,6 @@ async def test_metrics_returns_403_when_token_mismatches(tmp_path: Path, monkeyp
     storage.reset_storage_state()
 
 
-# ── F3: composite index on token_usage_logs ────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -160,14 +158,12 @@ async def test_token_usage_logs_composite_index_present(tmp_path: Path, monkeypa
     await engine.dispose()
 
 
-# ── F5: login rate-limit records auth failure ──────────────────────────────
 
 
 @pytest.mark.asyncio
 async def test_login_rate_limit_records_auth_failure(tmp_path: Path, monkeypatch):
     reset_service_metrics()
     engine = await _prepare_web_db(tmp_path, monkeypatch)
-    # Tight limits to trigger 429 with few requests
     monkeypatch.setenv("WEB_LOGIN_RATE_LIMIT_ATTEMPTS", "1")
     monkeypatch.setenv("WEB_LOGIN_RATE_LIMIT_WINDOW_SECONDS", "60")
 
@@ -181,7 +177,6 @@ async def test_login_rate_limit_records_auth_failure(tmp_path: Path, monkeypatch
     app = mcp.http_app(path="/mcp", transport="streamable-http")
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
-        # First: 401 (wrong pwd); Second: 429 (rate-limited)
         first = await _post_with_csrf(
             client, "/login",
             data={"email": "bruteforce@example.com", "password": "wrong-pass"},
@@ -205,20 +200,17 @@ async def test_login_rate_limit_records_auth_failure(tmp_path: Path, monkeypatch
     storage.reset_storage_state()
 
 
-# ── F6: record_business_event unknown event logs ERROR ─────────────────────
 
 
 def test_record_business_event_unknown_logs_error(caplog):
     """Unknown event_name must log ERROR (not silent-drop) and not increment counter."""
     reset_service_metrics()
     with caplog.at_level(logging.ERROR):
-        record_business_event("accont_registered")  # typo
+        record_business_event("accont_registered")
 
-    # Counter must NOT be incremented
     snap = snapshot_service_metrics()
     assert snap["business_events_total"].get("accont_registered", 0) == 0
 
-    # ERROR log must be emitted with the dropped name surfaced
     error_records = [r for r in caplog.records if r.levelno >= logging.ERROR]
     assert len(error_records) >= 1, "Expected ERROR log for unknown event_name"
     messages = [r.getMessage() for r in error_records]

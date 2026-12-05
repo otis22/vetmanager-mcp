@@ -29,14 +29,8 @@ SCOPE_REFERENCE_READ = "reference.read"
 SCOPE_ANALYTICS_READ = "analytics.read"
 SCOPE_ANALYTICS_WRITE = "analytics.write"
 SCOPE_REPORT_AI_WRITE = "report_ai.write"
-# Stage 310: the staff work schedule. It used to ride on `analytics.write`,
-# which carried nothing else and lived only inside Full access — so adding a
-# shift meant taking a key that deletes clients.
 SCOPE_SCHEDULE_WRITE = "schedule.write"
 
-# Stage 274: what the second layer answers when it does not recognise the
-# request at all. Deliberately not a scope: no token can hold it, and no
-# refusal message should offer it as something to ask an administrator for.
 REQUEST_NOT_MAPPED = "__request_not_mapped__"
 
 SUPPORTED_TOKEN_SCOPES = (
@@ -64,9 +58,6 @@ SUPPORTED_TOKEN_SCOPES = (
     SCOPE_USERS_WRITE,
 )
 
-# Every historical shape of "full access". A key stores the list it was issued
-# with, so adding a scope would quietly shrink every key already out there:
-# a snapshot here is how such a key is recognised and brought up to date.
 LEGACY_FULL_ACCESS_SCOPE_SNAPSHOTS = (
     (
         SCOPE_ADMISSIONS_READ,
@@ -89,7 +80,6 @@ LEGACY_FULL_ACCESS_SCOPE_SNAPSHOTS = (
         SCOPE_USERS_READ,
         SCOPE_USERS_WRITE,
     ),
-    # Before stage 270 gave deletion its own right.
     (
         SCOPE_ADMISSIONS_READ,
         SCOPE_ADMISSIONS_WRITE,
@@ -112,7 +102,6 @@ LEGACY_FULL_ACCESS_SCOPE_SNAPSHOTS = (
         SCOPE_USERS_READ,
         SCOPE_USERS_WRITE,
     ),
-    # Before stage 310 gave the work schedule its own right.
     (
         SCOPE_ADMISSIONS_READ,
         SCOPE_ADMISSIONS_WRITE,
@@ -145,10 +134,6 @@ LEGACY_REPORT_AI_PRESET_SCOPE_SNAPSHOTS = (
     ),
 )
 
-# Stage 310: front desk as it was issued before the schedule became its own
-# right. A key carries the manifest stored the day it was made, so without this
-# the right would reach only keys issued from now on. Matching is exact: a
-# manifest edited by hand is not this composition and is left alone.
 LEGACY_FRONTDESK_PRESET_SCOPE_SNAPSHOTS = (
     (
         SCOPE_ADMISSIONS_READ,
@@ -240,10 +225,6 @@ _WRITE_SCOPE_BY_ENTITY = {
     "admission": SCOPE_ADMISSIONS_WRITE,
     "client": SCOPE_CLIENTS_WRITE,
     "good": SCOPE_INVENTORY_WRITE,
-    # Этап 298: цена продажи живёт в отдельной сущности, и её запись — то же
-    # право на номенклатуру. Без этой строки второй слой fail-closed (этап 274)
-    # отказывает записи как незамапленной — что он и сделал, когда инструмент
-    # появился раньше сопоставления.
     "goodsaleparam": SCOPE_INVENTORY_WRITE,
     "hospital": SCOPE_MEDICAL_CARDS_WRITE,
     "invoicedocument": SCOPE_FINANCE_WRITE,
@@ -312,26 +293,12 @@ def required_scope_for_request(method: str, path: str) -> str | None:
     """Return required coarse-grained scope for one REST request, if known."""
     normalized_method = method.strip().upper()
     if normalized_method not in {"GET", "POST", "PUT", "DELETE"}:
-        # `_request` can send any verb. Without this line a future PATCH would
-        # walk past a door this stage just closed. Checked before the path is
-        # parsed: an unsupported verb is refused whatever it points at.
         return REQUEST_NOT_MAPPED
     normalized_path = path.split("?", 1)[0].strip("/")
     parts = [part.lower() for part in normalized_path.split("/") if part]
-    # Decoded once before the check: we never decode the path ourselves, but a
-    # proxy or web server between us and the clinic may, and then `%2e%2e`
-    # becomes the same way out as a plain `..`.
     if any(unquote(part) in {".", ".."} for part in parts):
-        # Stage 310: this function reads the path as written, while the HTTP
-        # client resolves dot segments before sending it. So a path can be
-        # classified as one entity and delivered as another. While every
-        # deletion needed the same right that bought nothing; now that the
-        # schedule deletes on a cheaper right, it would. A path whose meaning
-        # changes on the way out is not one this layer can vouch for.
         return REQUEST_NOT_MAPPED
     if len(parts) < 3 or parts[0] != "rest" or parts[1] != "api":
-        # A path this function cannot read is not a read it can vouch for.
-        # Writing on it is refused; reading keeps the watched-for-now path.
         return None if normalized_method == "GET" else REQUEST_NOT_MAPPED
 
     entity = parts[2]
@@ -339,38 +306,18 @@ def required_scope_for_request(method: str, path: str) -> str | None:
         if normalized_method == "GET":
             return SCOPE_ANALYTICS_READ
         if normalized_method == "POST":
-            # Stage 269: every POST here makes Vetmanager do something — create
-            # the job, confirm a candidate, save the report. Reading a job that
-            # already exists is the GET above.
             return SCOPE_REPORT_AI_WRITE
-        # Report AI has no contracted PUT/DELETE operation. `None` means an
-        # unmapped read to the client and would let either write reach upstream.
         return REQUEST_NOT_MAPPED
     if entity == "report" and normalized_method == "GET":
-        # Stage 269: `StartReport` is a GET that starts an export, so it needs
-        # the same right as creating a job; `reportFile` only hands back a file
-        # that is already built.
         if len(parts) >= 4 and parts[3] == "startreport":
             return SCOPE_REPORT_AI_WRITE
         return SCOPE_ANALYTICS_READ
     if normalized_method == "GET":
         return _READ_SCOPE_BY_ENTITY.get(entity)
     if normalized_method == "DELETE":
-        # Stage 310: a shift is not a clinic record. It has no deleted status
-        # to fall back on, so correcting a loaded schedule means removing rows
-        # — and that must not cost the right to erase clients and pets.
         if entity == "timesheet":
             return SCOPE_SCHEDULE_WRITE
-        # Stage 270: deletion is its own right, and it is required for every
-        # entity — including ones no tool deletes today. An unmapped deleting
-        # path should be refused by default, not waved through.
         return SCOPE_RECORDS_DELETE
     if normalized_method in {"POST", "PUT"}:
-        # Stage 274: writing is closed. Every writing path this service uses is
-        # mapped, and a test over the sources keeps it that way, so an unmapped
-        # write is a mistake rather than a case to allow.
         return _WRITE_SCOPE_BY_ENTITY.get(entity, REQUEST_NOT_MAPPED)
-    # Stage 274: an unmapped read is still allowed, and watched. Refusing a read
-    # by mistake breaks every listing at once, so it gets one release of being
-    # counted before the same door closes on it.
     return None

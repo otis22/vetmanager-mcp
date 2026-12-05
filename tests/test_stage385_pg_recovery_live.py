@@ -30,7 +30,6 @@ pytestmark = pytest.mark.real_api
 
 
 async def _delete_created_client(client_id):
-    # Direct test credentials keep cleanup independent of the deliberately stopped DB.
     client = make_client_with_resolved_runtime(os.environ["TEST_DOMAIN"], os.environ["TEST_API_KEY"])
     path = f"/rest/api/client/{client_id}"
     try:
@@ -165,7 +164,6 @@ def test_pg_restart_after_successful_upstream_write_never_serves_stale_get(monke
             future = pool.submit(call, 0, 12, "update_client", {
                 "client_id": client_id, "first_name": f"Stage385-pg-updated-{marker}"})
             _wait_file(hook / "entered")
-            # Host orchestration stops only stage385turn7-pg, then releases us.
             _wait_file(hook / "release")
             future.result(timeout=45)
         (hook / "write_done").touch()

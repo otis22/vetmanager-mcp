@@ -9,7 +9,7 @@ from exceptions import ToolInputError
 from validators import parse_date_param
 
 
-FIXED = date(2026, 4, 8)  # Wednesday
+FIXED = date(2026, 4, 8)
 
 
 class TestAbsolute:
@@ -74,30 +74,24 @@ class TestRelativeMonths:
         assert parse_date_param("+12m", today=FIXED) == "2027-04-08"
 
     def test_end_of_month_clamp_31_to_30(self):
-        # Jan 31 + 1 month → Feb 28 (not Mar 3)
         assert parse_date_param("+1m", today=date(2026, 1, 31)) == "2026-02-28"
 
     def test_end_of_month_clamp_31_to_leap(self):
-        # Jan 31 + 1 month in a leap year → Feb 29
         assert parse_date_param("+1m", today=date(2024, 1, 31)) == "2024-02-29"
 
     def test_end_of_month_clamp_31_to_30_april(self):
-        # Mar 31 + 1 month → Apr 30
         assert parse_date_param("+1m", today=date(2026, 3, 31)) == "2026-04-30"
 
     def test_cross_year_boundary(self):
-        # Dec 15 + 1 month → Jan 15 next year
         assert parse_date_param("+1m", today=date(2025, 12, 15)) == "2026-01-15"
 
     def test_minus_month_cross_year(self):
         assert parse_date_param("-1m", today=date(2026, 1, 15)) == "2025-12-15"
 
     def test_into_december_branch(self):
-        # Nov 30 + 1m → Dec 30: exercises the `month == 12` branch of _add_months.
         assert parse_date_param("+1m", today=date(2025, 11, 30)) == "2025-12-30"
 
     def test_december_31_plus_1m(self):
-        # Dec 31 + 1m → Jan 31 next year (no clamp needed, Jan has 31 days).
         assert parse_date_param("+1m", today=date(2025, 12, 31)) == "2026-01-31"
 
 

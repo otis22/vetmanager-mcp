@@ -27,7 +27,6 @@ class API:
     def get(self, path):
         self.paths.append(path)
         query = parse_qs(urlsplit(path).query)
-        # Public GitHub API on 20 Nov: this run is absent for any status filter.
         if "status" in query:
             return {"total_count": 0, "workflow_runs": []}
         return self.runs

@@ -34,7 +34,6 @@ def bearer_runtime_patch():
 @respx.mock
 async def test_get_client_profile_section_errors_have_structured_shape():
     billing_mock()
-    # invoice section returns 5xx → partial failure, classified as vetmanager_error
     respx.get(f"{BASE}/rest/api/client/7").mock(
         return_value=httpx.Response(200, json={"data": {"client": {"id": 7}}})
     )
@@ -45,9 +44,6 @@ async def test_get_client_profile_section_errors_have_structured_shape():
         return_value=httpx.Response(200, json={"data": {"admission": []}})
     )
 
-    # Stage 109.2 (H17 fix): use pytest MonkeyPatch for safe auto-restore
-    # even on unexpected exceptions; also xdist-safe (no module-level
-    # mutation race between parallel workers).
     async def _no_sleep(_):
         return None
 
@@ -69,7 +65,6 @@ async def test_get_client_profile_section_errors_have_structured_shape():
     assert "error_type" in inv_err
     assert "retryable" in inv_err
     assert "message" in inv_err
-    # 5xx → VetmanagerError → retryable=True
     assert inv_err["error_type"] == "vetmanager_error"
     assert inv_err["retryable"] is True
 
@@ -81,7 +76,6 @@ async def test_get_pet_profile_section_errors_have_structured_shape():
     respx.get(f"{BASE}/rest/api/pet/5").mock(
         return_value=httpx.Response(200, json={"data": {"pet": {"id": 5, "alias": "Rex"}}})
     )
-    # vaccinations returns 404 → NotFoundError → retryable=False
     respx.get(f"{BASE}/rest/api/MedicalCards").mock(
         return_value=httpx.Response(200, json={"data": {"medicalCards": []}})
     )
@@ -111,8 +105,6 @@ async def test_section_errors_classify_upstream_unavailable_as_retryable():
     from vetmanager_client import force_breaker_open, reset_breakers
 
     billing_mock()
-    # Pet record succeeds; MedicalCards section will be blocked by the
-    # breaker we force-open below (for the same domain).
     respx.get(f"{BASE}/rest/api/pet/8").mock(
         return_value=httpx.Response(
             200,
@@ -138,8 +130,6 @@ async def test_section_errors_classify_upstream_unavailable_as_retryable():
 
     structured = result.structured_content or {}
     errors = structured.get("section_errors", {})
-    # All 3 sections hit the OPEN breaker → all 3 classified as
-    # upstream_unavailable with retryable=True.
     assert structured.get("partial") is True
     assert errors, f"expected section_errors, got {structured!r}"
     assert set(errors) == {"pet"}

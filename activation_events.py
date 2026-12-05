@@ -162,7 +162,7 @@ async def record_activation_event_best_effort(
         await session.commit()
         if cleanup_due:
             mark_activation_event_cleanup_succeeded(now=cleanup_now)
-    except Exception as exc:  # pragma: no cover - defensive route boundary
+    except Exception as exc:  # pragma: no cover
         await session.rollback()
         RUNTIME_LOGGER.warning(
             "Activation event persistence failed",

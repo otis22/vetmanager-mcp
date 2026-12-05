@@ -31,17 +31,10 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# `supervisor_pending` is a real state, not a typo: the work is written down,
-# nobody is doing it, and it waits on a decision from the owner. It counts as
-# open — that is the whole point of naming it.
 OPEN_STATUSES = ("todo", "in_progress", "supervisor_pending")
 CLOSED_STATUSES = ("done", "stop")
 STATUSES = OPEN_STATUSES + CLOSED_STATUSES
 
-# Stage and item numbers are dotted: stages run `234`, `103a` and `2.5`, items
-# under them run `234.1` and `2.5.1.1`. An item belongs to a stage when the
-# stage number is a prefix of it — matched on the dot, so `2.51.1` is not a
-# child of stage `2.5`.
 _STAGE_HEADING = re.compile(r"^## Этап (\d+(?:\.\d+)*)([a-z]?)[.:\s]")
 _ITEM = re.compile(r"^- (\d+(?:\.\d+)+)\s")
 _NESTED_BULLET = re.compile(r"^\s*[-*]\s")
@@ -126,9 +119,6 @@ def parse(text: str) -> list[Stage]:
             if not line.strip() or not line.startswith("  "):
                 close_item()
             elif _NESTED_BULLET.match(line):
-                # A nested bullet is a thing of its own: it neither ends the
-                # item nor lends it a status. Items 105.2 and 106.5 put their
-                # own status on a line *after* such a list.
                 continue
             else:
                 pending.append(line)

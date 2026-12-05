@@ -1,19 +1,4 @@
 #!/usr/bin/env bash
-# Per-stage completion checker — runs after finishing a stage to verify
-# that all workflow compliance boxes are checked.
-#
-# Usage:
-#   ./scripts/check_stage_completion.sh <stage_number>
-#   ./scripts/check_stage_completion.sh           # auto-detect from last commit
-#
-# Exit codes:
-#   0 — stage is fully compliant
-#   1 — one or more high-severity findings (missing PRD / AssumptionLog /
-#       Roadmap status / test suite not run)
-#   2 — usage error
-#
-# Output: YAML findings list (same format as review_workflow_check.sh)
-# + human-readable summary to stderr.
 
 set -eu
 
@@ -38,11 +23,9 @@ EOF
 
 FAIL=0
 
-# ── 1. Resolve stage number ─────────────────────────────────────────────────
 
 STAGE="${1:-}"
 if [ -z "$STAGE" ]; then
-  # Parse from last commit message "Stage N: ..."
   STAGE=$(git log -1 --pretty=%s | grep -oE '[Ss]tage [0-9]+' | grep -oE '[0-9]+' | head -1 || true)
 fi
 
@@ -53,7 +36,6 @@ fi
 
 echo "# stage-completion check for Stage ${STAGE}" >&2
 
-# ── 2. PRD file exists ──────────────────────────────────────────────────────
 
 PRD_FILE=$(ls PRD/этап-${STAGE}-*.md 2>/dev/null | head -1 || true)
 if [ -z "$PRD_FILE" ]; then
@@ -67,7 +49,6 @@ else
   echo "  ✓ PRD exists: ${PRD_FILE}" >&2
 fi
 
-# ── 3. AssumptionLog entry exists ───────────────────────────────────────────
 
 if ! grep -qE "^## Этап ${STAGE}[[:space:].:]" AssumptionLog.md 2>/dev/null; then
   emit high missing_assumption "AssumptionLog.md" "N/A" \
@@ -80,7 +61,6 @@ else
   echo "  ✓ AssumptionLog entry exists" >&2
 fi
 
-# ── 4. Roadmap status is closed ──────────────────────────────────────────────
 
 if ! STAGE_LINE=$(python3 scripts/find_roadmap_stage.py "$STAGE" 2>/dev/null); then
   emit high missing_roadmap_header "Roadmap.md|Roadmap-archive.md" "N/A" \
@@ -100,7 +80,6 @@ else
   echo "  ✓ Roadmap/archive marker set" >&2
 fi
 
-# ── 5. Commit message prefix ────────────────────────────────────────────────
 
 LAST_MSG=$(git log -1 --pretty=%s 2>/dev/null || true)
 if ! echo "$LAST_MSG" | grep -qiE "^stage ${STAGE}[:.]"; then
@@ -111,7 +90,6 @@ if ! echo "$LAST_MSG" | grep -qiE "^stage ${STAGE}[:.]"; then
     0.65
 fi
 
-# ── 6. Tests were run (heuristic via .pytest_cache mtime) ───────────────────
 
 if [ -d .pytest_cache ]; then
   CACHE_MTIME=$(stat -c %Y .pytest_cache 2>/dev/null || stat -f %m .pytest_cache 2>/dev/null || echo 0)
@@ -127,7 +105,6 @@ if [ -d .pytest_cache ]; then
   fi
 fi
 
-# ── 7. Codex review trace in commit message or AssumptionLog ────────────────
 
 CODEX_MENTIONED=0
 echo "$LAST_MSG" | grep -qiE 'codex' && CODEX_MENTIONED=1
@@ -143,7 +120,6 @@ if [ "$CODEX_MENTIONED" -eq 0 ]; then
     0.7
 fi
 
-# ── 8. Diff size sanity ─────────────────────────────────────────────────────
 
 STAGE_COMMITS=$(git log --pretty=%H --grep="^[Ss]tage ${STAGE}[:.]" 2>/dev/null | head -5)
 if [ -n "$STAGE_COMMITS" ]; then
@@ -160,7 +136,6 @@ if [ -n "$STAGE_COMMITS" ]; then
   fi
 fi
 
-# ── 9. Summary ──────────────────────────────────────────────────────────────
 
 if [ "$FAIL" -eq 0 ]; then
   echo "" >&2

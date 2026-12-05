@@ -31,8 +31,6 @@ _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "check_tool_error_cl
 def _load():
     spec = importlib.util.spec_from_file_location("check_tool_error_classification", _SCRIPT)
     module = importlib.util.module_from_spec(spec)
-    # The module defines a dataclass, and dataclasses resolve annotations
-    # through sys.modules — without registering it first, loading raises.
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module

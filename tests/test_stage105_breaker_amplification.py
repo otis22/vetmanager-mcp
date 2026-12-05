@@ -44,7 +44,6 @@ def bearer_runtime_patch():
 async def test_breaker_one_failure_per_logical_call(monkeypatch):
     """Один GET с max_retries=3, который стабильно таймаутит, должен увеличить
     `consecutive_failures` breaker'а ровно на 1 (не на 4)."""
-    # Stage 105.2: no sleep, чтобы 4 retry не занимали ~20+ секунд на fake timeouts.
     monkeypatch.setattr("vm_transport.retry.random.uniform", lambda a, b: 0.0)
     monkeypatch.setattr("vetmanager_client.asyncio.sleep", _no_sleep)
 
@@ -81,11 +80,6 @@ async def test_retry_aborts_when_breaker_trips_mid_loop(monkeypatch):
         side_effect=httpx.TimeoutException("boom")
     )
 
-    # Хук на asyncio.sleep: отслеживаем момент, когда retry loop засыпает
-    # с положительным backoff (>=0.05s — это точно не _pace_requests, тот
-    # спит <0.05s). При первом таком backoff-sleep эмулируем «другой
-    # concurrent caller насчитал BREAKER_FAILURE_THRESHOLD» и открываем
-    # breaker. Следующая iteration ре-чекает breaker и abort'ит.
     tripped = {"done": False}
 
     async def _sleep_trips_breaker_on_backoff(delay: float) -> None:
@@ -100,8 +94,6 @@ async def test_retry_aborts_when_breaker_trips_mid_loop(monkeypatch):
         with pytest.raises(VetmanagerUpstreamUnavailable):
             await VetmanagerClient().get("/rest/api/client/2")
 
-    # Только первый attempt должен был сделать HTTP-вызов.
-    # На iteration 2 re-check breaker'а отловил OPEN до client.request().
     assert route.call_count == 1, (
         f"expected exactly 1 HTTP call before breaker trip aborts retries, "
         f"got {route.call_count}"

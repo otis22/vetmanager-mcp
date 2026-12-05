@@ -106,7 +106,7 @@ def supervise(command, compose, project, hook, log_path):
             while process.poll() is None:
                 if not released and (hook / "entered").exists():
                     owned_container(pg_id, project)
-                    stopped = True  # A failed Docker response may still have stopped it.
+                    stopped = True
                     subprocess.run(["docker", "stop", "-t", "3", pg_id], check=True,
                                    stdout=log, stderr=log)
                     released = True

@@ -58,8 +58,6 @@ from web_security import CSRF_FIELD_NAME, get_request_ip, validate_csrf_request
 
 _CAMEL_BOUNDARY = re.compile(r"(?<!^)(?=[A-Z])")
 
-# Stage 196.3: user-facing Russian texts with a concrete next step. Exception
-# messages themselves stay English — they feed logs, metrics, and the MCP layer.
 INTEGRATION_SAVED_MESSAGE = (
     "Интеграция Vetmanager сохранена. Следующий шаг — выпустите Bearer token."
 )
@@ -110,10 +108,6 @@ def _integration_error_text(exc: Exception) -> str:
             "данные формы сохранены."
         )
     if isinstance(exc, VetmanagerTlsError):
-        # Этап 292. Браузер докачивает промежуточный сертификат сам, поэтому у
-        # клиники сайт выглядит рабочим, а любой строгий клиент к ней не
-        # подключится. Назвать это «Vetmanager не отвечает» — отправить человека
-        # чинить не туда.
         return (
             "Не удалось проверить сертификат вашего сервера: он отдаёт неполную "
             "цепочку. В браузере это незаметно — он докачивает недостающее звено "
@@ -160,7 +154,7 @@ async def _record_activation_event_for_account(
                 reason_class=reason_class,
                 copy_kind=copy_kind,
             )
-    except Exception as exc:  # pragma: no cover - defensive route boundary
+    except Exception as exc:  # pragma: no cover
         RUNTIME_LOGGER.warning(
             "Activation event route recording failed",
             extra={
@@ -351,10 +345,6 @@ def register_account_routes(
                     device_class=device_class,
                     reason_class=classify_activation_reason(exc),
                 )
-            # Stage 112.2 (super-review 2026-04-19): structured log + metric
-            # so support can find the event by account_id and SRE can alert
-            # on integration_save_failed spikes. Do NOT include str(exc) —
-            # AuthError.message may embed masked API-key fragments.
             RUNTIME_LOGGER.warning(
                 "Integration save failed",
                 extra={
@@ -437,7 +427,6 @@ def register_account_routes(
         except (ValueError, AuthError, HostResolutionError, VetmanagerError) as exc:
             if not isinstance(exc, ValueError):
                 capture_handled_connection_failure(exc, account_id=account_id)
-            # Stage 112.2: same pattern as account_integration_submit above.
             RUNTIME_LOGGER.warning(
                 "Integration reauth failed",
                 extra={
@@ -513,9 +502,6 @@ def register_account_routes(
             access_preset = "doctor"
         is_depersonalized = form.get("is_depersonalized") == "1"
         confirm_full_access = form.get("confirm_full_access") == "1"
-        # Stage 258: the explicit stage-155 service contract remains intact,
-        # but unrestricted IP is the product default rather than an exceptional
-        # choice requiring a browser-IP fallback or confirmation checkbox.
         quick_ip_choice = form.get("quick_ip_choice", "").strip()
         if quick_ip_choice:
             if not token_name.strip():
@@ -586,8 +572,6 @@ def register_account_routes(
                 token_is_depersonalized=is_depersonalized,
             )
 
-        # Stage 107.2 (obs H11): structured business-event log for token issuance
-        # so operators can grep when/which account acquired new bearer access.
         RUNTIME_LOGGER.info(
             "Bearer token issued",
             extra={
@@ -653,7 +637,6 @@ def register_account_routes(
                 token_error=str(exc),
             )
 
-        # Stage 107.2 (obs H11): structured log for token revocation.
         RUNTIME_LOGGER.info(
             "Bearer token revoked",
             extra={

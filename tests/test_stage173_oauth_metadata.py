@@ -834,8 +834,6 @@ async def test_oauth_authorize_consent_creates_code_bound_to_connection(
     assert 'data-testid="oauth-privacy-personal-data"' in consent_response.text
     assert 'data-testid="oauth-granted-scopes-technical"' in consent_response.text
     assert "Технические scopes" in consent_response.text
-    # Этап 287.5: сравнение с «техническим запросом» ушло со страницы вместе с
-    # самим запросом — теперь экран говорит, что запрошенное ни на что не влияет.
     assert "на выданные права не влияет" in consent_response.text
     assert "report_ai.write" in consent_response.text
     assert "font-size: 0.72rem" in consent_response.text
@@ -1358,9 +1356,6 @@ async def test_oauth_tool_call_redacts_personal_fields_by_default(tmp_path, monk
 
     result = await mcp.call_tool("get_client_by_id", {"client_id": 42})
 
-    # Этап 308: одиночная запись `get_client_by_id` приходит без
-    # ключа-контейнера, и сущность для корня берётся из имени
-    # инструмента. Значение скрыто по-прежнему, но видно, о ком речь.
     assert result.structured_content["data"]["id"] == 42
     assert result.structured_content["data"]["firstName"] == "[client:42:firstName]"
     assert result.structured_content["data"]["phone"] == "[client:42:phone]"
@@ -1473,8 +1468,6 @@ async def test_legacy_oauth_tool_call_redacts_personal_fields_for_null_privacy_m
 
     result = await mcp.call_tool("get_client_by_id", {"client_id": 42})
 
-    # Этап 308: адресная маска действует и для устаревшего маркера приватности —
-    # режим определяется грантом, а не формой маски.
     assert result.structured_content["data"]["firstName"] == "[client:42:firstName]"
     assert result.structured_content["data"]["phone"] == "[client:42:phone]"
     assert result.structured_content["data"]["email"] == "[client:42:email]"
@@ -2201,7 +2194,6 @@ async def test_account_ui_lists_and_revokes_oauth_grant_family(tmp_path, monkeyp
     assert 'data-testid="chatgpt-mcp-url"' in page_response.text
     assert 'data-testid="oauth-grant-list"' in page_response.text
     assert "ChatGPT" in page_response.text
-    # Stage 210: the cabinet shows a Russian label for a hand-configured grant.
     assert "Настроен вручную" in page_response.text
     assert "Персональные данные" in page_response.text
     assert "Очистка включена; остаточные данные возможны" in page_response.text
@@ -2280,8 +2272,6 @@ async def test_account_ui_warns_for_legacy_broad_oauth_grant(tmp_path, monkeypat
         page_response = await client.get("/account")
 
     assert page_response.status_code == 200
-    # Stage 210: the warning moved out of a 78px cell into a full-width row,
-    # and speaks Russian like the rest of the page.
     assert "Подключение выдано с полным доступом." in page_response.text
     assert 'class="note-row"' in page_response.text
     assert "Подключение создано в старом режиме" in page_response.text

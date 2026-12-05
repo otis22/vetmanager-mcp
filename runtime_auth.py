@@ -288,9 +288,6 @@ async def _resolve_oauth_runtime_credentials(raw_token: str) -> RuntimeCredentia
         is_depersonalized = True if grant.is_depersonalized is not False else False
         access_token.last_used_at = now
         grant.last_used_at = now
-        # Stage 260: journal the authenticated request the same way the bearer
-        # path does. Before this the channel left only `last_used_at`, so every
-        # activity question answered for bearer users alone.
         audit_event = add_token_usage_log(
             session,
             account_id=account_id,

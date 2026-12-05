@@ -19,7 +19,7 @@ def validate_required_secrets() -> None:
     Call at startup before accepting requests.  Raises *SecretManagerError*
     with a descriptive message listing every missing variable.
     """
-    from web_auth import get_web_session_secret  # local import to avoid cycle
+    from web_auth import get_web_session_secret
 
     missing: list[str] = []
     try:

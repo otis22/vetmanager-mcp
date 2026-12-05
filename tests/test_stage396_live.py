@@ -56,8 +56,6 @@ async def test_stage396_live_report_rows(capsys):
         assert status in {"saved", "existing_report_matched"}
         result = await mcp.call_tool("get_report_ai_job_data", {"job_id": job_id})
 
-    # Stage 480 reuses this mandatory real-suite job for the changed
-    # depersonalized read. No second Report AI job is started.
     private_headers, private_runtime = patch_runtime_credentials(
         os.environ["TEST_DOMAIN"], os.environ["TEST_API_KEY"],
         is_depersonalized=True,
@@ -76,7 +74,6 @@ async def test_stage396_live_report_rows(capsys):
     private_data = private_result.structured_content["data"]
     assert private_result.is_error is False
     assert len(private_data["rows"]) == len(result.structured_content["data"]["rows"])
-    # The second tool call may legitimately reuse the first call's GET cache.
     assert any(method == "GET" and code == 200 for method, code in codes)
     assert catalog_sizes and catalog_sizes[0] > 0
     print("stage480 live get_report_ai_job_data code=200 body=" + str({

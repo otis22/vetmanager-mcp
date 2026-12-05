@@ -232,8 +232,6 @@ def _nginx_local_smoke(hostname: str, *, port: int = 443, seconds: int = 10) -> 
     """Check the selected TLS site through loopback, without external DNS."""
     if not re.fullmatch(r"[a-z0-9.-]+", hostname):
         raise ValueError("Invalid nginx hostname")
-    # The certificate name cannot match a loopback URL; this checks local
-    # proxy routing only. The separate public smoke checks TLS identity.
     class NoRedirects(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, request, fp, code, msg, headers, newurl):
             return None
@@ -395,7 +393,6 @@ def deploy(release: Path, live: Path, sha: str, *, site: Path = SITE, pepper: st
     if host_match is None:
         raise RuntimeError("Base nginx hostname is missing")
     hostname = host_match.group(1)
-    # Persist the exact active nginx file and immutable rollback before any stop.
     bundle = state_dir / "rollback" / sha
     bundle.parent.mkdir(mode=0o700, exist_ok=True)
     bundle.mkdir(mode=0o700)
@@ -476,18 +473,12 @@ def deploy(release: Path, live: Path, sha: str, *, site: Path = SITE, pepper: st
         if maintenance_entered and old_stopped:
             try:
                 _write_site(maintenance, site)
-                # Once a slot could have served a write, rollback needs the
-                # same fleet fence and proven graceful drain as forward cutover.
-                # A partial or unknown new fleet keeps maintenance in place.
                 if new_launch_attempted:
                     new_slots = _running_new_slots(project, new_image)
                     if new_slots:
                         _stop_old(project, new_slots, fence=True)
                 _compose(rollback_file, project, old_image, "up", "-d", "--no-build",
                          "--force-recreate", *slots, timeout=300)
-                # Monitoring bind mounts are relative to the old release, not
-                # the immutable rollback bundle. Failure here must not hold the
-                # application in maintenance after its workers recover.
                 try:
                     old_services = yaml.safe_load(old_compose.read_text())["services"]
                     if "availability-probe" in old_services:
@@ -507,7 +498,6 @@ def deploy(release: Path, live: Path, sha: str, *, site: Path = SITE, pepper: st
                 print(f"rollback failed; maintenance retained: {rollback_error}", file=sys.stderr)
                 _write_site(maintenance, site)
         elif maintenance_entered:
-            # A write outcome may be unknown. Keep maintenance until reconciled.
             print("old write outcome may be unknown; maintenance retained", file=sys.stderr)
         raise
 

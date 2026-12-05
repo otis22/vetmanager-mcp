@@ -94,7 +94,6 @@ def _section_is_open(html: str, testid: str) -> bool:
     return "open" in match.group(1)
 
 
-# ── Stepper ──────────────────────────────────────────────────────────────────
 
 
 def test_stepper_reflects_activation_progress() -> None:
@@ -107,7 +106,6 @@ def test_stepper_disappears_when_ready() -> None:
     assert 'data-testid="activation-stepper"' not in _ready()
 
 
-# ── Section collapse rules ───────────────────────────────────────────────────
 
 
 def test_needs_connection_shows_integration_and_hides_noise() -> None:
@@ -183,7 +181,6 @@ def test_anchor_open_js_present() -> None:
     assert "a[href^=\"#\"]" in html
 
 
-# ── Viewport regression for the restructured page ────────────────────────────
 
 
 def _just_issued() -> str:
@@ -211,7 +208,6 @@ def test_activation_first_page_does_not_overflow_common_viewports(page: Page) ->
             )
             assert overflow is False
 
-        # Opening every section must not overflow either.
         page.set_viewport_size({"width": 390, "height": 900})
         page.set_content(html)
         page.evaluate(

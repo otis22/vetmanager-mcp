@@ -114,8 +114,6 @@ async def test_partial_profile_error_message_obeys_token_privacy(
                                       "message": "VetmanagerError: Иванов Пётр Сергеевич owner@example.com; timeout",
                                       "detail": "owner@example.com"}}
 
-    # The resource's real aggregation path returns the structured error to the
-    # registered MCP tool; no upstream credentials are needed for this boundary test.
     monkeypatch.setattr(f"resources.{resource_name}.gather_sections", partial)
     headers, runtime = patch_runtime_credentials("testclinic", "test-key-mock", is_depersonalized=hidden)
     with headers, runtime:

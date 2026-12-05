@@ -173,7 +173,7 @@ async def test_a_failure_of_ours_keeps_the_catalogue_and_is_logged(monkeypatch, 
 
 @pytest.mark.asyncio
 async def test_a_non_http_transport_is_left_alone(monkeypatch):
-    async def peek():  # pragma: no cover - must not be reached
+    async def peek():  # pragma: no cover
         raise AssertionError("rights were looked up for a transport that has none")
 
     tools = await _list_through_middleware(monkeypatch, http=False, peek=peek)

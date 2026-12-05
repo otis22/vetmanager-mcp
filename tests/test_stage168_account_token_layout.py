@@ -54,9 +54,6 @@ def test_account_token_list_uses_compact_primary_columns() -> None:
 
     assert 'class="card account-card"' in html
     assert 'class="token-table" data-testid="token-list"' in html
-    # Stage 210: the table keeps six columns, but the header is Russian and the
-    # action column carries a screen-reader-only label instead of "Actions".
-    # Expired keys now render in their own folded table, so the count doubles.
     assert html.count("<th>") == 12
     assert (
         "<th>Ключ</th><th>Доступ</th><th>Статус</th><th>Последнее использование</th>"

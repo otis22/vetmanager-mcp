@@ -47,7 +47,6 @@ def _body_of(route) -> dict:
     return json.loads(route.calls.last.request.content)
 
 
-# ── Client tools ─────────────────────────────────────────────────────────────
 
 
 
@@ -96,7 +95,6 @@ async def test_update_client():
     assert result["data"]["firstName"] == "Bobby"
 
 
-# ── Pet tools ─────────────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -141,7 +139,6 @@ async def test_create_pet():
     assert structured["data"]["id"] == 10
 
 
-# ── Admission tools ───────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -226,7 +223,6 @@ async def test_get_admissions_with_date_filter():
     assert "2026-03-06" in result["data"][0]["admission_date"]
 
 
-# ── MedicalCard tools ─────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -272,14 +268,12 @@ async def test_get_medical_cards_by_client_id():
         [{"property": "client_id", "value": "42", "operator": "="}],
         separators=(",", ":"),
     )
-    # Mock pets endpoint
     respx.get(f"{BASE}/rest/api/pet").mock(
         return_value=httpx.Response(
             200,
             json={"data": {"pet": [{"id": 7, "alias": "Barney"}]}},
         )
     )
-    # Mock medical cards endpoint for pet 7 (correct endpoint: /rest/api/MedicalCards)
     import json as _json2
     mc_filter = _json2.dumps(
         [{"property": "patient_id", "value": "7", "operator": "="}],
@@ -291,7 +285,6 @@ async def test_get_medical_cards_by_client_id():
             json={"success": True, "data": {"totalCount": 1, "medicalCards": [{"id": 100, "patient_id": 7, "description": "OK"}]}},
         )
     )
-    # Call via VetmanagerClient directly (simulates the tool logic)
     pets_resp = await client().get("/rest/api/pet", params={"filter": pet_filter, "limit": 100})
     pets = pets_resp.get("data", {}).get("pet", [])
     assert len(pets) == 1
@@ -362,7 +355,6 @@ async def test_get_average_invoice_calculates_correctly():
     assert len(amounts) == 2
 
 
-# ── Invoice tools ─────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -386,7 +378,6 @@ async def test_create_invoice():
     assert result["data"]["id"] == 50
 
 
-# ── Good tools ────────────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -410,7 +401,6 @@ async def test_get_good_by_id():
     assert result["data"]["price"] == "500"
 
 
-# ── User tools ────────────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -438,7 +428,6 @@ async def test_get_user_by_id():
     assert result["data"]["user"]["id"] == 1
 
 
-# ── Reference: Breed ──────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -462,7 +451,6 @@ async def test_get_breed_by_id():
     assert result["data"]["pet_type_id"] == 2
 
 
-# ── Reference: PetType ────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -486,7 +474,6 @@ async def test_get_pet_type_by_id():
     assert result["data"]["id"] == 1
 
 
-# ── Reference: City ───────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -510,7 +497,6 @@ async def test_get_city_by_id():
     assert result["data"]["id"] == 10
 
 
-# ── Reference: CityType ───────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -523,7 +509,6 @@ async def test_get_city_types_returns_list():
     assert result["data"][0]["title"] == "г."
 
 
-# ── Reference: Street ─────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -547,7 +532,6 @@ async def test_get_street_by_id():
     assert result["data"]["id"] == 5
 
 
-# ── Reference: Unit ───────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -571,7 +555,6 @@ async def test_get_unit_by_id():
     assert result["data"]["status"] == "active"
 
 
-# ── Reference: Role ───────────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -595,7 +578,6 @@ async def test_get_role_by_id():
     assert result["data"]["super"] == 1
 
 
-# ── Reference: UserPosition ───────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -619,7 +601,6 @@ async def test_get_user_position_by_id():
     assert result["data"]["admission_length"] == "00:30:00"
 
 
-# ── Reference: ComboManualName ────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -643,7 +624,6 @@ async def test_get_combo_manual_name_by_id():
     assert result["data"]["id"] == 3
 
 
-# ── Reference: ComboManualItem ────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock

@@ -54,7 +54,6 @@ def ci_fast_shards(nodes: list[str]) -> list[list[str]]:
         for shard in shards:
             shard[:] = [node for node in shard if node.split("::", 1)[0] != file]
         shards.append(own)
-    # Whole-file moves are based on measured JUnit time in the slow regular shard.
     for file, target in (("tests/test_stage384_retuning.py", 2),
                          ("tests/test_stage111_blocker_cleanup.py", 2),
                          ("tests/test_stage159_feedback_product_metrics.py", 4),

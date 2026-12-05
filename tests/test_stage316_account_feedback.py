@@ -148,9 +148,6 @@ def _personal_email_domain_leaks(files: list[Path]) -> list[Path]:
 
 def test_repository_has_no_personal_email_domain_literals():
     root = Path(__file__).resolve().parents[1]
-    # The test image deliberately has no git binary. Scanning the checked-out
-    # repository tree (excluding runtime caches and local env) covers every
-    # tracked source/documentation file that can be published.
     files = [
         path for path in root.rglob("*")
         if path.is_file() and not any(part in {".git", ".venv", ".pytest_cache", "__pycache__"} for part in path.parts)
