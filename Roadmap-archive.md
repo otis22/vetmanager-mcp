@@ -11138,3 +11138,56 @@ Read-only расследование 489 подтвердило пробел: в
 доказывает безопасность всей транзитивной цепочки. Текущие rollback-код,
 snapshot и GHCR tag сами по себе не доказывают восстановимость без потери
 данных или происхождение нового образа.
+
+## Этап 491. Production host security maintenance — `done`
+
+Read-only аудит 21.11.2026: nginx `1.24.0-2ubuntu7.6` при candidate
+`1.24.0-2ubuntu7.21`, host Python `3.12.3-1ubuntu0.10` при candidate `0.17`;
+также доступны обновления OpenSSL, OpenSSH, Docker и kernel. Между версиями
+nginx в changelog 28 уникальных CVE, но текущий конфиг не включает HTTP/2,
+mail proxy, `ssl_preread`, `try_files`, `alias` и njs: это ограничивает
+reachability части проблем и не заменяет патчи. Наличие 220 обновлений, из
+которых 140 пришли из security-канала, не означает 140 уязвимостей.
+
+**Риски и стоп-условия.** High: обновление OpenSSH/nginx/Docker может закрыть
+административный или публичный доступ, а reboot дать простой. Critical при
+неверном rollback: восстановление host snapshot может потерять записи после
+снимка; `rollback_db.sh` намеренно пересоздаёт БД и не является откатом пакетов.
+Без независимого console-доступа, окна, изолированного restore-теста и плана
+сохранения/сверки новых записей изменения не начинать. Snapshot без такой
+проверки не принимать. При неуспешном SSH/nginx/Docker post-check остановиться
+на текущем шаге; простой более 30 минут — инцидент.
+
+- 491.1 До изменений создать PRD/runbook: console-доступ, snapshot/backup и
+  доказанное восстановление с RPO ≤1 час как верхним пределом и pre-change backup
+  не старше 30 минут, точный список и порядок пакетов, симуляция apt,
+  `nginx -t`, контролируемый restart, rollback без автоматического возврата
+  БД/snapshot, измерение простоя и проверки public smoke, release-state и всех
+  MCP workers. Не выполнять unattended полный upgrade. — `done` 21.11.2026
+  [PRD](PRD/этап-491.1-production-host-security-preflight.md).
+  Вертикальная проверка backup/restore 22.11.2026: свежий `pg_dump -Fc`
+  зашифрован потоком и восстановлен из off-host копии на отдельном host в
+  новой internal Docker network и новом volume. Схема, constraints,
+  агрегаты, запуск приложения и дешифрование проверены; временный restore
+  удалён. Независимая console, RPO при реальном переключении и новые
+  pre-change копии перед каждой пакетной группой остаются входными gates
+  491.2; эта проверка не разрешает начать пакетные шаги.
+- 491.2 Host security maintenance отдельными группами. — `done` 29.11.2026
+  [Регламент и результаты](PRD/этап-491.2-подготовка-host-security-maintenance.md).
+  SSH-группа обновлена 23.11 до `1:9.6p1-3ubuntu13.20`. 29.11 обновлены nginx
+  (`1.24.0-2ubuntu7.21`), пять пакетов host Python (`3.12.3-1ubuntu0.17`)
+  и два пакета OpenSSL (`3.0.13-0ubuntu3.16`). Перед каждой группой проверены
+  свежий off-host backup, isolated restore и прямая/обратная симуляции.
+  Новый nginx, Fail2ban, публичный smoke, новые SSH-входы и 3/3 workers
+  проверены. По 491.1 выполнены MCP initialize и tools/list. Отдельный
+  authenticated tools/call не выполнялся. Активация новой OpenSSL во всех
+  host-процессах подтверждена после 491.3. Обновление Docker в этом этапе
+  отклонено: live-restore выключен. Возврат к обновлению возможен в отдельном
+  окне после проверки сценария остановки и восстановления PostgreSQL, Redis и MCP.
+- 491.3 Новый kernel и контролируемый reboot. — `done` 29.11.2026
+  Production загрузился на `6.8.0-151-generic` из семейства
+  `linux-image-virtual`. Старая версия `6.8.0-90-generic` оставлена в GRUB
+  с проверенными образом и initramfs. Свежий off-host restore, SSH,
+  PostgreSQL, Redis, nginx, Fail2ban, 3/3 workers, публичные проверки и
+  MCP initialize/tools/list прошли. Старых host OpenSSL mappings нет.
+  Релиз приложения `e61127d` сохранён.

@@ -265,8 +265,14 @@ async def test_local_http_tool_preserves_complete_synthetic_result(capsys):
                 break
             await asyncio.sleep(.01)
         assert server.started
-        with headers, runtime, patch.object(report_ai, "_call_vm", AsyncMock(return_value=source)), \
-                patch.object(report_ai, "_attach_rating_reminder", AsyncMock(return_value=None)):
+        with (
+            headers,
+            runtime,
+            patch.object(report_ai, "_call_vm", AsyncMock(return_value=source)),
+            patch.object(report_ai, "_attach_rating_reminder", AsyncMock(return_value=None)),
+            patch("tools.load_report_catalog_titles", AsyncMock(return_value=frozenset())) as catalog,
+            patch("vetmanager_client.resolve_vetmanager_host", AsyncMock(side_effect=AssertionError)) as resolve_host,
+        ):
             async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}") as client:
                 response = await client.post("/mcp", json={
                     "jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -281,6 +287,8 @@ async def test_local_http_tool_preserves_complete_synthetic_result(capsys):
         assert [row["Наименование"] for row in data["rows"]] == list(COMBINATIONS + POSITIONS)
         assert all(row["Телефон"] == REDACTED_PHONE and row["ФИО"] == REDACTED_NAME
                    for row in data["rows"])
+        catalog.assert_awaited_once()
+        resolve_host.assert_not_awaited()
         with capsys.disabled():
             print("stage456 local HTTP code=200 body={success: true, columns: 6, rows: 13, total: 13, limited: false, names_exact: 13, pii_masked: true}")
     finally:
