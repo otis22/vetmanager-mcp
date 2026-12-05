@@ -122,7 +122,7 @@ def python_comments(source: bytes, *, allow_preamble: bool = True):
 def yaml_mapping(node: yaml.Node | None) -> dict:
     if not isinstance(node, yaml.MappingNode):
         return {}
-    return {key.value: value for key, value in node.value if isinstance(key, yaml.ScalarNode)}
+    return {key.value.casefold(): value for key, value in node.value if isinstance(key, yaml.ScalarNode)}
 
 
 def shell_default(mapping: dict):
@@ -337,7 +337,8 @@ def comments(path: Path, source: bytes):
     elif kind == "bash":
         yield from bash_comments(source)
     elif kind in PARSERS:
-        yield from tree_comments(source, kind, path.parts[:2] in {(".github", "workflows"), (".github", "actions")})
+        actions = path.parts[:2] == (".github", "workflows") or path.name in {"action.yml", "action.yaml"}
+        yield from tree_comments(source, kind, actions)
     elif kind == "mako":
         yield from mako_comments(source, path.name.endswith(".py.mako"))
     elif kind is not None:

@@ -88,6 +88,16 @@ class SourceCommentsTest(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertEqual(sum(not item.keep for item in comments(Path(path),data)),1)
 
+    def test_actions_keys_and_metadata_locations(self):
+        samples = {
+            ".github/workflows/test.yml": b"Jobs: {task: {Steps: [{Run: 'echo ok # explanation'}]}}\n",
+            "action.yaml": b"runs: {using: composite, steps: [{shell: bash, run: 'echo ok # explanation'}]}\n",
+            "tools/local-action/action.yml": b"runs: {using: composite, steps: [{shell: bash, run: 'echo ok # explanation'}]}\n",
+        }
+        for path, data in samples.items():
+            with self.subTest(path=path):
+                self.assertEqual(sum(not item.keep for item in comments(Path(path), data)), 1)
+
     def test_malformed_source_is_rejected(self):
         with self.assertRaises(ValueError):
             list(comments(Path("script.sh"), b'if true; then\n'))
