@@ -34,7 +34,6 @@ from token_cleanup import scan_token_expiry_warnings
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-# ─── helpers ─────────────────────────────────────────────────────────────────
 
 
 async def _make_account(session, *, email: str = "test@example.com") -> Account:
@@ -98,7 +97,6 @@ def reset_metrics():
     service_metrics.reset_service_metrics()
 
 
-# ─── AC #1, #2: constants + business event allowlist ─────────────────────────
 
 
 def test_ac1_constants_have_expected_values() -> None:
@@ -115,7 +113,6 @@ def test_ac2_business_event_allowlist_includes_per_threshold() -> None:
     assert "oauth_grant_revoked" in allowed
 
 
-# ─── AC #3, #4: detection rule ───────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -170,12 +167,10 @@ async def test_ac4_days_5_with_prior_14_still_emits_7(
         account = await _make_account(session)
         token = await _make_token(session, account_id=account.id, expires_at=now + timedelta(days=13))
 
-    # First scan emits 14
     async with session_factory() as session:
         await scan_token_expiry_warnings(session, account_id=account.id, now=now)
 
-    # Token now closer to expiry (5 days left)
-    new_now = now + timedelta(days=8)  # token at expires_at = now+13d, so now+8d → 5 days remaining
+    new_now = now + timedelta(days=8)
     async with session_factory() as session:
         emitted = await scan_token_expiry_warnings(session, account_id=account.id, now=new_now)
 
@@ -195,10 +190,8 @@ async def test_ac4_under_one_day_with_prior_7_14_emits_1(
 
     async with session_factory() as session:
         account = await _make_account(session)
-        # ~12h to expiry → ceil → days_to_expiry=1
         token = await _make_token(session, account_id=account.id, expires_at=now + timedelta(hours=12))
 
-    # Pre-seed prior warnings for 7 and 14
     from auth_audit import add_token_usage_log
     async with session_factory() as session:
         for et in (TOKEN_EVENT_EXPIRY_WARNING_7, TOKEN_EVENT_EXPIRY_WARNING_14):
@@ -221,7 +214,6 @@ async def test_ac4_under_one_day_with_prior_7_14_emits_1(
     assert TOKEN_EVENT_EXPIRY_WARNING_1 in types
 
 
-# ─── AC #4: boundary semantics ────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -267,7 +259,6 @@ async def test_ac4_boundary_just_over_7_days_only_14_crossed(
     assert [r.event_type for r in rows] == [TOKEN_EVENT_EXPIRY_WARNING_14]
 
 
-# ─── AC #5: dedup ─────────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -293,7 +284,6 @@ async def test_ac5_repeat_scan_same_threshold_no_duplicate(
     assert len(rows) == 1
 
 
-# ─── AC #7: filter ────────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -378,7 +368,6 @@ async def test_ac7_token_far_future_skipped(
     assert emitted == 0
 
 
-# ─── AC #8: business event counter ────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -403,7 +392,6 @@ async def test_ac8_business_event_counter_increments_per_threshold(
     assert snapshot.get("token_expiry_warning_1d", 0) == 0
 
 
-# ─── AC #6: privacy whitelist ─────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -422,18 +410,14 @@ async def test_ac6_details_payload_contains_only_whitelisted_fields(
         rows = await _warning_rows(session, token.id)
     assert len(rows) == 1
     payload = json.loads(rows[0].details_json)
-    # Email must NOT appear anywhere
     assert "leaky@example.com" not in rows[0].details_json
-    # Whitelist of payload keys (allow request_id/correlation_id added by add_token_usage_log)
     expected_keys = {"account_id", "token_prefix", "threshold_days", "days_to_expiry", "expires_at_utc"}
     payload_keys = set(payload.keys()) - {"request_id", "correlation_id"}
     assert payload_keys == expected_keys
-    # expires_at_utc parses back as UTC-aware
     parsed = datetime.fromisoformat(payload["expires_at_utc"])
     assert parsed.tzinfo is not None
 
 
-# ─── AC #9: web.py integration smoke ──────────────────────────────────────────
 
 
 def test_ac9_web_dashboard_calls_scan_token_expiry_warnings() -> None:

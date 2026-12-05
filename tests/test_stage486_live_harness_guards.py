@@ -76,8 +76,6 @@ async def test_poll_uses_fresh_independent_client_and_records_hash(capsys, monke
     output = capsys.readouterr().out
     assert "description_sha256=" in output and "elapsed_ms=" in output
     assert probe not in output
-    # The timeout context already bounded GET; a post-GET clock tick must not
-    # turn the correct target hash into a false concurrent-change failure.
     start = live.time.monotonic()
     ticks = iter((start, start + 61, start + 62))
     monkeypatch.setattr(live, "time", SimpleNamespace(monotonic=lambda: next(ticks)))

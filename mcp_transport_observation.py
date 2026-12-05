@@ -45,8 +45,6 @@ _JSONRPC_BAD_REQUESTS = (
 
 
 def _reason(status: int, body: bytes) -> str:
-    # Match complete messages: a client-controlled protocol version can appear
-    # inside another 400 message and must not impersonate a reason.
     try:
         payload = json.loads(body)
         error = payload.get("error") if isinstance(payload, dict) else None

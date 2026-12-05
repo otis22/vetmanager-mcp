@@ -41,7 +41,6 @@ def _clean_metrics():
     reset_service_metrics()
 
 
-# ── детектор и сборщик — одна пара, а не два независимых мнения ────────────
 
 
 def test_detector_recognizes_what_the_sanitizer_actually_produced():
@@ -113,7 +112,6 @@ def test_too_deep_structure_is_rejected():
         contains_addressed_placeholder(deep)
 
 
-# ── отказ на живом вызове инструмента ──────────────────────────────────────
 
 
 async def _call_and_expect_rejection(tool: str, args: dict, *, is_depersonalized: bool):
@@ -147,7 +145,6 @@ async def _call_and_expect_rejection(tool: str, args: dict, *, is_depersonalized
 async def test_write_tools_reject_a_placeholder_argument(tool, args):
     error, route = await _call_and_expect_rejection(tool, args, is_depersonalized=True)
     assert "placeholder" in str(error).lower()
-    # Главное: наверх ничего не ушло.
     assert not any(
         "vetmanager.cloud" in str(call.request.url) and "billing" not in str(call.request.url)
         for call in route.calls
@@ -210,7 +207,6 @@ async def test_error_text_points_away_from_retrying():
         is_depersonalized=True,
     )
     text = str(error).lower()
-    # Повтор того же вызова ничего не изменит — ошибка обязана сказать, что делать.
     assert "real value" in text or "actual value" in text
     assert "again" not in text.replace("against", "")
 
@@ -228,7 +224,6 @@ async def test_clean_arguments_still_reach_the_tool():
     assert route.called
 
 
-# ── наблюдаемость ──────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -241,12 +236,10 @@ async def test_rejection_is_counted_with_the_tool_name_only():
     )
     counter = snapshot_service_metrics()["placeholder_argument_rejections_total"]
     assert counter.get("update_client") == 1
-    # Ни значения, ни пути до него в метрике быть не может: там что угодно.
     assert all(PLACEHOLDER not in key for key in counter)
     assert all("last_name" not in key for key in counter)
 
 
-# ── инструкции сервера ─────────────────────────────────────────────────────
 
 
 def test_server_instructions_no_longer_ask_to_carry_it_into_arguments():
@@ -283,7 +276,6 @@ async def test_rejection_goes_through_the_stage_307_handling():
                 )
 
     assert augment.await_count == 1
-    # Обвинение выключено — это ошибка вызывающего; доставка playbook нет.
     assert augment.await_args.kwargs.get("blame_product") is False
 
 
@@ -313,8 +305,6 @@ async def test_report_problem_may_carry_a_placeholder(sqlite_session_factory_bui
                 "related_tool": "update_client",
             },
         )
-    # Утверждение о сохранении, а не о «что-то вернулось»: отказ до тела
-    # инструмента тоже дал бы непустой результат.
     assert result.structured_content["ok"] is True
     assert result.structured_content["message"] == "feedback_saved"
     assert result.structured_content["feedback_id"]

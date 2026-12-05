@@ -19,8 +19,6 @@ _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "check_error_text_ma
 def _checker():
     spec = importlib.util.spec_from_file_location("check_error_text_matching", _SCRIPT)
     module = importlib.util.module_from_spec(spec)
-    # The module defines a dataclass, and dataclasses resolve annotations
-    # through sys.modules — without registering it first, loading raises.
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
@@ -150,8 +148,6 @@ def test_the_repository_is_clean():
     assert findings == [], "\n".join(str(f) for f in findings)
 
 
-# ── Evasions found by review: none of these are written to dodge the rule, ──
-# ── they are just how people naturally write. That is what makes them bad. ──
 
 BAD_VIA_LOCAL_VARIABLE = '''
 from fastmcp.exceptions import ToolError
@@ -232,7 +228,6 @@ def test_upstream_text_inline_is_reported():
     assert findings, "inline upstream text matching must be pushed into a classifier"
 
 
-# ── Second round of evasions found by review ────────────────────────────────
 
 BAD_VIA_UNANNOTATED_HELPER = '''
 from fastmcp.exceptions import ToolError

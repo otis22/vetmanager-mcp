@@ -60,8 +60,6 @@ async def test_redact_rewrites_text_and_recomputes_possible_pii(
 ) -> None:
     session_factory = await sqlite_session_factory_builder(tmp_path / "stage246-redact.db")
     monkeypatch.setattr(triage_cli, "get_session_factory", lambda: session_factory)
-    # Stored before the sanitizer learned this pattern: a row can carry text the
-    # current patterns would strip, while possible_pii still says false.
     report_id = await _seed(session_factory, _report(
         details="Owner reported it. client: Иванов asked twice.",
         possible_pii=False,
@@ -115,8 +113,6 @@ async def test_link_attaches_several_reports_to_one_known_issue(
     async with session_factory() as session:
         issue_id = (await session.execute(select(KnownIssue))).scalar_one().id
 
-    # The same bug arrives under a second fingerprint; it must join the existing
-    # issue instead of creating a rival one.
     await triage_cli._link(SimpleNamespace(known_issue_id=issue_id, report_ids=[second]))
 
     assert f"linked report #{second} to known_issue #{issue_id}" in capsys.readouterr().out

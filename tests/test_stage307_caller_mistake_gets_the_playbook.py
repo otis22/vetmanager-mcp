@@ -35,8 +35,6 @@ from tool_error_tracking import ToolErrorTrackingMiddleware
 
 HINT = "call report_problem"
 
-# Playbook по-английски намеренно: `augment_tool_error` сериализует его с
-# `ensure_ascii=True`, и кириллица доехала бы до агента экранированной.
 PLAYBOOK = json.dumps({
     "version": 1,
     "summary": "The job still waits for the candidate to be confirmed.",
@@ -92,7 +90,6 @@ async def _seed_issue(session_factory, *, marker: str = "invalid_transition") ->
         await session.commit()
 
 
-# --- 307.1: playbook доезжает, обвинение — нет ------------------------------
 
 
 @pytest.mark.asyncio
@@ -237,7 +234,6 @@ async def test_a_subclass_carrying_its_own_state_still_bypasses_augmentation(
     assert raised.value.marker == "keep"
 
 
-# --- 307.1: знаменатель не смешивает два потока -----------------------------
 
 
 @pytest.mark.asyncio

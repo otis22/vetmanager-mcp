@@ -45,10 +45,7 @@ def _mocks(rows=None, goods=None, bounded=False):
     )
     row = dict(_ROW)
     if bounded:
-        # Проценты, а не рубли: −10% и +20% от цены.
         row = dict(row, min_price="10.0000000000", max_price="20.0000000000")
-    # Мок отражает запись: до PUT отдаёт старую цену, после — новую. Иначе
-    # проверка «стало читается заново» проходила бы и на эхе запроса.
     state = {"price": row["price"]}
 
     def _read_row(_request):
@@ -118,8 +115,6 @@ async def test_preview_offers_variants_with_row_counts() -> None:
     assert variants["row"]["rows"] == 1
     assert variants["good"]["rows"] == 3, "у товара три строки цены"
     assert variants["group"]["goods"] == 2
-    # Этап 298.7: у группы тоже есть число строк — предел меряется строками, а
-    # не товарами, и вариант обязан называть ту же единицу, что и отказ.
     assert "rows" in variants["group"]
     for variant in variants.values():
         assert "call" in variant, "вариант без готового вызова бесполезен"
@@ -163,7 +158,6 @@ async def test_min_and_max_price_are_percents_and_do_not_block_the_write() -> No
 
     assert answer["applied"] is False
     band = answer["sale_band"]
-    # min_price=10 → нижняя граница 9999 - 10%; max_price=20 → верхняя +20%.
     assert band["min"] == "8999.10"
     assert band["max"] == "11998.80"
     assert "процент" in band["note"] or "percent" in band["note"]
@@ -183,10 +177,6 @@ async def test_variant_call_can_be_repeated_verbatim() -> None:
     for variant in answer["variants"]:
         call = variant["call"]
         if variant["scope"] == "group":
-            # Этап 298.7: спросили абсолютной ценой — готового группового
-            # вызова нет. Прежняя версия клала сюда `change_percent="укажите
-            # процент"`, то есть проверка требовала ровно того вызова, который
-            # не выполняется: строка падает на типе `change_percent: float`.
             assert call is None
             assert "change_percent" in variant["note"]
         else:

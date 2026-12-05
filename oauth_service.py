@@ -446,16 +446,6 @@ async def validate_oauth_authorize_request(session: AsyncSession, params) -> dic
         requested_oauth_scopes = normalize_oauth_requested_scopes(requested_scope.split())
     except ValueError as exc:
         raise OAuthRequestError("invalid_scope", str(exc)) from exc
-    # Этап 287.2. Здесь стояло сравнение запрошенных прав с заявленными клиентом
-    # при регистрации. Регистрация открытая — клиент сам присылает `scope`, и
-    # владелец в этот момент не участвует, — поэтому сравнение шло с
-    # собственным заявлением клиента: тому, кому нужны широкие права, хватало
-    # заявить их при регистрации (на бою так сделали 14 клиентов из 27), а
-    # отклонялся ровно тот, кто попросил честно и явно. Границей доступа это не
-    # было: выданное всё равно равно пресету владельца
-    # (`narrow_oauth_authorize_request_scope`). Проверка снята, а вместе с ней —
-    # расчёт запрошенных tool scopes: он остался бы мёртвым, но лежал бы рядом
-    # с величинами, которые на доступ влияют (finding внешнего ревью).
 
     return {
         "client_id": client.client_id,
@@ -718,9 +708,6 @@ def _rowcount_changed(
     family_part: str,
     reason: str,
 ) -> bool:
-    # SQLAlchemy may report -1/None for dialects that cannot provide rowcount.
-    # Treat unknown as not confirmed and log it instead of silently over-counting
-    # idempotent repeat disconnects as new transitions.
     if rowcount is None or rowcount < 0:
         RUNTIME_LOGGER.warning(
             "OAuth revoke rowcount unknown",

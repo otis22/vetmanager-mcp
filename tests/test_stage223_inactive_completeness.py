@@ -111,7 +111,6 @@ async def _call(tool: str, args: dict) -> dict:
     return json.loads(result.content[0].text)
 
 
-# ── get_inactive_pets ───────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -184,7 +183,6 @@ async def test_hitting_the_client_scan_cap_truncates_even_with_room_left(monkeyp
     assert data["truncation_reason"] == "client_scan_cap"
 
 
-# ── get_inactive_clients ────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -241,7 +239,6 @@ async def test_the_probe_costs_one_batched_fallback_not_one_per_client():
     respx.get(f"{BASE}/rest/api/pet").mock(
         return_value=_pets_response([_pet(100 + i, i) for i in range(1, 21)])
     )
-    # Nobody has an invoice, so every pet goes through the medcard fallback.
     respx.get(f"{BASE}/rest/api/invoice").mock(return_value=_invoices_response([]))
     medcards = respx.get(f"{BASE}/rest/api/MedicalCards").mock(
         return_value=httpx.Response(

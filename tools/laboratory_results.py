@@ -75,10 +75,7 @@ def _result_text(markup: str) -> str:
     parser = _ResultText()
     parser.feed(markup)
     parser.close()
-    # Keep leading and trailing tab delimiters for empty table cells.
     text = "\n".join(line.strip(" \u00a0") for line in "".join(parser.chunks).splitlines() if line.strip())
-    # Character references in the source may decode to markup delimiters.
-    # Protect the output against HTML and Markdown link/image syntax.
     return escape(text, quote=False).replace("[", "&#91;").replace("]", "&#93;")
 
 

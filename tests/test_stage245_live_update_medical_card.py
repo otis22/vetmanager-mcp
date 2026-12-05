@@ -138,8 +138,6 @@ async def test_real_partial_medical_card_put_is_still_rejected_upstream() -> Non
         message = str(exc).lower()
         assert "patient" in message or "no pet selected" in message
     finally:
-        # Any other exception may still have reached the server, so restore
-        # whenever the request was not explicitly rejected.
         if not rejected:
             await _restore(stored, original)
 

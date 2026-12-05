@@ -11,8 +11,6 @@ scrape_configs:
       - targets:
           - mcp:8000
 
-  # The full application families include Redis-wide counters. Retain only
-  # Prometheus' own per-target up series here to avoid multiplying totals.
   - job_name: vetmanager-workers
     metrics_path: /metrics
     scheme: http

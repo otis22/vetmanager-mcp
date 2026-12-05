@@ -84,7 +84,7 @@ async def test_real_export_is_downloaded_cleaned_and_served_by_us(
                         **({"ai_export_proof": proof} if proof else {}),
                     }
                 )
-            except Exception as exc:  # build not ready yet is an ordinary state here
+            except Exception as exc:
                 if not any(marker in str(exc) for marker in (
                     "not ready", "FILE_BUILD_NOT_STARTED", "FILE_NOT_READY",
                 )):

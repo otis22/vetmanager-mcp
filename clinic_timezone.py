@@ -93,8 +93,6 @@ async def resolve_clinic_timezone(
         timezone_name = clinic.get("time_zone") if isinstance(clinic, dict) else None
         if not isinstance(timezone_name, str) or not timezone_name:
             timezone_name = None
-        # devtr6 still returns the legacy IANA spelling. Minimal tzdata images
-        # may ship only the current name, which denotes the same civil zone.
         if timezone_name == "Europe/Kiev":
             timezone_name = "Europe/Kyiv"
         invalid_timezone = bool(timezone_name and _invalid_timezone(timezone_name))

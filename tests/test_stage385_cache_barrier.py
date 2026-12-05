@@ -62,8 +62,6 @@ async def test_postgres_write_barrier_counts_overlapping_workers(monkeypatch):
 
 @pytest.fixture
 def barrier_db(prepared_web_db):
-    # prepared_web_db may dispose a previous async engine with asyncio.run(),
-    # which clears pytest-asyncio's current loop before the first test here.
     created_loop = None
     try:
         asyncio.get_event_loop()

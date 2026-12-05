@@ -14,7 +14,7 @@ from validators import (
 
 class TestValidateListParams:
     def test_default_params_ok(self):
-        validate_list_params(20, 0)  # should not raise
+        validate_list_params(20, 0)
 
     def test_limit_min_ok(self):
         validate_list_params(1, 0)
@@ -155,7 +155,6 @@ class TestLimitParamSchema:
         """LimitParam used in tool params should produce schema with minimum=1, maximum=100."""
         from pydantic import create_model
 
-        # Model with one field typed as LimitParam — same as tool params
         M = create_model("ToolParams", limit=(LimitParam, 20))
         schema = M.model_json_schema()
         limit_schema = schema["properties"]["limit"]

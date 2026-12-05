@@ -27,8 +27,6 @@ RolesParam = Annotated[
 ]
 
 
-# The two boundaries of a day, as the schedule form writes them when «весь
-# день» is ticked and as `editSmena` reads the flag back out of them.
 _FULL_DAY_BEGIN = "00:00:00"
 _FULL_DAY_END = "23:59:59"
 
@@ -63,27 +61,18 @@ def _shift_time_fields(
         fields["end_datetime"] = end_datetime
 
     if (all_day or night) and not (begin_datetime and end_datetime):
-        # Both flags describe when the shift runs. On an edit the current
-        # times are unknown, and reading the row to learn them would spend a
-        # request on a value the caller has to state anyway.
         raise ToolInputError(
             "Pass begin_datetime and end_datetime together with all_day or "
             "night: both flags describe the time of the shift."
         )
 
     if bool(begin_datetime) != bool(end_datetime):
-        # One boundary alone cannot be checked: the other one lives in the
-        # row, and the tool does not read it. Upstream would take the result
-        # either way, so a shift whose end lands before its start can only be
-        # kept out by asking for the pair.
         raise ToolInputError(
             "Change begin_datetime and end_datetime together: with one "
             "boundary alone there is nothing to check the other against."
         )
 
     if all_day:
-        # The dates stay as given: the form sets the time on each end
-        # separately, so an all-day span of several days is a row it makes.
         fields["begin_datetime"] = f"{begin_datetime[:10]} {_FULL_DAY_BEGIN}"
         fields["end_datetime"] = f"{end_datetime[:10]} {_FULL_DAY_END}"
 
@@ -96,14 +85,10 @@ def _shift_time_fields(
     begin = fields.get("begin_datetime", "")
     end = fields.get("end_datetime", "")
     if begin and end and end <= begin:
-        # Neither schedule form saves this, and no flag is needed to make it
-        # wrong. With one boundary missing there is nothing to compare.
         raise ToolInputError(
             f"A shift ends after it begins: {begin} — {end} does not."
         )
 
-    # Turning a flag on puts out the other one, the way the form does. Turning
-    # one off says nothing about the other, so it leaves it alone.
     if all_day is not None:
         fields["all_day"] = 1 if all_day else 0
         if all_day:
@@ -256,7 +241,6 @@ def register(mcp: FastMCP) -> None:
             limit: Max records to return.
             offset: Pagination offset.
         """
-        # Case matters: `/rest/api/timesheettypes` answers 404.
         return await crud_list("/rest/api/timesheetTypes", limit=limit, offset=offset)
 
     @mcp.tool
@@ -291,12 +275,8 @@ def register(mcp: FastMCP) -> None:
             "doctor_id": doctor_id,
             "clinic_id": clinic_id,
             "type": type,
-            # Required by the model and absent from every payload this tool
-            # used to send. Real rows carry 0: shifts belong to no template.
             "shedule_id": 0,
         }
-        # `False` here is the absence of a flag, not a decision to clear it:
-        # upstream writes a zero into an unmentioned field by itself.
         payload.update(
             _shift_time_fields(
                 normalize_vm_datetime(begin_datetime, field_name="begin_datetime"),
@@ -355,23 +335,15 @@ def register(mcp: FastMCP) -> None:
                 night,
             )
         )
-        # Absence, not falseness: treating 0 as "not passed" would silently
-        # drop a value the caller wrote down, while the docstring promises the
-        # fields it is given are the fields that are sent.
         if doctor_id is not None:
             payload["doctor_id"] = doctor_id
         if clinic_id is not None:
             payload["clinic_id"] = clinic_id
         if type is not None:
             payload["type"] = type
-        # An empty title is a value: upstream limits its length, not its
-        # emptiness, so this is how a label typed by mistake is removed. An
-        # empty date is not — there is no such moment in time.
         if title is not None:
             payload["title"] = title
         if not payload:
-            # Vetmanager answers 406 `No params` to an empty body. Refusing
-            # here says which call was pointless; the upstream code does not.
             raise ToolInputError(
                 "Pass at least one field to change: begin_datetime, "
                 "end_datetime, doctor_id, clinic_id, type, title, all_day "

@@ -33,8 +33,6 @@ _ANALYTICS_USER_FIELDS = frozenset(
     }
 )
 
-# User responses arrive in the {"totalCount": ..., "user": ...} envelope;
-# CRUD helpers return that observed API response unchanged.
 _USER_PAGINATION_FIELDS = frozenset({"totalCount"})
 
 
@@ -180,7 +178,6 @@ def register(mcp: FastMCP) -> None:
                 )
             )
 
-        # Name search: issue two parallel filter variants and merge by id.
         last_name_filters = base_filters + [_filter_like("last_name", name)]
         first_name_filters = base_filters + [_filter_like("first_name", name)]
 

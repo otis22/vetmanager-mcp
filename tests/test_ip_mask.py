@@ -5,7 +5,6 @@ import pytest
 from domain_validation import validate_ip_mask, ip_matches_mask
 
 
-# ── validate_ip_mask ─────────────────────────────────────────────────────────
 
 
 def test_validate_accepts_wildcard_all():
@@ -66,7 +65,6 @@ def test_validate_rejects_negative():
         validate_ip_mask("-1.0.0.1")
 
 
-# ── ip_matches_mask ──────────────────────────────────────────────────────────
 
 
 def test_matches_wildcard_all():

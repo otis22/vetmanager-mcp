@@ -37,20 +37,16 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-# ── Canonical field dictionaries ────────────────────────────────────────────
-# Sources: vetmanager-extjs Entity classes + api-research-notes-ru.md
 
 ADMISSION_FIELDS = {
     "id", "user_id", "admission_date", "patient_id", "client_id", "status",
     "reason", "clinic_id", "type", "create_date", "edit_date",
-    # Note: pet_id/doctor_id/date are INVALID — hot tip from baseline F1.
 }
 
 PET_FIELDS = {
     "id", "owner_id", "alias", "type_id", "breed_id", "sex", "birthday",
     "color_id", "chip_number", "weight", "status", "note", "old_id",
     "date_register", "create_date", "edit_date",
-    # Note: client_id is INVALID per stage 77.4.
 }
 
 CLIENT_FIELDS = {
@@ -75,16 +71,13 @@ MEDICAL_CARDS_FIELDS = {
     "description", "diagnos", "recommendations", "is_primary",
     "admission_id", "is_hospital", "prescriptions", "research_data",
     "meta_data",
-    # Note: pet_id is INVALID for filter — use patient_id per stage 82.
 }
 
 TIMESHEET_FIELDS = {
     "id", "doctor_id", "begin_datetime", "end_datetime", "clinic_id",
     "title", "type", "cabinet_id", "service_id",
-    # Note: user_id is INVALID — timesheet FK is doctor_id per stage 80.
 }
 
-# Entity → canonical field set mapping, keyed by lowercase REST path component.
 ENTITY_FIELDS: dict[str, set[str]] = {
     "admission": ADMISSION_FIELDS,
     "pet": PET_FIELDS,
@@ -94,8 +87,6 @@ ENTITY_FIELDS: dict[str, set[str]] = {
     "timesheet": TIMESHEET_FIELDS,
 }
 
-# Known phantom/legacy field names per entity — flagged if seen as filter
-# property or payload key. Reason shown in the finding.
 PHANTOM_FIELDS: dict[str, dict[str, str]] = {
     "admission": {
         "pet_id": "admission.patient_id — stage 82 / F1 hot-fix",
@@ -113,8 +104,6 @@ PHANTOM_FIELDS: dict[str, dict[str, str]] = {
     },
 }
 
-# Authoritative enum values per entity.status. If status filter or payload
-# uses a value not in this set, flag as phantom enum.
 STATUS_ENUMS: dict[str, set[str]] = {
     "admission": {
         "save", "directed", "accepted", "deleted", "delayed",
@@ -126,7 +115,6 @@ STATUS_ENUMS: dict[str, set[str]] = {
 }
 
 
-# ── Finding emitter ─────────────────────────────────────────────────────────
 
 _findings: list[dict] = []
 
@@ -160,7 +148,6 @@ def emit_yaml() -> None:
         print("  category:", f["category"])
         print(f"  file: {f['file']}")
         print(f'  lines: "{f["lines"]}"')
-        # YAML-escape problem by quoting double-quotes
         print(f'  problem: "{f["problem"].replace(chr(34), chr(92) + chr(34))}"')
         print(f'  why_it_matters: "{f["why"].replace(chr(34), chr(92) + chr(34))}"')
         print(f'  suggested_fix: "{f["fix"].replace(chr(34), chr(92) + chr(34))}"')
@@ -168,7 +155,6 @@ def emit_yaml() -> None:
         print("  codex_verdict: null")
 
 
-# ── AST scanner ─────────────────────────────────────────────────────────────
 
 
 def resolve_entity_from_path(path_str: str) -> str | None:
@@ -258,7 +244,6 @@ def find_call_payload_dict(call: ast.Call, op: str) -> ast.Dict | None:
     elif op == "crud_create":
         if len(call.args) >= 2 and isinstance(call.args[1], ast.Dict):
             return call.args[1]
-    # json= keyword (vc.post / vc.put)
     for kw in call.keywords:
         if kw.arg == "json" and isinstance(kw.value, ast.Dict):
             return kw.value
@@ -276,7 +261,6 @@ def scan_filter_list(node: ast.expr, entity: str, file: str) -> None:
         prop, value = extracted
         line = elt.lineno
 
-        # Phantom field
         phantom = PHANTOM_FIELDS.get(entity, {})
         if prop in phantom:
             add_finding(
@@ -288,7 +272,6 @@ def scan_filter_list(node: ast.expr, entity: str, file: str) -> None:
             )
             continue
 
-        # Unknown field (only if we have canonical list for this entity)
         known = ENTITY_FIELDS.get(entity)
         if known and prop not in known:
             add_finding(
@@ -299,11 +282,9 @@ def scan_filter_list(node: ast.expr, entity: str, file: str) -> None:
                 0.55,
             )
 
-        # Phantom status enum
         if prop == "status" and entity in STATUS_ENUMS and value:
             valid = STATUS_ENUMS[entity]
             if value not in valid:
-                # Check if it's an IN list (e.g. value list literal elsewhere)
                 add_finding(
                     "high", "phantom_enum", file, str(line),
                     f'status="{value}" is not in valid {entity} enum',
@@ -365,14 +346,11 @@ def scan_file(path: Path) -> None:
         if entity is None:
             continue
 
-        # 1. Scan params={'filter': json.dumps([...])} — need to find the filter list
         params_dict = find_call_params_dict(node)
         if params_dict is not None:
-            # Look for 'filter' key pointing to a json.dumps([...]) or direct list
             for k, v in zip(params_dict.keys, params_dict.values):
                 if not (isinstance(k, ast.Constant) and k.value == "filter"):
                     continue
-                # If json.dumps(<list>, ...) — inspect list arg
                 if isinstance(v, ast.Call):
                     vfunc = v.func
                     if (isinstance(vfunc, ast.Attribute) and vfunc.attr == "dumps") or \
@@ -380,13 +358,11 @@ def scan_file(path: Path) -> None:
                         if v.args:
                             scan_filter_list(v.args[0], entity, file_rel)
 
-        # 2. Scan 2nd/3rd arg / json= kwarg for crud_create / crud_update payloads
         if op in {"crud_create", "crud_update", "post", "put"}:
             payload = find_call_payload_dict(node, op)
             if payload is not None:
                 scan_payload_dict(payload, entity, file_rel)
 
-        # 3. Scan filters= kwarg if it's a direct List literal
         for kw in node.keywords:
             if kw.arg == "filters" and isinstance(kw.value, ast.List):
                 scan_filter_list(kw.value, entity, file_rel)
@@ -414,7 +390,6 @@ def main() -> int:
         return 0
 
     emit_yaml()
-    # Exit 1 if any high/blocker findings
     if any(f["severity"] in {"high", "blocker"} for f in _findings):
         return 1
     return 0

@@ -77,7 +77,6 @@ async def test_topbar_nav_contains_login_link():
         response = await client.get("/")
 
     html = response.text
-    # Login link must be inside <nav> in the topbar, not just in the hero
     nav_start = html.find("<nav>")
     nav_end = html.find("</nav>", nav_start)
     nav_html = html[nav_start:nav_end]
@@ -206,10 +205,6 @@ async def test_footer_has_links_and_copyright():
     assert "/register" in footer_html
     assert "/login" in footer_html
     assert "Поддержка" in footer_html
-    # Stage 148: privacy link removed from footer per user request — separate
-    # /privacy stage will reintroduce it once content exists. Assert both the
-    # label and the route are gone so the assertion survives icon-only or
-    # rephrased relinking.
     assert "Политика конфиденциальности" not in footer_html
     assert 'href="/privacy"' not in footer_html
     assert "2026" in footer_html
@@ -311,9 +306,6 @@ def test_stage146_mcp_onboarding_core_copy_and_privacy():
     main_copy = _extract_main_copy(section_html)
 
     assert "MCP — это мост между ИИ-агентом и Vetmanager" in main_copy
-    # Stage 210: the example questions used to be repeated inside the collapsed
-    # technical block as a third copy. They now live only in the public
-    # "Какие вопросы можно задавать" section, where every visitor sees them.
     assert "Кто из врачей работает сегодня?" in html
     assert "Кто свободен завтра после 15:00?" in html
     assert "У всех ли принятых сегодня пациентов заполнены медкарты?" in html
@@ -393,8 +385,6 @@ def test_stage148_landing_inline_script_carries_nonce_attribute():
     assert "__SCRIPT_NONCE__" not in rendered
 
     rendered_default = render_landing_page()
-    # Empty nonce is harmless (browsers ignore nonce="") but the placeholder
-    # must still be substituted so it never leaks to a real response.
     assert '<script nonce="">' in rendered_default
     assert "__SCRIPT_NONCE__" not in rendered_default
 

@@ -32,8 +32,6 @@ def _description_the_model_sees(tool_name: str) -> str:
     """
     return compose_tool_description(tool_name) or ""
 
-# Инструменты, по которым агент естественно идёт поштучно: отчёт #60 — добор
-# позиций примерно шести тысяч счетов по одному, потому что пакетного способа нет.
 LOOPED_TOOLS = (
     "get_invoice_by_id",
     "get_invoice_documents",

@@ -648,10 +648,6 @@ async def _unreachable_issues(args: argparse.Namespace) -> None:
             ).all()
         )
 
-    # Этап 294: «playbook не написан» и «playbook отвергнут валидацией» — разные
-    # поломки и разная работа. Проблема #11 два дня выглядела здесь так же, как
-    # те, для которых ответ просто не сочинили, хотя её ответ был написан ещё в
-    # июне и погас от переименования инструмента.
     rows = []
     for issue in issues:
         playbook_valid = validate_agent_playbook(issue.agent_playbook_json) is not None
@@ -676,7 +672,6 @@ async def _unreachable_issues(args: argparse.Namespace) -> None:
                 match_rules_valid,
             )
         )
-    # Отвергнутые — вперёд: там ответ уже есть и его надо починить, а не сочинить.
     rows.sort(key=lambda row: (row[2] != "rejected", -row[1], row[0].id))
 
     print("# Known issues the agent never sees")
@@ -698,12 +693,6 @@ async def _unreachable_issues(args: argparse.Namespace) -> None:
             matchable = "unknown related_tool"
         elif not match_rules_valid:
             matchable = "invalid match_rules"
-        # Этап 283.2. Отпечаток проблемы приходит из отчёта, а инжекция считает
-        # свой — из живого исключения, где `error_code` это имя класса, а формы
-        # параметров нет вовсе. Эти два отпечатка не совпадают по построению,
-        # поэтому при отказе инструмента проблему находит только написанное
-        # человеком правило. `matchable=yes` без правил означает «найдётся при
-        # ручном разборе», а не «дойдёт до агента».
         injection = "yes" if issue.match_rules_json else "no"
         if issue.match_rules_json and not match_rules_valid:
             injection = "invalid"
@@ -779,10 +768,6 @@ async def _match_effectiveness(args: argparse.Namespace) -> None:
             row["matchable"] += 1
         if validate_agent_playbook(issue.agent_playbook_json) is not None:
             row["valid_playbook"] += 1
-        # Stage 261: an issue is delivered to the agent when it has a valid
-        # playbook and an active status. Counting the skip only for
-        # `workaround_available` hid the acknowledged ones, which is exactly
-        # where the unwritten answers had been piling up.
         if (
             issue.status in KB_AGENT_STATUSES
             and validate_agent_playbook(issue.agent_playbook_json) is None
@@ -878,10 +863,6 @@ async def _redact(args: argparse.Namespace) -> None:
                 try:
                     result = sanitize_text_with_metadata(before, limit=limit, required=required)
                 except ToolError:
-                    # A required field can sanitize down to nothing once the
-                    # patterns improve — exactly the case this command exists
-                    # for. Report it and leave the row alone rather than
-                    # aborting the whole batch.
                     emptied.append(field)
                     continue
                 redactions.update(result.redactions)

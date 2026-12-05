@@ -41,7 +41,7 @@ def _tool_counter(body: str) -> int:
              and 'method="GET"' in line
              and 'outcome="success"' in line]
     if not lines:
-        return 0  # Other tools may have populated this shared Redis first.
+        return 0
     assert len(lines) == 1
     return int(lines[0].rsplit(" ", 1)[1])
 

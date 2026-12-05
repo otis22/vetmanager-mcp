@@ -18,11 +18,11 @@ async def test_detached_tool_keeps_drain_open_until_execution_finishes():
         started.set()
         await release.wait()
 
-    assert admit_write()  # HTTP request lifetime.
+    assert admit_write()
     task = asyncio.create_task(ExecutionAdmissionMiddleware().on_call_tool(object(), blocked_tool))
     try:
         await asyncio.wait_for(started.wait(), timeout=1)
-        finish_write()  # The transport response ends after client disconnect.
+        finish_write()
         begin_draining()
         assert in_flight_writes() == 1
         assert not wait_for_writes(0)

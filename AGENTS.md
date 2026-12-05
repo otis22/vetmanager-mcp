@@ -147,6 +147,20 @@ bearer-токеном. Нужный выбирается до запуска.
 считается метрикой `vetmanager_rest_unmapped_read_total`. Закрывается отдельным
 этапом по её значению на проде — не «забыто», но и не сделано.
 
+## Комментарии в исходниках
+
+Пояснения размещай в документации или выражай именами и структурой кода.
+В исходниках, тестах и скриптах сохраняй docstrings интерфейсов, строковые
+значения и машинные директивы в форме, принимаемой проверкой.
+
+```bash
+python3 -m pip install --only-binary=:all: --require-hashes -r requirements/source-comments.txt
+python3 scripts/check_source_comments.py
+```
+
+Состав форматов, синтаксис директив и запуск в изолированном окружении описаны
+в [правиле исходников](docs/source-comments.md).
+
 ## Тесты и проверки
 
 - ShellCheck и синтаксис Bash (обязательны перед commit при изменении `scripts/*.sh`): `find scripts/ -name '*.sh' -type f -print0 | xargs -0 docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.9.0 --severity=warning` и `find scripts/ -name '*.sh' -type f -print0 | while IFS= read -r -d '' f; do bash -n "$f"; done`. Первая команда сама скачивает официальный образ при чистой Docker-сессии и фиксирована на версии CI.

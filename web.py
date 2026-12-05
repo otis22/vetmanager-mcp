@@ -60,7 +60,6 @@ from web_security import (
 )
 
 
-# ── Shared helpers ───────────────────────────────────────────────────────────
 
 
 def _generate_csp_nonce() -> str:
@@ -114,8 +113,6 @@ def _apply_security_headers(
     csp = (
         "default-src 'self'; "
         f"{script_src}; "
-        # Note: 'unsafe-inline' required for inline style="" attributes in
-        # landing_page.py/web.py (~41 occurrences). Tracked as TD-55-02.
         "style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data:; "
         "base-uri 'self'; "
@@ -212,7 +209,7 @@ def _plain_text_response(
     return response
 
 
-MAX_FORM_PAYLOAD_BYTES = 100 * 1024  # 100 KB
+MAX_FORM_PAYLOAD_BYTES = 100 * 1024
 
 _OAUTH_BROWSER_ROUTES = frozenset({"/oauth/authorize", "/oauth/authorize/consent"})
 
@@ -389,13 +386,7 @@ async def _load_account_dashboard(
     list[dict[str, str | int]],
 ]:
     async with get_session_factory()() as session:
-        # sync_expired_tokens commits internally when it has work; on return the
-        # session has no pending state, so the subsequent scan_token_expiry_warnings
-        # commit only persists rows it added itself (no phantom-commit coupling).
         await sync_expired_tokens(session, account_id=account_id)
-        # Stage 154: best-effort pre-expiry warnings emitted on each dashboard
-        # open (token_usage_logs row + per-threshold business event counter).
-        # Failures must not block dashboard render.
         try:
             await scan_token_expiry_warnings(session, account_id=account_id)
         except Exception:
@@ -485,8 +476,6 @@ async def _load_account_dashboard(
                 await session.execute(select(OAuthClient).where(OAuthClient.client_id.in_(client_ids)))
             ).scalars().all()
             clients_by_id = {client.client_id: client for client in clients}
-        # Stage 260: the rendered state must agree with polling and with the
-        # runtime — an active grant whose tokens have all died is not access.
         live_oauth_grant_ids = await live_oauth_grant_ids_for_account(
             session, account_id=account.id, now=datetime.now(timezone.utc)
         )
@@ -520,8 +509,6 @@ async def _load_account_dashboard(
                     "is_last_used": False,
                 }
             )
-        # Stage 210 (K-4): nine near-identical ChatGPT rows made "Disconnect" a
-        # guess. Mark the one that actually served the most recent request.
         used_views = [
             (grant.last_used_at, view)
             for grant, view in zip(grants, oauth_grant_view)
@@ -592,9 +579,6 @@ async def _render_account_dashboard_response(
         response = _redirect_response(request, url="/login", status_code=303)
         clear_account_session_cookie(response)
         return response
-    # Stage 258: an empty manual field means the explicit wildcard default.
-    # Do not prefill the browser address: it looks like a chosen restriction
-    # and can turn a normal server-to-server token into a dead token.
     default_ip_mask = ip_mask if ip_mask is not None else ""
     raw_cursor = request.query_params.get("before_feedback_id", "")
     before_feedback_id = (int(raw_cursor) if raw_cursor.isascii()
@@ -643,7 +627,6 @@ async def _render_account_dashboard_response(
     )
 
 
-# ── Route registration orchestrator ─────────────────────────────────────────
 
 
 def register_web_routes(mcp: FastMCP) -> None:

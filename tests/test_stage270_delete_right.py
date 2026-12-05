@@ -30,7 +30,6 @@ from token_scopes import (
 )
 
 DELETING_TOOLS = ("delete_client", "delete_pet")
-# What front desk is meant to do with the same records.
 FRONTDESK_WRITING_TOOLS = ("create_client", "update_client", "create_pet", "update_pet")
 
 
@@ -74,8 +73,6 @@ def test_writing_rights_no_longer_carry_deletion():
     [
         "/rest/api/client/5",
         "/rest/api/pet/5",
-        # An entity no tool deletes today: the second layer must still refuse a
-        # DELETE by default rather than wave it through as an unmapped path.
         "/rest/api/invoice/5",
         "/rest/api/Suppliers/5",
     ],

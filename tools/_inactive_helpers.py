@@ -208,9 +208,6 @@ async def fetch_inactive_clients_page(
 
     filters = [
         _filter_eq("status", "ACTIVE"),
-        # Этап 293. Верхняя граница окна тоже теряла день: клиент, заходивший
-        # в день отсечки, в список не попадал. Здесь границу считает код, а не
-        # человек, поэтому ошибка не видна вовсе.
         _filter_gte("last_visit_date", day_start(cutoff_oldest)),
         _filter_lt("last_visit_date", next_day_start(cutoff_newest)),
     ]
@@ -295,7 +292,6 @@ async def find_pets_at_client_last_visit(
     if not cutoff_start or not cutoff_end:
         return []
 
-    # Step 1: get all alive pets of this client (may exceed the API page size).
     pet_filters = [_filter_eq("owner_id", client_id), _filter_eq("status", "alive")]
     pets: list[dict] = []
     offset = 0
@@ -326,9 +322,6 @@ async def find_pets_at_client_last_visit(
         return []
     pet_by_id = {pet["id"]: pet for pet in pets if pet.get("id") is not None}
 
-    # Step 2: batch-check invoices for ALL pets in a single request using
-    # IN operator on pet_id. Same strict day-bounded window avoids false
-    # positives from later backfilled records.
     invoices = await _fetch_day_batched_entities(
         vc,
         endpoint="/rest/api/invoice",
@@ -360,8 +353,6 @@ async def find_pets_at_client_last_visit(
             "visit_doctor_name": " ".join(str(doctor.get(k) or "") for k in ("last_name", "first_name", "middle_name")).strip() or None,
         })
 
-    # Step 3: fallback to medical cards for pets WITHOUT an invoice match.
-    # Batched with IN operator, same window.
     remaining_ids = [pid for pid in pet_ids if pid not in pets_with_invoice]
     if not remaining_ids:
         return visited

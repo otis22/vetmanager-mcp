@@ -159,9 +159,6 @@ def record_sentry_delivery_accepted(count: int) -> None:
     with _LOCK:
         _SENTRY_DELIVERY_ACCEPTED_TOTAL += count
     _record_shared_counter("sentry_delivery_accepted_total", "", count)
-# Этап 283.1. Знаменатель для «инжекция сработала 0 раз». Без него ноль не
-# читается: это либо «отказов не было», либо «было N и не совпало ни разу».
-# В Sentry такие отказы не летят — они обработаны, — поэтому счёт ведётся здесь.
 _KNOWN_ISSUE_LOOKUPS_TOTAL: DefaultDict[tuple[str, str, str], int] = defaultdict(int)
 _UPSTREAM_REQUESTS_TOTAL: DefaultDict[tuple[str, str], int] = defaultdict(int)
 _UPSTREAM_LATENCY_SECONDS: DefaultDict[tuple[str, str], LatencyAggregate] = defaultdict(
@@ -186,9 +183,6 @@ _BILLING_STATUSES = frozenset({"http_200", "http_4xx", "http_5xx",
                                "read_timeout", "timeout", "tls_verification_failed",
                                "connect_error", "network_error"})
 _TOKEN_PRESET_ISSUED_TOTAL: DefaultDict[str, int] = defaultdict(int)
-# Этап 309. Сколько раз отказ спас запись от плейсхолдера. Метка — только имя
-# инструмента: в аргументе может лежать что угодно, включая персональные
-# данные, поэтому ни значения, ни пути до него в метрике быть не может.
 _PLACEHOLDER_ARGUMENT_REJECTIONS_TOTAL: DefaultDict[str, int] = defaultdict(int)
 _RATE_LIMIT_BACKEND_DEGRADED_TOTAL: DefaultDict[str, int] = defaultdict(int)
 _SANITIZER_FAILURES_TOTAL = 0
@@ -250,10 +244,6 @@ _ACTIVATION_FUNNEL_ACCOUNTS: dict[str, int] = {
 }
 _ACTIVATION_EVENT_ACCOUNTS: DefaultDict[tuple[str, str, str, str], int] = defaultdict(int)
 _FIRST_SESSION_GAUGES: dict[str, int | float | None] = {}
-# Stage 110.2: business events counter. Accumulated in-process since last reset;
-# reset_service_metrics() zeros it. Persistent counts live in the DB
-# (TokenUsageLog + Account); this metric is the hook for Grafana panels without
-# touching the call sites again.
 _BUSINESS_EVENTS_TOTAL: DefaultDict[str, int] = defaultdict(int)
 _DYNAMIC_PATH_SEGMENT_RE = re.compile(
     r"/(?:\d+|[0-9a-fA-F]{8,}(?:-[0-9a-fA-F]{4,})*)(?=/|$)"
@@ -327,12 +317,9 @@ _ALLOWED_BUSINESS_EVENTS = frozenset({
     "web_login_succeeded",
     "bearer_token_issued",
     "bearer_token_revoked",
-    # Stage 197: user copied the issued token / ready-made client config.
     "token_copied",
     "oauth_grant_revoked",
-    # Stage 236: fixed-name signal for local stage-235 filter rejections.
     "filter_property_rejected",
-    # Stage 154: per-threshold expiry warnings (cardinality 3 — safe).
     "token_expiry_warning_1d",
     "token_expiry_warning_7d",
     "token_expiry_warning_14d",
@@ -438,7 +425,6 @@ def record_mcp_transport_response(*, route: str, method: str, status_code: int) 
         return
     normalized_method = method.upper()
     bounded_method = normalized_method if normalized_method in {"GET", "POST", "DELETE"} else "OTHER"
-    # The route comes from the validated MCP_PATH config, never from a request.
     bounded_route = route.replace("|", "%7C") if route.startswith("/") and len(route) <= 128 else "/mcp"
     _record_shared_counter("http_requests_total", f"{bounded_route}|{bounded_method}|{status_code}")
 
@@ -1517,11 +1503,6 @@ def render_prometheus_metrics() -> str:
             f"{_labels_text(operation=operation, code=code)} {count}"
         )
 
-    # Stage 110.2: business events counter for product dashboard.
-    # `_labels_text` escapes backslash + double-quote per Prometheus text
-    # format — safe even if a future caller passes an event_name with
-    # unusual characters. Newline injection is not possible because we
-    # do not include newlines in event_name values ourselves.
     lines.extend(
         [
             "# HELP vetmanager_business_events_total Business lifecycle events.",
@@ -1584,7 +1565,6 @@ def render_prometheus_metrics() -> str:
         if value is not None:
             lines.append(f"{name} {value}")
 
-    # Cache metrics (from request_cache singleton).
     m = REQUEST_CACHE.metrics
     cache_hits = snapshot.get("cache_hits_total", m.hits)
     cache_misses = snapshot.get("cache_misses_total", m.misses)

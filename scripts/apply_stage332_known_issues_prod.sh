@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Supervisor-only production application for Stage 332. Do not run from agents.
-# Run only after Deploy Prod of this commit succeeds.
 
 set -euo pipefail
 export LC_ALL=C

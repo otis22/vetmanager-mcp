@@ -21,7 +21,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-# Allow running as `python scripts/product_metrics_report.py` without PYTHONPATH hacks.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import httpx
@@ -92,11 +91,8 @@ def _to_aware(dt: datetime | None) -> datetime | None:
     return dt.astimezone(timezone.utc)
 
 
-# ── helpers ────────────────────────────────────────────────────────────────
 
 
-# Stage 155: shared helper extracted to privacy_utils so auth/bearer.py can
-# reuse the same masking when writing IP-denied audit payloads.
 from privacy_utils import mask_email as _mask_email  # noqa: E402
 
 
@@ -182,8 +178,6 @@ async def _count_dead_accounts(session, *, now: datetime) -> int:
     if not old_accounts:
         return 0
 
-    # Stage 260: last request is the later of the two records — the journal
-    # covers both channels, the per-token stat covers what predates it.
     rows = await session.execute(
         select(
             Account.id,
@@ -348,9 +342,6 @@ async def _collect_activation_funnel(session, *, now: datetime) -> dict[str, int
             )
         ).scalars().all()
     )
-    # Stage 260: OAuth requests live only in the journal, and an OAuth grant is
-    # usable access just like an issued token — without both, a working account
-    # shows up as "issue a token" and "go make your first request".
     with_recent_usage |= await _journal_accounts_since(session, recent_usage_cutoff)
     usable_tokens |= await accounts_with_live_oauth_access(session, now=now) & account_ids
 
@@ -432,9 +423,6 @@ async def _top_accounts_by_requests(
             func.count(TokenUsageLog.id).label("total"),
         )
         .select_from(Account)
-        # Stage 260: joined on the journal's own account link. Going through
-        # the bearer token dropped OAuth rows, so the ranking of "who makes the
-        # calls" silently omitted whole accounts.
         .join(TokenUsageLog, TokenUsageLog.account_id == Account.id)
         .where(Account.archived_at.is_(None))
         .where(TokenUsageLog.event_type == TOKEN_EVENT_AUTH_SUCCEEDED)
@@ -595,20 +583,10 @@ async def _top_known_issues_by_match_events(
     ]
 
 
-# ── Stage 283.5: delivery rate of the known-issue mechanism ────────────────
-#
-# The DB journal answers "which issues fired"; it cannot answer "out of how
-# many". `known_issue_match_events` has no `kind` column (storage_models.py),
-# so a per-kind numerator is unreachable from SQL. Both halves of the ratio
-# therefore come from one Prometheus answer, over one window, by construction.
 
 PROMETHEUS_DEFAULT_URL = "http://prometheus:9090"
 PROMETHEUS_TIMEOUT_SECONDS = 5.0
 PROMETHEUS_STEP_SECONDS = 3600
-# increase() is computed per original series and only then summed: a restart of
-# one series must not be masked by growth of its neighbour. Prometheus scrapes
-# every 15s, so an hourly step loses no raw sample — increase looks at all of
-# them inside its own window.
 KNOWN_ISSUE_LOOKUPS_QUERY = (
     "sum by (kind, outcome) (increase(vetmanager_known_issue_lookups_total[1h]))"
 )
@@ -619,9 +597,6 @@ def _as_utc(value: datetime) -> datetime:
     """A naive timestamp means UTC here — never the timezone of whoever runs it."""
     if value.tzinfo is None:
         return value.replace(tzinfo=timezone.utc)
-    # Перевод, а не пометка: `now - timedelta(days=30)` в зоне с переводом
-    # часов — арифметика по настенным часам, и окно тихо становится 719 или
-    # 721 часом вместо 720.
     return value.astimezone(timezone.utc)
 
 
@@ -690,19 +665,10 @@ def summarize_known_issue_delivery(
                 value = float(point[1])
             except (TypeError, ValueError):
                 continue
-            # NaN, Inf and negative counts are impossible for increase() of a
-            # counter. Skipping such a point silently would mean computing the
-            # ratio from what is left and passing it off as the truth — so the
-            # whole answer is declared untrustworthy instead.
             if not math.isfinite(at) or not math.isfinite(value) or value < 0:
                 return _no_delivery_data("malformed_response", window_days=window_days)
-            # Точка вне запрошенного окна невозможна для честного ответа, а
-            # `isfinite` пропускает 1e20 — на котором давится datetime и падает
-            # весь отчёт. Люфт в один шаг: край окна округляется.
             if not (window_start - PROMETHEUS_STEP_SECONDS <= at <= now_ts + PROMETHEUS_STEP_SECONDS):
                 return _no_delivery_data("malformed_response", window_days=window_days)
-            # Same (kind, outcome) can arrive as several rows — sum, never
-            # overwrite.
             sums[(str(kind), str(outcome))] += value
             if earliest is None or at < earliest:
                 earliest = at
@@ -712,7 +678,6 @@ def summarize_known_issue_delivery(
 
     window_hours = window_days * 24
     age_hours = int(round((now.timestamp() - earliest) / 3600))
-    # Depth is the truth about the data, capped by the window we asked for.
     effective_depth_hours = max(0, min(window_hours, age_hours))
 
     by_kind: dict[str, dict[str, Any]] = {}
@@ -729,8 +694,6 @@ def summarize_known_issue_delivery(
         rendered[kind] = {
             "deliveries": int(round(deliveries)),
             "lookups": int(round(lookups)),
-            # A zero denominator is not a failure and not a zero rate — it is
-            # an unanswerable question, and says so.
             "delivery_rate": (deliveries / lookups) if lookups else None,
         }
 
@@ -765,8 +728,6 @@ async def collect_known_issue_delivery(
         "end": str(now.timestamp()),
         "step": str(PROMETHEUS_STEP_SECONDS),
     }
-    # Адрес проверяется до похода: с подменённым транспортом httpx схему не
-    # проверяет, и битый адрес молча уехал бы как обычный запрос.
     try:
         url = httpx.URL(f"{base_url}/api/v1/query_range")
     except (httpx.InvalidURL, ValueError):
@@ -783,8 +744,6 @@ async def collect_known_issue_delivery(
     except httpx.HTTPError:
         return _no_delivery_data("connection_error", window_days=window_days)
     except (httpx.InvalidURL, ValueError):
-        # A misconfigured address is the same class of event as a silent
-        # Prometheus: metrics are unavailable, and the report still builds.
         return _no_delivery_data("invalid_url", window_days=window_days)
     if response.status_code != 200:
         return _no_delivery_data(f"http_{response.status_code}", window_days=window_days)
@@ -866,7 +825,6 @@ async def _collect_feedback_metrics(session, *, now: datetime, top_n: int) -> di
     }
 
 
-# ── orchestrator ───────────────────────────────────────────────────────────
 
 
 async def collect_metrics(
@@ -877,7 +835,6 @@ async def collect_metrics(
 ) -> dict[str, Any]:
     """Collect all product-metrics counters in one read-only pass."""
     async with session_factory() as session:
-        # Accounts
         total = await _count_accounts(session)
         archived = await _count_archived_accounts(session)
         new_24h = await _count_accounts(session, since=now - timedelta(hours=24), until=now)
@@ -890,7 +847,6 @@ async def collect_metrics(
         dead_list = await _fetch_dead_account_rows(session, now=now)
         activation_funnel = await _collect_activation_funnel(session, now=now)
 
-        # Tokens
         active = await _count_active_tokens(session, now=now)
         expiring_7d = await _count_tokens_expiring_in(session, now=now, days=7)
         issued_24h = await _count_events(
@@ -908,16 +864,12 @@ async def collect_metrics(
             since=now - timedelta(days=7),
             until=now,
         )
-        # Stage 116.2 (PRD 110 acceptance): auto-expired tokens (detected
-        # by token_cleanup sweep). Separate from auth_failed_expired —
-        # which fires on client retry with a dead token.
         expired_auto_24h = await _count_events(
             session, event_type=TOKEN_EVENT_EXPIRED,
             since=now - timedelta(hours=24),
             until=now,
         )
 
-        # Requests
         succeeded_24h = await _count_events(
             session, event_type=TOKEN_EVENT_AUTH_SUCCEEDED,
             since=now - timedelta(hours=24),
@@ -935,15 +887,11 @@ async def collect_metrics(
         )
         top_accounts = await _top_accounts_by_requests(session, now=now, top_n=top_n)
 
-        # Failures
         fail_24h = await _failure_breakdown(session, since=now - timedelta(hours=24), until=now)
         fail_7d = await _failure_breakdown(session, since=now - timedelta(days=7), until=now)
         fail_30d = await _failure_breakdown(session, since=now - timedelta(days=30), until=now)
         feedback = await _collect_feedback_metrics(session, now=now, top_n=top_n)
 
-    # Stage 283.5: the network call lives outside the DB session on purpose —
-    # a silent Prometheus must not hold a database connection open while it
-    # times out.
     feedback["known_issue_delivery"] = await collect_known_issue_delivery(
         now=now,
         window_days=30,
@@ -986,7 +934,6 @@ async def collect_metrics(
     }
 
 
-# ── formatters ─────────────────────────────────────────────────────────────
 
 
 def format_markdown(m: dict[str, Any], *, now: datetime) -> str:
@@ -1120,8 +1067,6 @@ def format_markdown(m: dict[str, Any], *, now: datetime) -> str:
     delivery = fb.get("known_issue_delivery") or {}
     window_days = delivery.get("window_days", 30)
     if delivery.get("status") != "ok":
-        # Never a 0 — an unreachable Prometheus and a real zero are different
-        # answers, and the report says which one it is.
         out.append(f"_no data: {delivery.get('reason') or 'unknown'}_")
     else:
         depth_hours = delivery.get("effective_depth_hours", 0)
@@ -1173,7 +1118,6 @@ def format_json(m: dict[str, Any], *, now: datetime) -> str:
     )
 
 
-# ── entrypoint ─────────────────────────────────────────────────────────────
 
 
 async def _async_main(args: argparse.Namespace) -> int:
@@ -1196,9 +1140,6 @@ async def _async_main(args: argparse.Namespace) -> int:
 
 def main() -> int:
     p = argparse.ArgumentParser(description="Product metrics report for vetmanager-mcp.")
-    # Stage 116.1: --window-days flag removed — it only affected total_30d
-    # while live/dead/new/failures remained hardcoded, producing silent
-    # mislabel. 30-day window is now fixed across all counters.
     p.add_argument("--format", choices=["markdown", "json"], default="markdown")
     p.add_argument("--top-n", type=int, default=10, help="Top-N accounts by successful requests in the fixed 30-day window.")
     p.add_argument("--now-override", type=str, default=None, help="ISO timestamp for deterministic testing only.")

@@ -27,7 +27,6 @@ def feedback_pepper(monkeypatch):
     monkeypatch.setenv("FEEDBACK_FINGERPRINT_PEPPER", "stage151-test-pepper")
 
 
-# ─── AC #2 + AC #10: model schema, privacy whitelist ────────────────────────
 
 
 def test_ac2_model_has_required_columns_only() -> None:
@@ -67,7 +66,6 @@ def test_ac2_model_has_required_indexes() -> None:
     assert "ix_known_issue_match_events_account_created" in index_names
 
 
-# ─── AC #3 + AC #7: helper non-throwing + commit-contract ─────────────────────
 
 
 @pytest.mark.asyncio
@@ -97,12 +95,10 @@ async def test_ac3_write_helper_stages_row_without_commit(
             bearer_token_id=42,
             source="injection",
         )
-        # Without commit — nothing persisted yet (rolled back on context exit).
     async with session_factory() as session:
         rows_before_commit = (await session.execute(select(KnownIssueMatchEvent))).scalars().all()
     assert rows_before_commit == [], "AC #3: helper must NOT auto-commit; caller-owned"
 
-    # Now caller commits explicitly.
     async with session_factory() as session:
         await feedback.write_known_issue_match_event(
             session,
@@ -152,7 +148,6 @@ async def test_ac3_write_helper_sanitizes_long_tool_name(
     assert len(row.related_tool) <= 128, "AC #3: related_tool must be sanitized to 128 chars"
 
 
-# ─── AC #4: augment_tool_error writes injection event ────────────────────────
 
 
 @pytest.mark.asyncio
@@ -168,7 +163,6 @@ async def test_ac4_augment_tool_error_writes_injection_event_on_match(
     })
     monkeypatch.setattr(feedback, "lookup_known_issue_for_error", AsyncMock(return_value=match))
     monkeypatch.setattr(feedback, "write_auto_feedback_event", AsyncMock(return_value=None))
-    # Need a real KnownIssue row for FK — even though injected event refs id=99 (no FK enforce on SQLite by default).
     async with session_factory() as session:
         session.add(KnownIssue(id=99, status="workaround_available", category="bug", severity="low", title="t"))
         await session.commit()
@@ -227,7 +221,6 @@ async def test_ac7_augment_tool_error_survives_event_write_failure(
     assert isinstance(result, ToolError), "AC #7: middleware must continue despite event write failure"
 
 
-# ─── AC #5: write_auto_feedback_event writes event despite dedup ─────────────
 
 
 @pytest.mark.asyncio
@@ -254,7 +247,6 @@ async def test_ac5_write_auto_feedback_event_writes_event_even_if_report_skipped
 
     credentials = make_runtime_credentials("clinic", "secret", account_id=10, bearer_token_id=20)
 
-    # Fire the same auto-event 3 times — second/third skipped by dedup; events must still persist.
     for _ in range(3):
         await feedback.write_auto_feedback_event(
             credentials=credentials,
@@ -271,7 +263,6 @@ async def test_ac5_write_auto_feedback_event_writes_event_even_if_report_skipped
     assert len(reports) == 1, "AC #5: only first auto-report persists due to dedup window"
 
 
-# ─── AC #6: create_feedback_report writes event atomically with report ───────
 
 
 @pytest.mark.asyncio
@@ -325,7 +316,6 @@ async def test_ac6_create_feedback_report_writes_event_atomic_with_report(
     assert len(reports) == 1
 
 
-# ─── AC #8: match-events-cleanup retention ───────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -365,7 +355,6 @@ async def test_ac8_match_events_cleanup_removes_old_keeps_recent(
     assert rows[0].source == "injection", "AC #8: only old (>90d) row removed"
 
 
-# ─── AC #9: match-events-stats output ────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -407,5 +396,4 @@ async def test_ac9_match_events_stats_outputs_table(
     assert "Issue Two" in out
     assert "injection" in out
     assert "auto" in out
-    # Check that issue1 (5 events) appears before issue2 (2 events) — events DESC ordering.
     assert out.index("Issue One") < out.index("Issue Two")

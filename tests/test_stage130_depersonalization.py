@@ -364,9 +364,6 @@ async def test_mcp_tool_response_is_sanitized_for_depersonalized_token():
     with headers_patch, runtime_patch:
         result = await mcp.call_tool("get_client_by_id", {"client_id": 42})
 
-    # Этап 308: одиночная запись `get_client_by_id` приходит без
-    # ключа-контейнера, и сущность для корня берётся из имени
-    # инструмента. Значение скрыто по-прежнему, но видно, о ком речь.
     assert result.structured_content["data"]["id"] == 42
     assert result.structured_content["data"]["firstName"] == "[client:42:firstName]"
     assert result.structured_content["data"]["phone"] == "[client:42:phone]"
@@ -451,9 +448,6 @@ async def test_depersonalized_get_debtors_redacts_real_phone_fields():
     with headers_patch, runtime_patch:
         result = await mcp.call_tool("get_debtors", {})
 
-    # Этап 308 сделал маску адресной: значение скрыто по-прежнему, но видно,
-    # о ком речь. Идентификатор записи персональными данными не является
-    # (граница приватности от 21.08.2026), поэтому модели раскрыто столько же.
     debtor = result.structured_content["debtors"][0]
     assert debtor["last_name"] == "[client:42:last_name]"
     assert debtor["first_name"] == "[client:42:first_name]"

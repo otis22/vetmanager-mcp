@@ -210,8 +210,6 @@ async def scan_activation_telemetry(
         try:
             first_session_values = await scan_first_session_cohort(session, now=current)
         except Exception as exc:
-            # PostgreSQL leaves the transaction aborted after a failed SELECT;
-            # clear it so the existing funnel can still refresh.
             try:
                 await session.rollback()
             except Exception:
@@ -275,8 +273,6 @@ async def scan_activation_telemetry(
                 )
             ).scalars().all()
         )
-        # Stage 260: an OAuth grant is access too. Without it the funnel drops
-        # every account that never issued a bearer token.
         oauth_access_account_ids = await accounts_with_live_oauth_access(session, now=current)
         active_token_account_ids |= oauth_access_account_ids
         recent_usage_account_ids |= await _accounts_with_requests(
@@ -357,7 +353,6 @@ async def scan_activation_telemetry(
                 )
             ).scalars().all()
         )
-        # Stage 260: the journal is the channel-neutral answer to "did they call".
         first_mcp_request_ids |= await _accounts_with_requests(
             session, account_ids=new_account_ids
         )
@@ -441,10 +436,6 @@ async def scan_activation_telemetry(
     )
     rows = (await session.execute(stmt)).all()
 
-    # Accounts whose only access is OAuth have no bearer row above, so they are
-    # added here with the grant as the age anchor. A grant whose access has
-    # already died is not counted: it would keep raising silence alerts for
-    # somebody who can no longer make a request at all.
     live_oauth_account_ids = await accounts_with_live_oauth_access(session, now=current)
     oauth_rows = (
         await session.execute(
@@ -467,8 +458,6 @@ async def scan_activation_telemetry(
     bearer_account_ids = {int(row.account_id) for row in rows}
     oauth_only_rows = [row for row in oauth_rows if int(row.account_id) not in bearer_account_ids]
 
-    # Only accounts with a live access anchor can emit silence warnings. One
-    # descending index probe per account replaces the full-journal GROUP BY.
     anchored_ids = bearer_account_ids | {int(row.account_id) for row in oauth_only_rows}
     last_request_by_account = {}
     if anchored_ids:
@@ -493,8 +482,6 @@ async def scan_activation_telemetry(
     live_account_ids: set[int] = set()
     shared_backend = shared_metric_counters.get_backend()
     emitted = 0
-    # The fallback anchor keeps its own name per channel: existing alerting
-    # reads `age_anchor`, and "token_created_at" must keep meaning a token.
     anchored_accounts: list[tuple[int, datetime | None, datetime | None, int, str]] = [
         (
             int(row.account_id),
@@ -517,8 +504,6 @@ async def scan_activation_telemetry(
         fallback_anchor,
     ) in anchored_accounts:
         live_account_ids.add(account_id)
-        # The journal covers both channels but only from stage 260 onward;
-        # the token's own marker still answers for everything before it.
         last_request_at = _latest(
             last_request_by_account.get(account_id),
             token_last_used_at,

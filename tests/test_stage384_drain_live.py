@@ -94,7 +94,6 @@ def test_devtr6_held_get_sse_drains_on_sigterm(prepared_web_db, free_tcp_port):
         _, logs = server.communicate(timeout=44)
         elapsed = time.monotonic() - start
         assert ended.wait(1)
-        # Uvicorn re-raises captured SIGTERM after graceful shutdown outside PID 1.
         assert server.returncode in (0, -signal.SIGTERM) and elapsed < 45
         assert "Application shutdown complete." in logs
         assert any(

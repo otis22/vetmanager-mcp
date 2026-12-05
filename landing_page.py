@@ -14,8 +14,6 @@ from oauth_metadata import get_mcp_path, get_site_base_url
 from html import escape
 from first_request_examples import EXAMPLE_DISCLAIMER, FIRST_REQUEST_EXAMPLES
 
-# Default to the production host so existing deployments render correctly.
-# Self-hosted operators override via SITE_BASE_URL env (no trailing slash).
 _DEFAULT_SITE_BASE_URL = "https://vetmanager-mcp.vromanichev.ru"
 
 

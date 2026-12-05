@@ -76,8 +76,6 @@ def test_stage389_two_live_pages(live_server_url):
         first_ids = {p["id"] for p in first["inactive_pets"]}
         second_ids = {p["id"] for p in second["inactive_pets"]}
         assert second_ids and first_ids.isdisjoint(second_ids)
-        # The test contour's next qualifying pet may belong to another owner.
-        # Probe the upstream ID filter independently without exposing records.
         pet_probe = client.post("/mcp", json={
             "jsonrpc": "2.0", "id": 4, "method": "tools/call",
             "params": {"name": "get_pets", "arguments": {

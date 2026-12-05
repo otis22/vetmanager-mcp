@@ -30,10 +30,8 @@ from datetime import date as _date
 REPO_ROOT = Path(__file__).resolve().parent.parent
 REVIEW_DIR = REPO_ROOT / "artifacts" / "review"
 
-# Regex patterns
 DO_NOT_MERGE = re.compile(r"\*\*[Dd]o not merge\*\*", re.IGNORECASE)
 RESOLUTION_HEADER = re.compile(r"^##\s+Resolution\b", re.MULTILINE)
-# Require explicit superseded/resolved header or italic block (not word in prose).
 SUPERSEDED_MARKER = re.compile(
     r"^##\s+(Superseded|Resolved)|_Verdict superseded|Verdict superseded",
     re.MULTILINE | re.IGNORECASE,
@@ -134,7 +132,6 @@ def emit_human(findings: list[dict], resolves_map: dict[str, list[tuple[str, str
         print(f"{emoji} {status:15} {rel}")
         if status == "open":
             open_count += 1
-        # Show resolves
         for key in (str(rel), rel.name):
             if key in resolves_map:
                 for sha, fid in resolves_map[key]:

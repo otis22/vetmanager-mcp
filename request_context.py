@@ -15,10 +15,6 @@ CORRELATION_ID_HEADER = "X-Correlation-ID"
 _REQUEST_ID_STATE_KEY = "_request_id"
 _CORRELATION_ID_STATE_KEY = "_correlation_id"
 
-# Stage 100.2: constrain inbound correlation/request ids to a safe character
-# set and length so an attacker can't smuggle control chars, newlines, or
-# poison logs with another tenant's id. Anything not matching — treat as
-# absent and mint a fresh token_hex(8).
 _ID_VALIDATION_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 
 
@@ -99,8 +95,6 @@ class RequestContextHeaderMiddleware:
             await self.app(scope, receive, send)
             return
 
-        # Идентификаторы кладутся в состояние запроса, поэтому в заголовке и в
-        # журнале оказывается одно и то же значение, а не два похожих.
         context = get_request_context(Request(scope))
 
         async def send_with_ids(message) -> None:

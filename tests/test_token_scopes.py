@@ -52,9 +52,6 @@ def test_deserialize_missing_scopes_preserves_legacy_full_access():
     assert deserialize_token_scopes(None) == list(SUPPORTED_TOKEN_SCOPES)
 
 
-# Stage 270: spelled out instead of derived from SUPPORTED_TOKEN_SCOPES. Derived,
-# it silently became a different list every time a scope was added — and a list
-# that was never actually issued to anyone is not a compatibility guard.
 FULL_ACCESS_BEFORE_REPORT_AI_WRITE = [
     "admissions.read",
     "admissions.write",

@@ -62,7 +62,6 @@ def test_welcome_prompt_live_http_on_devtr6(live_server_url):
         }, 1)
         assert "welcome_first_session" in initialized["instructions"]
         print("INITIALIZE", init_code, json.dumps({"instructions": initialized["instructions"]}, ensure_ascii=False))
-        # Streamable HTTP sessions may be stateful depending on server configuration.
         session_id = init_headers.get("mcp-session-id")
         if session_id:
             client.headers["Mcp-Session-Id"] = session_id

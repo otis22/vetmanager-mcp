@@ -113,7 +113,6 @@ async def _lookup_diagnosis_title(vc: VetmanagerClient, identifier: int, deadlin
         async with asyncio.timeout_at(deadline):
             response = await vc.get(f"/rest/api/Diagnoses/{identifier}", retry=False)
     except Exception:
-        # Enrichment is optional and a failed read must leave the other sections available.
         return None
     data = response.get("data") if isinstance(response, dict) and response.get("success") is not False else None
     diagnosis = data.get("diagnoses") if isinstance(data, dict) else None
@@ -154,7 +153,6 @@ async def _resolve_diagnosis_titles(vc: VetmanagerClient, cards: list[dict], gap
             if title is None:
                 has_unresolved = True
         if depersonalized:
-            # Generic result redaction preserves nomenclature title fields.
             for diagnosis in diagnoses:
                 if title := _diagnosis_title(diagnosis):
                     diagnosis["title"] = sanitize_text(title)
@@ -170,7 +168,6 @@ def _select_period(section: str, rows: list[dict], start: date, end: date,
     for row in rows:
         if section == "hospitalizations":
             first, last = _day(row.get("start_date")), _day(row.get("end_date"))
-            # An unknown boundary leaves the interval unresolved. Preserve it.
             include = (first is None or first <= end) and (last is None or last >= start)
             uncertain = first is None or last is None
         else:
@@ -231,7 +228,6 @@ async def _scan(vc: VetmanagerClient, endpoint: str, key: str, filters: list[dic
             elif total is not None and total != expected:
                 gaps.append(f"{key}:changed_totalCount")
             if card_owners is not None:
-                # Preserve conflicting links before deduplication and projection.
                 for row in rows:
                     if (card_id := _record_id(row.get("id"))) is not None:
                         card_owners.setdefault(card_id, set()).add(_record_id(row.get("patient_id")))
@@ -352,7 +348,6 @@ def _vaccination_owned(row: dict, pet_id: int, patient_card_ids: set[int]) -> bo
 
 def _vaccination_ids(rows: list) -> Counter[int | None]:
     counts = Counter(_record_id(row.get("id")) for row in islice(rows, _VACCINATION_CAP) if isinstance(row, dict))
-    # A row outside the projection can still invalidate a projected duplicate.
     for row in islice(rows, _VACCINATION_CAP, None):
         identifier = _record_id(row.get("id")) if isinstance(row, dict) else None
         if identifier is not None and identifier in counts:

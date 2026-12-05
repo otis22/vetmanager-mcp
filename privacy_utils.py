@@ -20,10 +20,6 @@ from collections.abc import Mapping, Sequence
 from fastmcp.exceptions import ToolError
 
 
-# Stage 276: the report export download path is the whole authorization for
-# that file, so it must not survive into any log. The template and the pattern
-# live here, with the other redaction rules, so the logging and error-tracking
-# layers do not have to import the export machinery to scrub one path.
 REPORT_EXPORT_ROUTE_TEMPLATE = "/report-export/{owner}/{name}"
 _REPORT_EXPORT_PATH_RE = re.compile(r"/report-export/[0-9a-f]{32}/[0-9a-f]{32}\.csv")
 
@@ -56,8 +52,6 @@ def redact_sensitive_output_fields(value, *, _staff_record: bool = False):
                 model_dump(mode="json"), _staff_record=_staff_record,
             )
         except Exception:
-            # Keep an object whose serializer has a non-standard signature or
-            # rejects Python mode; the wrapper must not break its tool result.
             return value
     if isinstance(value, Mapping):
         return {

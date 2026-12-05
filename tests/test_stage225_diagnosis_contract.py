@@ -75,7 +75,6 @@ async def _call(tool: str, args: dict):
         return await mcp.call_tool(tool, args)
 
 
-# ── the shape that reaches the API ──────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -144,7 +143,6 @@ async def test_no_diagnosis_argument_leaves_both_fields_alone():
     assert "diagnos_text" not in body
 
 
-# ── refusals that happen before any request ─────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -203,7 +201,6 @@ async def test_empty_list_refusal_says_erasing_is_not_supported():
     assert "diagnosis_ids" in str(excinfo.value)
 
 
-# ── the old parameter is a trap, not a path ─────────────────────────────────
 
 LEGACY_VALUES = [
     pytest.param("32", id="number-as-text"),
@@ -249,7 +246,6 @@ async def test_empty_legacy_diagnosis_changes_nothing_and_is_not_an_error():
     assert "diagnos" not in body
 
 
-# ── the refusal happens before anything reaches the network ────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -277,7 +273,6 @@ async def test_update_refuses_the_legacy_argument_before_reading_the_card():
     assert not read_route.called
 
 
-# ── the helper refuses what the schema cannot see ──────────────────────────
 
 @pytest.mark.parametrize("ids", [32, "32", {"id": 32}, None if False else (32,)])
 def test_diagnos_field_refuses_anything_that_is_not_a_list(ids):
@@ -306,7 +301,6 @@ def test_diagnos_field_refuses_a_type_that_is_not_an_integer(diagnosis_type):
         _diagnos_field([32], diagnosis_type)
 
 
-# ── the invariant itself ────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock

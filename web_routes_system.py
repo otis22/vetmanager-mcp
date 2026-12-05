@@ -28,13 +28,8 @@ import shared_metric_counters
 from shutdown_state import in_flight_writes, is_draining
 from tools.report_ai import REPORT_AI_QUEUE_OBSERVATION_TTL_SECONDS
 
-# Stage 153 (F15): bounded timeout so /readyz never hangs the orchestrator if
-# the storage probe stalls. Module-level so tests can monkeypatch.
 READINESS_CHECK_TIMEOUT_SECONDS = 3.0
 ACTIVATION_TELEMETRY_SCAN_TIMEOUT_SECONDS = 2.0
-# Stage 153 (F15): module-level slot so tests can monkeypatch the storage probe.
-# `register_system_routes` writes here at registration time; the handler reads
-# from the module at call time (late binding through closure).
 check_storage_readiness = None
 
 
@@ -59,9 +54,6 @@ def register_system_routes(mcp, *, observed_route, html_response, json_response,
 
     @observed_route(mcp, "/", methods=["GET"], include_in_schema=False)
     async def landing_page(request: Request) -> HTMLResponse:
-        # Stage 148: inline <script> in landing requires per-response nonce so
-        # the strict `script-src 'self' 'nonce-...'` CSP allows it. Without
-        # this, prod CSP blocks the script and tab/copy interaction breaks.
         nonce = token_urlsafe(16)
         return html_response(
             request,
@@ -90,8 +82,6 @@ def register_system_routes(mcp, *, observed_route, html_response, json_response,
                  "in_flight_writes": in_flight_writes()},
                 status_code=503,
             )
-        # Read late-bound module attr so tests can monkeypatch the probe.
-        # CancelledError must propagate; only TimeoutError becomes 503.
         probe = globals()["check_storage_readiness"]
         if probe is None:
             raise RuntimeError("readiness_check called before register_system_routes installed the probe")
@@ -120,11 +110,6 @@ def register_system_routes(mcp, *, observed_route, html_response, json_response,
 
     @observed_route(mcp, "/metrics", methods=["GET"], include_in_schema=False)
     async def metrics_export(request: Request) -> PlainTextResponse:
-        # Stage 111.1 (F1 super-review 2026-04-19): gate /metrics behind
-        # optional METRICS_AUTH_TOKEN. When env var is set, require matching
-        # `Authorization: Bearer <token>` header; otherwise 403. When env is
-        # unset, endpoint stays open (backward compat for self-hosted dev).
-        # Production deploys MUST set the token — see README security section.
         expected = (os.environ.get("METRICS_AUTH_TOKEN") or "").strip()
         if expected:
             header = request.headers.get("authorization", "")

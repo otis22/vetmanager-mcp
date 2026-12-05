@@ -86,7 +86,6 @@ def _mocks(*, group_goods: int, group_rows: int, derived_rows: int = 0):
                 total = group_rows
             rows = [dict(_ROW, id=1000 + i, good_id=34) for i in range(min(total, 100))]
             return httpx.Response(200, json={"data": {"goodSaleParam": rows, "totalCount": total}})
-        # Строки одного товара — вариант `good`.
         return httpx.Response(200, json={"data": {"goodSaleParam": [dict(_ROW)], "totalCount": 1}})
 
     respx.get(f"{BASE}/rest/api/goodSaleParam").mock(side_effect=_rows)
@@ -214,7 +213,6 @@ async def test_good_without_a_group_asks_for_nothing(monkeypatch) -> None:
     assert not [r for r in seen if (_clause(r, "good_id") or {}).get("operator", "").upper() == "IN"]
 
 
-# --- Findings внешнего ревью 06.09.2026 ---------------------------------------
 
 
 @pytest.mark.asyncio
@@ -228,7 +226,7 @@ async def test_count_without_a_trustworthy_total_fails_closed() -> None:
     _mocks(group_goods=57, group_rows=114, derived_rows=2)
     respx.get(f"{BASE}/rest/api/goodSaleParam").mock(
         side_effect=lambda request: httpx.Response(
-            200, json={"data": {"goodSaleParam": [dict(_ROW)]}}  # без totalCount
+            200, json={"data": {"goodSaleParam": [dict(_ROW)]}}
         )
     )
 

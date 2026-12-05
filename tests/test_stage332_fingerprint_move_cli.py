@@ -65,7 +65,6 @@ async def test_move_fingerprint_accepts_promote_duplicate_and_is_reversible(
         target = await session.get(KnownIssue, target_id)
         assert (source.error_fingerprint_hash, target.error_fingerprint_hash) == (None, "same-hash")
 
-    # Supervisor retry after a partial run must not fail or create another row.
     await triage._move_fingerprint(move)
 
     await triage._move_fingerprint(SimpleNamespace(

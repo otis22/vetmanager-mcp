@@ -28,7 +28,7 @@ def test_preflight_rejects_new_renamed_and_removed_nodes(monkeypatch, tmp_path, 
     monkeypatch.setattr(gate, "collected_nodes", lambda _: changed)
     with pytest.raises(ValueError, match="inventory"):
         gate.check_inventory(contour)
-    assert json.loads(path.read_text()) == gate.inventory(original)  # read-only
+    assert json.loads(path.read_text()) == gate.inventory(original)
 
 
 @pytest.mark.parametrize("content", [None, "broken", "{}", "[]"])

@@ -39,8 +39,6 @@ async def test_accounts_with_requests_does_not_fetch_the_154k_event_journal(
             domain="stage359-clinic", created_at=now, updated_at=now,
         ))
         await session.flush()
-        # One SQL INSERT ... SELECT avoids 154k ORM objects and makes the old
-        # Python-side de-dup visibly transfer far more rows than accounts.
         await session.execute(text("""
             WITH RECURSIVE seq(n) AS (
                 SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 154086
@@ -52,8 +50,6 @@ async def test_accounts_with_requests_does_not_fetch_the_154k_event_journal(
                "event_at": now.strftime("%Y-%m-%d %H:%M:%S.%f")})
         await session.commit()
 
-        # This is exactly the old transfer shape: the table has production-scale
-        # successful events but only two accounts.
         old_rows = (await session.execute(
             select(TokenUsageLog.account_id).where(
                 TokenUsageLog.event_type == TOKEN_EVENT_AUTH_SUCCEEDED
@@ -76,8 +72,6 @@ async def test_accounts_with_requests_does_not_fetch_the_154k_event_journal(
         finally:
             event.remove(session.bind.sync_engine, "before_cursor_execute", capture)
 
-        # Same rows, legacy set/max semantics and the rewritten scan: one
-        # first request, no activity inside 7d, and both silence thresholds.
         reset_activation_telemetry_state()
         emitted = await scan_activation_telemetry(session, now=now + timedelta(days=8))
         metrics = snapshot_service_metrics()

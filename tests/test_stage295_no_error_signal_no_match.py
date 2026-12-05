@@ -34,8 +34,6 @@ PLAYBOOK_JSON = (
     ' "recommended_tool_sequence": ["get_users"], "safe_to_retry": true}'
 )
 
-# Форма отчёта #62: успешный вызов, данные неверные. Ни статуса, ни кода,
-# ни текста ошибки — только инструмент и форма параметров.
 WRONG_RESULT_INCIDENT = dict(
     related_tool="get_report_ai_job_data",
     params_shape=["job_id"],
@@ -311,15 +309,6 @@ async def test_incident_built_from_an_exception_always_carries_an_error_signal(
     assert match.id == issue_id
 
 
-# --- Внешнее ревью 04.09.2026, два принятых finding'а -----------------------
-#
-# Оба поля, по которым считается «признак ошибки», заполняет сам агент: у
-# `report_problem` это `http_status: int | None` и `error_code: str`. Описание
-# инструмента прямо зовёт сообщать и про успешные вызовы («even when the tool
-# call succeeded but the result does not let you answer the user well»), значит
-# оба поля придут заполненными и у отчёта про неверные данные. Если считать
-# признаком любое значение, запрет обходится и дефект возвращается — с тем же
-# слабым отпечатком, только с добавленной константой.
 
 
 @pytest.mark.asyncio

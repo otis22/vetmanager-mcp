@@ -30,11 +30,8 @@ async def test_denied_write_says_the_capability_exists_and_who_can_grant_it():
         await client.post("/rest/api/report-ai-job/1/save", json={"title": "x"})
 
     message = str(denied.value)
-    # The capability is real — say so, instead of implying a broken call.
     assert "report_ai.write" in message
-    # Name the access that grants it, in the words the account page uses.
     assert "Analytics" in message
-    # And tell the caller what to do, since retrying changes nothing.
     assert "administrator" in message.lower()
     assert denied.value.status_code == 403
 
@@ -44,7 +41,6 @@ async def test_allowed_scope_is_not_touched_by_the_new_message():
     """The explanation must not leak into calls that are permitted."""
     client = _read_only_client()
 
-    # A read is within this token's rights; it must fail on transport, not scope.
     with pytest.raises(Exception) as failure:
         await client.get("/rest/api/report-ai-job/1")
 
@@ -55,12 +51,8 @@ def test_presets_granting_scope_covers_the_edges():
     """The list feeds a user-facing sentence, so its edges must be boring."""
     from tool_access_registry import get_presets_granting_scope
 
-    # Stage 273: several presets grant it — the narrow one first, full access
-    # last, so the sentence offers the smallest key that would work.
     assert get_presets_granting_scope("report_ai.write") == ("Analytics", "Full access")
-    # A scope only full access grants must not name anything else.
     assert get_presets_granting_scope("users.write") == ("Full access",)
-    # An unknown scope yields nothing rather than an odd sentence fragment.
     assert get_presets_granting_scope("not.a.real.scope") == ()
 
 
@@ -104,14 +96,11 @@ def test_the_denial_the_agent_actually_reads_says_what_to_do():
         token_scopes=TOKEN_PRESET_SCOPES[PRESET_READ_ONLY],
     )
 
-    # What is missing and who has it — already there before this stage.
     assert "report_ai.write" in message
     assert "Read only" in message
     assert "Analytics" in message
-    # What to do about it, and that retrying is pointless — the missing half.
     assert "administrator" in message.lower()
     assert "same way" in message or "will not change" in message
-    # And say it once: the old text repeated the same sentence twice.
     assert message.count("is not permitted for this token") == 1
 
 

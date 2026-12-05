@@ -1,12 +1,4 @@
 #!/usr/bin/env bash
-# renew_cert_if_needed.sh — выпуск/обновление TLS-сертификата для MCP-хоста.
-#
-# Использование:
-#   ./scripts/renew_cert_if_needed.sh [domain]
-#
-# Переменные:
-#   CERTBOT_EMAIL   email для Let's Encrypt (опционально)
-#   RENEW_DAYS      порог продления в днях (по умолчанию 30)
 
 set -euo pipefail
 

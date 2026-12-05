@@ -135,17 +135,6 @@ def build_log_formatter(*, log_format: str | None = None) -> logging.Formatter:
 
 _HANDLER_MARKER = "_vm_structured_logging_handler"
 PERSISTENT_LOG_MAX_BYTES = 10 * 1024 * 1024
-# Этап 302. Раньше здесь стоял `PERSISTENT_LOG_MAX_FILES = 14` рядом с дневным
-# лимитом, и оба читались как одно правило «14 файлов = 14 дней». Это верно,
-# только пока файл один в день. Файл режется по размеру, число файлов за сутки
-# ничем не ограничено: 04.09.2026 на бою их вышло пятнадцать, и плоский лимит
-# стёр всё старше одного дня. Обещание «две недели» стало неправдой молча —
-# обнаружилось лишь тогда, когда логи за нужные дни понадобились и их не было.
-#
-# Срок хранения теперь измеряется днями. Диск при этом всё равно ограничен —
-# на боевом хосте его 20 ГБ, и он уже забивался, — поэтому объём назван
-# отдельным бюджетом, а не подменяет собой срок. 2 ГиБ хватает и на две недели
-# обычной нагрузки, и на несколько дней такой, как 04.09.
 PERSISTENT_LOG_RETENTION_DAYS = 14
 PERSISTENT_LOG_MAX_TOTAL_BYTES = 2 * 1024 * 1024 * 1024
 
@@ -159,9 +148,6 @@ class PersistentRotatingFileHandler(logging.Handler):
         self.directory.mkdir(parents=True, exist_ok=True)
         if not self.directory.is_dir():
             raise RuntimeError(f"Persistent log path is not a directory: {directory}")
-        # Every container has PID 1. A fixed probe collides during concurrent
-        # startup (or after a crash), and a shared daily filename interleaves
-        # records from independent handlers without a shared logging lock.
         with tempfile.NamedTemporaryFile(prefix=".write-probe-", dir=self.directory):
             pass
         self._file_tag = secrets.token_hex(16)
@@ -189,7 +175,6 @@ class PersistentRotatingFileHandler(logging.Handler):
         return self.current_path
 
     def _prune(self) -> None:
-        # Срок хранения — по дням.
         files = sorted(self.directory.glob("runtime-????-??-??-*.log"))
         oldest_day = (
             datetime.now(timezone.utc)
@@ -199,22 +184,15 @@ class PersistentRotatingFileHandler(logging.Handler):
             file_day = datetime.strptime(path.name[8:18], "%Y-%m-%d").date()
             if file_day < oldest_day:
                 path.unlink(missing_ok=True)
-        # Бюджет объёма — отдельно и явно: он защищает диск, а не сокращает срок
-        # хранения втихую. Срезаются самые старые файлы, пока объём не уложится.
         file_stats = []
         for path in self.directory.glob("runtime-????-??-??-*.log"):
             try:
                 stat = path.stat()
-            except FileNotFoundError:  # Another slot may prune concurrently.
+            except FileNotFoundError:
                 continue
             file_stats.append((path, stat.st_size, stat.st_mtime_ns))
-        # Random slot tags are not chronological; keep the most recently
-        # active files within each UTC day when the shared byte budget fills.
         file_stats.sort(key=lambda item: (item[0].name[8:18], item[2]))
         total = sum(size for _path, size, _mtime in file_stats)
-        # Читается из глобали модуля, а не из значения, захваченного при
-        # импорте: бюджет должен быть управляемым снаружи — и в тесте, и если
-        # его когда-нибудь вынесут в переменную окружения.
         budget = globals()["PERSISTENT_LOG_MAX_TOTAL_BYTES"]
         for path, size, _mtime in file_stats:
             if total <= budget:
@@ -224,8 +202,6 @@ class PersistentRotatingFileHandler(logging.Handler):
 
     def emit(self, record: logging.LogRecord) -> None:
         try:
-            # The lock covers selection, append, and pruning across containers.
-            # Otherwise one slot can unlink a file while another writes it.
             with (self.directory / ".runtime-log.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 try:
@@ -285,11 +261,6 @@ def configure_logging() -> None:
     level = (os.environ.get("LOG_LEVEL") or "INFO").strip().upper()
     root.setLevel(level)
 
-    # Stage 278: `httpx` logs every request line at INFO, address included.
-    # The export download goes to a public CDN link that serves the raw,
-    # uncleaned file to anyone holding it — and production runs at INFO with a
-    # persistent log on disk. Our own instrumentation already records endpoint,
-    # method, status and duration, so nothing is lost by silencing the library.
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
     access_logger = logging.getLogger("uvicorn.access")

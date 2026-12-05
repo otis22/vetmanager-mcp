@@ -24,11 +24,8 @@ from tools.crud_helpers import crud_list, crud_get_by_id, crud_create, crud_upda
 from validators import LimitParam, PositiveReferenceIdParam
 from vetmanager_client import VetmanagerClient, allow_pet_status_internal_read
 
-# How far `get_inactive_pets` is allowed to walk the lapsed-client window.
-# Module level so a test can shrink the walk instead of mocking two thousand
-# clients to see what the tool says when it runs out of budget.
 CLIENT_PAGE_SIZE = 100
-MAX_CLIENT_PAGES = 20  # safety cap: 20 * 100 = 2000 clients scanned
+MAX_CLIENT_PAGES = 20
 
 
 def _pet_row(payload: dict) -> dict:
@@ -585,9 +582,6 @@ def register(mcp: FastMCP) -> None:
                     raise ToolInputError("inactive client page is empty before reported totalCount")
                 break
 
-            # Process only the next same-day group. The helper fully
-            # resolves that group so a cursor can resume inside one owner;
-            # other days are not fetched after the one-pet probe succeeds.
             group_start = 0
             while group_start < len(clients):
                 group_day = str(clients[group_start].get("last_visit_date") or "").split(" ")[0]
@@ -691,8 +685,6 @@ def register(mcp: FastMCP) -> None:
                 else:
                     pet["doctor_resolution"] = "not_found"
 
-        # The schedule returns the final display value for a doctor in every
-        # access mode. Keep this list consistent even for personal-data tokens.
         for pet in result_pets:
             doctor_id = _positive_owner_id(pet.get("doctor_id"))
             pet["doctor_name"] = (

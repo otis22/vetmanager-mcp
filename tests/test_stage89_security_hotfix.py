@@ -20,7 +20,6 @@ from error_tracking import _sanitize_event
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-# ── Sentry sanitizer ────────────────────────────────────────────────────────
 
 
 def test_sanitizer_redacts_vm_user_token_header():
@@ -80,7 +79,6 @@ def test_sanitizer_redacts_extra_context():
     event = {"extra": {"bearer_token": "t", "domain": "vetmanager.cloud"}}
     _sanitize_event(event, None)
     assert event["extra"]["bearer_token"] == "[Filtered]"
-    # "domain" is not inherently sensitive, not matched by any pattern.
     assert event["extra"]["domain"] == "vetmanager.cloud"
 
 
@@ -115,7 +113,6 @@ def test_sanitizer_does_not_redact_api_version_headers():
     assert event["request"]["headers"]["etag"] == "W/\"abc\""
 
 
-# ── Deploy defaults ─────────────────────────────────────────────────────────
 
 
 def test_deploy_scripts_no_longer_default_to_legacy_simplecloud_domain():
@@ -135,17 +132,14 @@ def test_deploy_scripts_no_longer_default_to_legacy_simplecloud_domain():
         )
 
 
-# ── SITE_BASE_URL in landing + web_html ─────────────────────────────────────
 
 
 def test_landing_page_honors_site_base_url_env(monkeypatch):
     monkeypatch.setenv("SITE_BASE_URL", "https://my-clinic.example.org")
-    # Re-import to pick up new env — landing_page resolves at call time
     from landing_page import render_landing_page
 
     html = render_landing_page()
     assert "https://my-clinic.example.org/" in html or "my-clinic.example.org/mcp" in html
-    # Default prod URL should not leak into self-hosted rendering.
     assert "vetmanager-mcp.vromanichev.ru" not in html
 
 
@@ -154,7 +148,6 @@ def test_landing_page_default_url_when_env_unset(monkeypatch):
     from landing_page import render_landing_page
 
     html = render_landing_page()
-    # Prod default keeps rendering correctly.
     assert "https://vetmanager-mcp.vromanichev.ru/" in html
 
 

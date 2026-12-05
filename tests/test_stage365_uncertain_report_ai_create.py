@@ -194,11 +194,6 @@ async def test_caller_chosen_correlation_is_not_exposed(monkeypatch, caplog, res
         if record.getMessage() in {"VM upstream timeout", "VM upstream network error"}:
             assert record.correlation_id == correlation
         elif explicitly_tagged:
-            # Тег, выставленный самим кодом, обязан быть сгенерированным UUID,
-            # а не значением из контекста. Записи, где correlation_id добирает
-            # фильтр из контекста (фоновые варнинги вроде "Known issue lookup
-            # failed"), в проде получают серверный UUID — утечки нет, а под
-            # monkeypatch они дают ложный красный.
             assert record.correlation_id != caller_value
 
 

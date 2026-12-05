@@ -11,7 +11,6 @@ class PromptMetricsMiddleware(Middleware):
 
     async def on_list_prompts(self, context, call_next):
         result = await call_next(context)
-        # A prompt may occur only once per successful catalogue response.
         try:
             for name in {prompt.name for prompt in result}:
                 record_prompt_request(method="list", prompt=name, allowed_names=self.allowed_names)

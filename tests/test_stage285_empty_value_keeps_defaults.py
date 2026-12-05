@@ -32,9 +32,6 @@ from tests.test_stage285_runtime_env_reaches_container import runtime_env_names
 
 ROOT = Path(__file__).resolve().parents[1]
 _EMPTY_DEFAULT = re.compile(r"^\s*-\s*([A-Z0-9_]+)=\$\{[A-Z0-9_]+:-\}\s*$", re.M)
-# A contact address is display-only: an unset value intentionally becomes an
-# empty string and env_email() treats it as absent.  Numeric/runtime defaults
-# must still use the bare compose pass-through guarded below.
 _INTENTIONALLY_EMPTY_RUNTIME_VALUES = {"FEEDBACK_CONTACT_EMAIL"}
 
 

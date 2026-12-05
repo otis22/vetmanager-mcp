@@ -96,9 +96,6 @@ async def issue_service_bearer_token(
     await commit_token_usage_log(session, audit_event)
     await session.refresh(token)
     if effective_ip_mask == WILDCARD_IP_MASK:
-        # Stage 155: operator-visible signal that an unrestricted token was
-        # issued (web UX requires explicit confirm checkbox; this log makes
-        # the event traceable in centralized logs without parsing the audit DB).
         RUNTIME_LOGGER.warning(
             "token_created_with_wildcard_ip",
             extra={

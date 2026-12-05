@@ -7,9 +7,6 @@ from secret_manager import decrypt_secret_payload
 
 
 ROOT = Path(__file__).resolve().parents[1]
-# Generated with secret_manager.encrypt_secret_payload in the accepted stage 492
-# candidate image (image ID sha256:7887ef41cb942e2acc44844248cf97010c32a4a94096b8a297d72f9c10c7851b).
-# Payload and key are synthetic; this exercises the stored-credentials format.
 OLD_TOKEN = (
     "gAAAAABrA2uqo-iG3u2cxsSA2t6OHG8_mmyyHh4ZtzGbPi95-GHAGdgwiulTaLGY0V"
     "kfSsAPzY1GKSyjjOL0wnJe2VGqBIXDikvGpKZWoO1BcpzrEWQdC_zUK6U88ksnT"

@@ -31,8 +31,6 @@ def upgrade() -> None:
         batch_op.add_column(sa.Column("account_id", sa.Integer(), nullable=True))
         batch_op.add_column(sa.Column("oauth_access_token_id", sa.Integer(), nullable=True))
 
-    # Every existing row is a bearer row, so the account is reachable through
-    # the token. Done before the constraint so no row is left ambiguous.
     op.execute(
         "UPDATE token_usage_logs SET account_id = ("
         "SELECT account_id FROM service_bearer_tokens "
@@ -40,10 +38,6 @@ def upgrade() -> None:
         "WHERE account_id IS NULL"
     )
 
-    # A row without an account falls out of every aggregate silently, so the
-    # column is NOT NULL rather than merely expected to be filled. If the
-    # backfill could not resolve one, stop here instead of shipping a schema
-    # whose contract is already violated.
     orphaned = op.get_bind().execute(
         sa.text("SELECT count(*) FROM token_usage_logs WHERE account_id IS NULL")
     ).scalar_one()
@@ -80,9 +74,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # OAuth rows exist only in the columns being dropped; `bearer_token_id`
-    # cannot become NOT NULL while they are there, so the downgrade discards
-    # them. This is a real loss of data and is reported, not hidden.
     connection = op.get_bind()
     discarded = connection.execute(
         sa.text("SELECT count(*) FROM token_usage_logs WHERE bearer_token_id IS NULL")

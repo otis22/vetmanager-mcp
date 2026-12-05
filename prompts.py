@@ -217,14 +217,11 @@ def register_prompts(mcp: FastMCP) -> None:
             date: Start date in YYYY-MM-DD format.
             days_ahead: How many days to look ahead (default 2).
         """
-        # Stage 102.3: compute end_date in Python so weaker LLMs don't botch
-        # month/year rollover arithmetic. Pass final ISO strings to the tool.
         try:
             start = _date.fromisoformat(date)
             end_date = (start + timedelta(days=max(0, days_ahead))).isoformat()
             start_iso = start.isoformat()
         except (ValueError, TypeError):
-            # Invalid date: fall back to literal so LLM can surface the error.
             start_iso = date
             end_date = date
         return [Message(
@@ -468,8 +465,6 @@ def register_prompts(mcp: FastMCP) -> None:
         Args:
             days_without_visit: Number of days without a visit.
         """
-        # Ceiling division so that days=365 → 13 months (≥365d window).
-        # Floor would give 12 months (~360d) and under-filter the threshold.
         months_min = max(1, (days_without_visit + 29) // 30)
         return [Message(
             _bearer_runtime_prefix()

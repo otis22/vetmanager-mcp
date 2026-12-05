@@ -33,7 +33,6 @@ from tests.runtime_factories import make_runtime_credentials
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-# ─── F1: production deploy does not evaluate .env as shell ─────────────────
 
 
 @pytest.mark.parametrize("script_name", ["deploy_server.sh", "backup_daily_cron.sh", "rollback_db.sh"])
@@ -56,7 +55,6 @@ def test_f1_stage385_secret_check_does_not_evaluate_other_env_lines(tmp_path: Pa
     assert not canary.exists()
 
 
-# ─── F4/F5: atomic report_count via UPDATE ────────────────────────────────────
 
 
 @pytest.fixture
@@ -167,7 +165,6 @@ async def test_f5_write_auto_feedback_event_increments_known_issue_via_sql_updat
         tool_name="get_payments",
         exc=ToolError("HTTP 500 date filter failed"),
     )
-    # Bypass dedup window for second invocation by manually deleting auto-report.
     async with session_factory() as session:
         for row in (await session.execute(select(AgentFeedbackReport))).scalars().all():
             await session.delete(row)
@@ -255,7 +252,6 @@ async def test_f4_concurrent_create_feedback_report_no_lost_update_postgres_only
         await engine.dispose()
 
 
-# ─── F13: collection-aware contains_any / contains_all ───────────────────────
 
 
 def _rules_payload(op: str, expected_value):
@@ -336,7 +332,6 @@ def test_f13_contains_any_str_legacy_substring_path_preserved() -> None:
     assert feedback.match_rules(rules, incident) is True
 
 
-# ─── F14: build_error_fingerprint_hash with http_status=0 ────────────────────
 
 
 def test_f14_http_status_zero_produces_fingerprint(monkeypatch) -> None:
@@ -353,7 +348,6 @@ def test_f14_empty_incident_still_returns_none(monkeypatch) -> None:
     assert feedback.build_error_fingerprint_hash(incident) is None
 
 
-# ─── F15: /readyz wraps storage check in asyncio.wait_for ─────────────────────
 
 
 @pytest.mark.asyncio
@@ -394,8 +388,6 @@ async def test_f15_readyz_propagates_cancelled_error(monkeypatch) -> None:
 
     monkeypatch.setattr(web_routes_system, "check_storage_readiness", cancelled_readiness)
 
-    # Build app and call the registered route handler directly to observe propagation
-    # rather than wrapping through ASGI which converts cancellations into 500s.
     app = mcp.http_app(path="/mcp", transport="streamable-http")
     readyz_route = next(
         (route for route in app.routes if getattr(route, "path", None) == "/readyz"),
@@ -427,7 +419,6 @@ async def test_f15_readyz_propagates_cancelled_error(monkeypatch) -> None:
         await readyz_route.endpoint(request)
 
 
-# ─── F23: deploy-prod.yml deploy step has timeout-minutes ────────────────────
 
 
 def test_f23_deploy_prod_yml_deploy_step_has_timeout_minutes() -> None:

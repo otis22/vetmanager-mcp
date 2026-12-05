@@ -304,9 +304,6 @@ SEED_ISSUES: tuple[SeedIssue, ...] = (
         public_summary="Legacy Report AI goods preview may fail when the generated query references good.id.",
         workaround="If PREVIEW_FAILED still explicitly mentions good.id, retry with an intent asking for product code/article/title instead of standalone good.id.",
     ),
-    # --- Этап 305: правила из настоящих падений, а не из жалоб ---------------
-    # Приоритеты заданы явно: кандидат выбирается первым по `priority`, поэтому
-    # специфичные правила стоят раньше общего правила про контракт поля.
     SeedIssue(
         slug="write-needs-clinic",
         title="[seed:write-needs-clinic] Write refused because no clinic is selected",
@@ -335,8 +332,6 @@ SEED_ISSUES: tuple[SeedIssue, ...] = (
         severity="medium",
         priority=74,
         related_tool=None,
-        # Этап 332 применил эти файлы на production. Seed читает их же,
-        # чтобы повторное применение не откатывало более новую конфигурацию.
         match_rules=_stage332_config("ki45-match-rules.json"),
         agent_playbook=_stage332_config("ki45-playbook.json"),
         public_summary="Some Vetmanager reports are not available through REST export.",
@@ -349,14 +344,6 @@ SEED_ISSUES: tuple[SeedIssue, ...] = (
         severity="medium",
         priority=72,
         related_tool="save_report_ai_job_as_report",
-        # Достижимо с этапа 307: отказ типизирован как ошибка вызывающего, и
-        # раньше вместе с обвинением терялся и playbook.
-        #
-        # Два условия, и оба нужны. `INVALID_TRANSITION` — один код на четыре
-        # разные ситуации (`tools/report_ai.py:682`): инструмент отсекает
-        # чужие, статус — свои же. Тот же `save_report_ai_job_as_report`
-        # отказывает и из `queued`, где подтверждать нечего и надо ждать.
-        # Найдено двумя прогонами ревью дифа этапа 307.
         match_rules={
             "version": 1,
             "all": [

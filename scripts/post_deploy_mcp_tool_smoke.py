@@ -73,8 +73,6 @@ def _request(
             request_id=_correlation_id(response.headers),
         )
     correlation = _correlation_id(response.headers)
-    # Разбор тела — тоже отказ шага, а не безымянная ошибка: промежуточный
-    # прокси умеет отдать HTML с `content-type: application/json`.
     try:
         if response.headers.get("content-type", "").startswith("text/event-stream"):
             payload = next(
@@ -218,9 +216,6 @@ def main() -> int:
                 _require_staff_filter_catalogue(tools, tools_headers)
                 call, call_headers = _request(client, "tools/call", {"name": "get_users", "arguments": {"limit": 1}}, 3, STEP_TOOLS_CALL)
                 if call.get("isError"):
-                    # Текст ошибки инструмента не печатается: в нём могут быть
-                    # данные клиники. Идентификатор запроса ведёт к полной
-                    # причине в журнале прода, где её читать безопасно.
                     raise SmokeFailure(
                         STEP_TOOLS_CALL, "tool_error", request_id=_correlation_id(call_headers)
                     )
@@ -231,7 +226,6 @@ def main() -> int:
             print("MCP read-only smoke passed; staff and invoice catalogues verified.")
             return 0
         except SmokeFailure as exc:
-            # Повторяем только то, что бывает временным сразу после выката.
             if exc.reason == "http_status" and exc.status in {502, 503, 504} and attempt < 10:
                 time.sleep(3)
                 continue
@@ -247,7 +241,6 @@ def main() -> int:
                 return 1
             time.sleep(3)
         except ValueError:
-            # Сюда попадает только разбор вне `_request`; у него шага нет.
             print(
                 "MCP tool smoke failed: step=response reason=unparsable status=- request_id=-",
                 file=sys.stderr,

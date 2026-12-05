@@ -45,9 +45,6 @@ async def fetch(client_id: int) -> dict:
         sort=[{"property": "admission_date", "direction": "DESC"}],
         filters=common_filters,
     )
-    # Stage 96.2: `status="active"` was a phantom enum value — admission.status
-    # has no such literal. Use IN-filter with the canonical active-status
-    # tuple so next_admission returns real upcoming visits instead of None.
     today = await clinic_local_today(None, relative=True)
     next_admission_params = build_list_query_params(
         limit=1,

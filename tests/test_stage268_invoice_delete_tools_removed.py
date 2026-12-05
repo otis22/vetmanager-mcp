@@ -19,8 +19,6 @@ from tool_access_registry import TOKEN_PRESET_CHOICES, TOOL_REQUIRED_SCOPES, too
 from tool_descriptions import TOOL_ENTITY_MAP
 
 REMOVED_TOOLS = ("delete_invoice", "delete_invoice_document")
-# The argument each tool used to take, so that a returned tool fails this file
-# on the refusal it gives — not on an argument it does not recognise.
 REMOVED_TOOL_ARGUMENTS = {
     "delete_invoice": {"invoice_id": 10},
     "delete_invoice_document": {"doc_id": 20},

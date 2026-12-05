@@ -106,7 +106,6 @@ def describe_fd(fd):
     elif stat.S_ISFIFO(info.st_mode):
         kind = 'pipe'
     else:
-        # Inspect only a fixed kernel label; never store the symlink target.
         try:
             target = os.readlink(f'/proc/self/fd/{fd}')
         except OSError:
@@ -143,8 +142,6 @@ class ResourceOracle:
         return f'resource-{hashlib.sha256(self.node.encode()).hexdigest()[:16]}.json'
 
     def finish(self, connections, transports=(), evidence_path=None):
-        # Force finalizers before pytest advances to the next node. Warnings-as-errors
-        # and pytest's unraisable collector remain active; this is detection only.
         gc.collect()
         after = _fd_map(self.fd_reader())
         extra = [dict(row) for fd, row in sorted(after.items())
@@ -164,8 +161,6 @@ class ResourceOracle:
                       'before_count': len(self.before), 'after_count': len(after),
                       'extra': extra, 'live_transport_ids': live_transports}
             write_diagnostic(evidence_path, report)
-        # fd/transport inventory is diagnostic: session fixtures and event loops
-        # can legitimately outlive a node. Ownership and warnings are the gate.
         errors = ownership_errors(self.node)
         if errors:
             raise AssertionError(f'{self.node}: {errors}')

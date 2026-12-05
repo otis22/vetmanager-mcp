@@ -13,18 +13,14 @@ import email.utils
 import math
 import random
 
-# Retries for idempotent reads (GET). POST/PUT/DELETE do not retry on 5xx/429
-# to preserve idempotency (VM API has no idempotency keys).
 MAX_RETRIES_READ = 3
 MAX_RETRIES_WRITE = 0
 
-# Statuses worth retrying for GET. 401/403/404/400 are not transient.
 RETRY_STATUS_CODES = frozenset({429, 502, 503, 504})
 
 BACKOFF_BASE_SECONDS = 0.2
 BACKOFF_MAX_SECONDS = 5.0
 
-# Hard cap on Retry-After to prevent DoS via `Retry-After: 1e9`.
 RETRY_AFTER_MAX_SECONDS = 300.0
 
 

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Retry the known public ECR base-image pull limit, never a failed test/build step.
 set -euo pipefail
 
 if [ "$#" -lt 2 ] || [ "$1" != docker ] || [ "$2" != build ]; then
@@ -20,8 +19,6 @@ for attempt in 1 2 3; do
   fi
   cat "$log_file"
 
-  # BuildKit prints its terminal failure as an ERROR line. Earlier ECR errors
-  # must not justify retrying a later Dockerfile failure in the same build.
   final_error="$(grep -E '^ERROR: failed to (build|solve):' "$log_file" | tail -n 1 || true)"
   if [[ "$final_error" != *'public.ecr.aws/docker/library/python:3.12-slim'* ]] ||
      [[ "$final_error" != *'toomanyrequests: Data limit exceeded'* ]] ||

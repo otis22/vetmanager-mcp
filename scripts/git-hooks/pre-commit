@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Blocks new PHP implementation markers in added staged lines (stage 232.2).
 
 set -euo pipefail
 
@@ -32,7 +31,6 @@ marker_patterns=(
     '-[[:space:]]*>[[:space:]]*doRest'
 )
 
-# Preserve the existing API contract lint for staged tool payload changes.
 if ! staged_python=$(git diff --cached --name-only --diff-filter=ACMR -- 'tools/*.py' 'prompts.py'); then
     echo "ERROR: could not list staged Python files for API-contract lint." >&2
     exit 1

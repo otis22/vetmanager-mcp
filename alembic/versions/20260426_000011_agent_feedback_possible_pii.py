@@ -17,8 +17,6 @@ def upgrade() -> None:
         "agent_feedback_reports",
         sa.Column("possible_pii", sa.Boolean(), server_default=sa.false(), nullable=False),
     )
-    # Existing model/user reports were saved before Stage 150 contextual redaction,
-    # so mark them for operator spot-check. Auto-events store fixed strings only.
     op.execute("UPDATE agent_feedback_reports SET possible_pii = true WHERE source != 'auto'")
     with op.batch_alter_table("agent_feedback_reports") as batch:
         batch.alter_column(

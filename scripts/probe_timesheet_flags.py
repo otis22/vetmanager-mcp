@@ -125,8 +125,6 @@ def main() -> int:
                 failures.append("a night shift came back without the flag")
 
             if night_id:
-                # The edit that matters: the stand keeps both flags happily,
-                # so nothing but our own payload puts the old one out.
                 switch = _shift_time_fields(DAY_BEGIN, DAY_END, True, None)
                 _show(
                     "switch night row to all_day",
@@ -138,8 +136,6 @@ def main() -> int:
                 if str(after.get("all_day")) != "1":
                     failures.append("turning on all_day did not take")
 
-            # Refusals happen before the network. Their point is that no row
-            # like this reaches the clinic at all.
             for label, args in (
                 ("both flags", (NIGHT_BEGIN, NIGHT_END, True, True)),
                 ("night inside one day", (DAY_BEGIN, DAY_END, None, True)),

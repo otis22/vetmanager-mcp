@@ -16,7 +16,6 @@ from vm_transport.breaker import (
 )
 
 
-# ── 112.1: breaker opened log ──────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -26,7 +25,6 @@ async def test_breaker_opens_emits_structured_warning_at_threshold(caplog):
     caplog.set_level(logging.WARNING, logger="vetmanager.runtime")
 
     domain = "test-threshold.example.com"
-    # N-1 failures must not trip the log (breaker still CLOSED).
     for _ in range(BREAKER_FAILURE_THRESHOLD - 1):
         await breaker_record_failure(domain)
 
@@ -38,7 +36,6 @@ async def test_breaker_opens_emits_structured_warning_at_threshold(caplog):
         "breaker_opened fired before threshold reached"
     )
 
-    # N-th failure triggers CLOSED → OPEN.
     await breaker_record_failure(domain)
 
     opened = [
@@ -64,8 +61,6 @@ async def test_breaker_halfopen_probe_fail_reopens_with_log(caplog):
 
     domain = "test-halfopen.example.com"
     await force_breaker_open(domain, cooldown_elapsed=True)
-    # Manually flip to HALF_OPEN with probe_in_flight — simulate what
-    # check_breaker_allows does on first call after cooldown.
     from vm_transport.breaker import get_breaker
     breaker = await get_breaker(domain)
     async with breaker.lock:

@@ -137,7 +137,6 @@ async def test_unreachable_command_names_the_issues_agents_never_see(
     await triage_cli._unreachable_issues(SimpleNamespace())
     output = capsys.readouterr().out
 
-    # Match whole rows: an id and a report count look the same inside "| n |".
     listed_ids = [
         int(line.split("|")[1].strip())
         for line in output.splitlines()
@@ -147,13 +146,11 @@ async def test_unreachable_command_names_the_issues_agents_never_see(
     assert answered_id not in listed_ids, "an issue with a playbook is reachable"
     assert closed_id not in listed_ids, "a fixed issue needs no workaround"
 
-    # The report is about how many people already hit it, so the count matters.
     silent_row = next(line for line in output.splitlines() if line.startswith(f"| {silent_id} |"))
     assert silent_row.split("|")[5].strip() == "2"
     assert "update_medical_card" in silent_row
     assert "total=1" in output
 
-    # Aggregate-only, like every other triage report: no raw report text.
     assert "Raw summary" not in output
     assert "Raw details" not in output
 
@@ -171,7 +168,6 @@ def test_runbook_only_shows_commands_the_cli_actually_accepts():
     runbook = Path(__file__).resolve().parents[1] / "artifacts" / "feedback-triage-runbook.md"
 
     text = runbook.read_text(encoding="utf-8")
-    # A wrapped command is legal documentation — join continuations first.
     text = re.sub(r"\\\n\s*", " ", text)
     parser = triage_cli._build_parser()
     known_commands = set(parser._subparsers._group_actions[0].choices)
@@ -183,15 +179,10 @@ def test_runbook_only_shows_commands_the_cli_actually_accepts():
     ]
     assert commands, "the runbook must show how to run the triage tool"
 
-    # Prose names commands in backticks too, and the first version of this
-    # runbook got every one of those wrong while the fenced block was fine.
     inline = [
         fragment
         for fragment in re.findall(r"`([a-z][a-z-]*(?: [^`]*)?)`", text)
         if fragment.split()[0] in known_commands
-        # A bare `mark` is a reference to the command, not an invocation, and
-        # a placeholder like `link <known_issue_id>` describes the shape —
-        # argparse can check neither. Only real invocations are parsed.
         and " " in fragment
         and "<" not in fragment
     ]

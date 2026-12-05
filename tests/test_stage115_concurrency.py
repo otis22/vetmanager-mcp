@@ -33,7 +33,6 @@ def _bearer_patch():
     )
 
 
-# ── 115.1: breaker under true concurrency ──────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -48,7 +47,6 @@ async def test_breaker_opens_under_concurrent_failures_without_amplification(mon
     upstream incident. Fix = one failure per logical call. This test
     exercises REAL asyncio.gather concurrency instead of sequential mocks.
     """
-    # Zero backoff so retries exhaust quickly under concurrency.
     async def _no_sleep(_):
         return None
     monkeypatch.setattr("vetmanager_client.asyncio.sleep", _no_sleep)
@@ -63,9 +61,6 @@ async def test_breaker_opens_under_concurrent_failures_without_amplification(mon
     )
 
     headers_patch, runtime_patch = _bearer_patch()
-    # Barrier ensures all N coroutines reach client.request() together so
-    # admission races happen at the upstream boundary, not at task-start
-    # scheduling. Addresses Codex finding on non-synchronized start.
     start_barrier = asyncio.Event()
     with headers_patch, runtime_patch:
         async def _one_call():
@@ -76,7 +71,6 @@ async def test_breaker_opens_under_concurrent_failures_without_amplification(mon
                 pass
 
         tasks = [asyncio.create_task(_one_call()) for _ in range(N_CONCURRENT)]
-        # Yield so every task enters barrier.wait() before we release.
         await asyncio.sleep(0)
         start_barrier.set()
         await asyncio.gather(*tasks)
@@ -85,16 +79,10 @@ async def test_breaker_opens_under_concurrent_failures_without_amplification(mon
     assert state is not None, "breaker registry must have domain after concurrent calls"
 
     threshold = breaker_failure_threshold()
-    # Amplification = record_failure called max_retries × N_CONCURRENT times.
-    # Stage 105 fix = one failure per logical call = N_CONCURRENT at worst.
-    # Allow buffer for probes slipping through the half-open admission race.
     assert state["consecutive_failures"] <= N_CONCURRENT + 2, (
         f"Amplification regression: concurrent_failures={state['consecutive_failures']} "
         f"expected <= N_CONCURRENT+2={N_CONCURRENT + 2} (threshold={threshold})"
     )
-    # Breaker MUST be OPEN after threshold crossed under sustained failure
-    # flood. "half_open" would mean cooldown elapsed mid-test which can't
-    # happen given test duration < BREAKER_COOLDOWN_SECONDS (30s default).
     assert state["state"] == "open", (
         f"breaker should be OPEN after sustained concurrent failures, got {state}"
     )
@@ -103,7 +91,6 @@ async def test_breaker_opens_under_concurrent_failures_without_amplification(mon
     await reset_shared_http_client()
 
 
-# ── 115.2: shared pool singleton under concurrency ─────────────────────────
 
 
 @pytest.mark.asyncio

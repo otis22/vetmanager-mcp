@@ -23,8 +23,6 @@ from vm_datetime import day_start, next_day_start
 from vetmanager_client import VetmanagerClient
 
 
-# Hard cap on phase-1 ClientPhone fetch. If more rows exist we refuse the
-# search rather than silently return a truncated set of clients.
 _PHONE_SEARCH_MAX_ROWS = 100
 _NAME_SEARCH_MAX_UNIQUE_TOKENS = 4
 _NAME_SEARCH_CONCURRENCY = 4
@@ -95,7 +93,6 @@ async def _resolve_client_ids_by_phone(phone_digits: str) -> list[int]:
         ids = await _search_client_phones(primary)
         if ids:
             return ids
-        # Fallback: try the full normalized digits for non-10-digit plans.
         if phone_digits != primary:
             return await _search_client_phones(phone_digits)
         return ids
@@ -340,28 +337,12 @@ def register(mcp: FastMCP) -> None:
                     "phone filter requires at least 4 digits; shorter values "
                     "would match too many clients. Provide more of the number."
                 )
-            # Phase 1: search normalized phone index.
-            #
-            # Vetmanager stores phones with formatting in client.cell_phone/
-            # home_phone/work_phone and maintains a parallel `clients_phones`
-            # table with a digits-only `clean_phone` column, exposed via the
-            # /rest/api/ClientPhone (case-sensitive) list endpoint.
-            #
-            # Country-code handling: `clean_phone` in the DB usually stores
-            # local numbers without a country code (e.g. "9184140259"), but
-            # LLMs often pass full international forms ("+7 918...", "8 918...").
-            # We try the trailing 10 digits FIRST (covers the common 10-digit
-            # national numbering plan used in RU/US/CA/etc), and if that
-            # returns nothing, fall back to the full normalized digits. This
-            # costs one extra round-trip only on genuinely unmatched inputs
-            # and handles non-10-digit numbering plans (e.g. UK +44).
             client_ids = await _resolve_client_ids_by_phone(phone_digits)
             if not client_ids:
                 return {
                     "success": True,
                     "data": {"client": [], "totalCount": 0},
                 }
-            # Phase 2: batch-fetch clients by id IN [...].
             combined_filters.append(_filter_in("id", client_ids))
         if email:
             combined_filters.append(_filter_like("email", email))
@@ -382,9 +363,6 @@ def register(mcp: FastMCP) -> None:
                     "/rest/api/client",
                     limit=100,
                     offset=0,
-                    # Name search merges several upstream requests and sorts
-                    # locally afterwards; its legacy local-only keys (for
-                    # example external_id) must not enter the upstream guard.
                     sort=None,
                     filters=combined_filters + [_filter_like(field_name, f"%{token}%")],
                     allowed_filter_properties=FILTER_FIELDS_BY_ENTITY["client"],
@@ -491,8 +469,6 @@ def register(mcp: FastMCP) -> None:
             _filter_eq("status", "ACTIVE"),
             _filter_lt("balance", "0"),
         ]
-        # Этап 293. `client.last_visit_date` — timestamp: голая дата в верхней
-        # границе отбрасывала должника, заходившего в этот день днём.
         if resolved_last_visit_from:
             combined_filters.append(
                 _filter_gte("last_visit_date", day_start(resolved_last_visit_from))

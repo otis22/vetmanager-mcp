@@ -36,8 +36,6 @@ async def _isolated_db(sqlite_session_factory_builder, tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "get_session_factory", lambda: factory)
 
 CLIENT_ID = "vm_oc_stage287_narrow"
-# Клиент заявил при регистрации только чтение клиентов — как те 13 на бою,
-# которые ничего лишнего себе не выписали.
 DECLARED = "clients.read offline_access"
 
 
@@ -135,7 +133,6 @@ def test_the_refusal_text_is_gone_with_the_refusal() -> None:
     assert not hasattr(oauth_service, "describe_disallowed_scopes")
 
 
-# --- 287.5 — экран согласия -------------------------------------------------
 
 
 def _page() -> str:
@@ -192,7 +189,6 @@ def test_consent_page_says_the_request_does_not_affect_the_grant() -> None:
     assert "технического запроса" not in page
 
 
-# --- Findings внешнего ревью 06.09.2026 --------------------------------------
 
 
 @pytest.mark.asyncio

@@ -33,9 +33,6 @@ from validators import (
 from clinic_timezone import clinic_local_today
 from vetmanager_client import VetmanagerClient, VetmanagerError
 
-# The correct Vetmanager REST endpoint for medical cards is /rest/api/MedicalCards
-# (capital M and C, plural). The response key is "medicalCards" (camelCase).
-# The old lowercase /rest/api/medicalcard returns 404 on all known installations.
 _MC_ENDPOINT = "/rest/api/MedicalCards"
 _MC_KEY = "medicalCards"
 _CLIENT_PETS_PAGE_SIZE = 100
@@ -56,13 +53,6 @@ _CardIdInput = Annotated[int, BeforeValidator(_card_id_input)]
 
 _DIAGNOSES_TYPE_ERROR = "Cannot assign int to property Entity\\MedicalCard\\Diagnoses::$diagnoses of type array"
 
-# The card's diagnosis field holds references, not text: a JSON array string of
-# {"id": <diagnosis id>, "type": <diagnosis type>}. Ids come from get_diagnoses;
-# types come from the clinic combo manual "diagnos_types" — verified on devtr6
-# 2026-09-01: 1 final (the catalogue default), 2 preliminary, 3 differential,
-# 4 probable. A value that decodes to a bare integer answers HTTP 500 upstream
-# and is not saved; free text is accepted and stored verbatim, which silently
-# turns the reference into a string that points at nothing.
 _DIAGNOSIS_TYPES = (1, 2, 3, 4)
 _DEFAULT_DIAGNOSIS_TYPE = 1
 _DIAGNOSIS_CATALOGUE_HINT = (
@@ -122,9 +112,6 @@ def _diagnosis_fields(
     """
     _refuse_legacy_diagnosis(diagnosis)
     if diagnosis_text and on_create:
-        # Verified on devtr6 2026-09-01: the create endpoint answers 201 and
-        # drops this field, while update stores it. Refusing beats writing a
-        # note the clinic will never see.
         raise ToolInputError(
             "'diagnosis_text' is not saved when the card is created: Vetmanager"
             " accepts the request and drops the field. Create the card first,"
@@ -188,7 +175,6 @@ def register(mcp: FastMCP) -> None:
         validate_sort_properties(sort, FILTER_FIELDS_BY_ENTITY["medicalCards"])
         validate_filter_properties(filter, FILTER_FIELDS_BY_ENTITY["medicalCards"])
         vc = VetmanagerClient()
-        # patient_id filter is required — pet_id param alone is ignored by the API
         extra_filters: list = []
         if filter:
             extra_filters = filter if isinstance(filter, list) else []
@@ -366,9 +352,6 @@ def register(mcp: FastMCP) -> None:
         validate_sort_properties(sort, FILTER_FIELDS_BY_ENTITY["medicalCards"])
         vc = VetmanagerClient()
 
-        # Step 1: get all pets of the client.
-        # Pet entity FK to client is `owner_id` (migrated stage 77.4;
-        # legacy `client_id` filter returns empty silently).
         pets: list[dict] = []
         pets_total = 0
         pets_truncated = False
@@ -410,12 +393,10 @@ def register(mcp: FastMCP) -> None:
                 "message": "No pets found for this client.",
             }
 
-        # Step 2: fetch medical cards for ALL pets in a single IN-batched call.
         pet_ids = [pet.get("id") for pet in pets if pet.get("id")]
         pet_by_id = {pet.get("id"): pet for pet in pets if pet.get("id")}
 
         if not pet_ids:
-            # Pets returned without usable ids — treat as no medical cards.
             return {
                 "success": True,
                 "client_id": client_id,
@@ -461,8 +442,6 @@ def register(mcp: FastMCP) -> None:
             medical_cards_has_more = offset + len(all_cards) < medical_cards_total
         for card in all_cards:
             pid = card.get("patient_id")
-            # VM API can return patient_id as int or as digit-string
-            # depending on endpoint; normalize for dict lookup.
             int_pid = int(pid) if isinstance(pid, str) and pid.isdigit() else pid
             pet = pet_by_id.get(pid) or pet_by_id.get(int_pid)
             if pet:

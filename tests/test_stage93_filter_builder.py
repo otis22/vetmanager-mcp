@@ -22,7 +22,6 @@ from filters import (
 )
 
 
-# ── Individual helpers ──────────────────────────────────────────────────────
 
 
 def test_eq_produces_canonical_dict():
@@ -71,7 +70,6 @@ def test_like_operator():
     }
 
 
-# ── as_dict_list ────────────────────────────────────────────────────────────
 
 
 def test_as_dict_list_handles_filter_objects():
@@ -110,7 +108,6 @@ def test_as_dict_list_rejects_garbage_items():
         as_dict_list(["not a filter"])  # type: ignore[list-item]
 
 
-# ── Integration with build_list_query_params ────────────────────────────────
 
 
 def test_build_list_query_params_accepts_filter_objects():
@@ -118,7 +115,6 @@ def test_build_list_query_params_accepts_filter_objects():
         limit=20, offset=0,
         filters=[eq("status", "ACTIVE"), in_("id", [1, 2])],
     )
-    # Filter JSON string — parse and verify structure
     filter_json = params["filter"]
     parsed = json.loads(filter_json)
     assert parsed == [
@@ -145,7 +141,6 @@ def test_build_list_query_params_empty_filter_list_omits_param():
     assert "filter" not in params
 
 
-# ── Frozen dataclass invariants ─────────────────────────────────────────────
 
 
 def test_filter_is_immutable():

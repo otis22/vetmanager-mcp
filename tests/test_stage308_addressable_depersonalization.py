@@ -33,7 +33,6 @@ def _s(payload):
     return sanitize_tool_result(payload)
 
 
-# --- 308.0: словарь ошибается в обе стороны --------------------------------
 
 
 def test_a_doctors_full_name_no_longer_leaves_the_building() -> None:
@@ -116,7 +115,6 @@ def test_a_pets_nickname_stays_untouched(  ) -> None:
     assert out["data"]["pets"][0]["alias"] == "Барсик"
 
 
-# --- 308.1: маска становится адресной ---------------------------------------
 
 
 def test_two_debtors_are_no_longer_the_same_string() -> None:
@@ -200,7 +198,6 @@ def test_an_aggregator_does_not_confuse_its_sections() -> None:
     assert out["last_admissions"][0]["doctor_name"] == "[user:5:doctor_name]"
 
 
-# --- формат: плейсхолдер разбирают регексом, значит он обязан быть строгим ---
 
 
 def test_every_placeholder_has_the_documented_shape() -> None:
@@ -243,7 +240,6 @@ def test_report_rows_do_not_become_addressable() -> None:
     assert out["Владелец"] == REDACTED_NAME
 
 
-# --- найдено ревью дифа -----------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -292,7 +288,6 @@ def test_the_placeholder_keeps_the_key_the_application_actually_sees() -> None:
     assert out["cell_phone"] == "[client:123:cell_phone]"
 
 
-# --- 308.2: плейсхолдер — значение, а не ссылка -----------------------------
 
 
 def test_the_server_explains_that_a_placeholder_is_already_the_value() -> None:
@@ -311,7 +306,6 @@ def test_the_server_explains_that_a_placeholder_is_already_the_value() -> None:
         assert promise in instructions, promise
 
 
-# --- 308.3: обещание в интерфейсе -------------------------------------------
 
 
 def test_the_privacy_note_no_longer_promises_more_than_the_server_does() -> None:
@@ -328,7 +322,6 @@ def test_the_privacy_note_no_longer_promises_more_than_the_server_does() -> None
     assert "плейсхолдер" in REPORT_PRIVACY_NOTE.lower()
 
 
-# --- найдено вторым прогоном ревью дифа -------------------------------------
 
 
 def test_a_report_column_with_a_familiar_name_is_not_cleaned_weaker() -> None:

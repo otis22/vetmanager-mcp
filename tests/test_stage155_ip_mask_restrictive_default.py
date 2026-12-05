@@ -16,7 +16,6 @@ from sqlalchemy import text
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
-# ─── AC #2: model — get_allowed_ip_mask removed, allowed_ip_mask non-optional ─
 
 
 def test_ac2_model_drops_get_allowed_ip_mask_method() -> None:
@@ -32,7 +31,6 @@ def test_ac2_model_allowed_ip_mask_not_nullable() -> None:
     assert col.nullable is False, "AC #2: allowed_ip_mask must be NOT NULL"
 
 
-# ─── AC #5: grep across project — no `get_allowed_ip_mask` left ──────────────
 
 
 def test_ac5_grep_no_get_allowed_ip_mask_in_project() -> None:
@@ -52,7 +50,6 @@ def test_ac5_grep_no_get_allowed_ip_mask_in_project() -> None:
         ],
         capture_output=True, text=True,
     )
-    # grep returns 1 when no matches — that is success here.
     matches = [
         line for line in result.stdout.splitlines()
         if "/__pycache__/" not in line
@@ -62,7 +59,6 @@ def test_ac5_grep_no_get_allowed_ip_mask_in_project() -> None:
     )
 
 
-# ─── AC #1: migration round-trip + backfill ──────────────────────────────────
 
 
 def test_ac1_migration_round_trip_backfills_null_to_wildcard(tmp_path: Path) -> None:
@@ -81,8 +77,6 @@ def test_ac1_migration_round_trip_backfills_null_to_wildcard(tmp_path: Path) -> 
         storage.normalize_database_url_for_migrations(db_url),
     )
 
-    # Walk to the revision BEFORE the new Stage 155 migration so we can
-    # insert a NULL-mask row first (mirrors prod state).
     command.upgrade(config, "20260502_000012")
 
     engine = create_engine(config.get_main_option("sqlalchemy.url"))
@@ -98,7 +92,6 @@ def test_ac1_migration_round_trip_backfills_null_to_wildcard(tmp_path: Path) -> 
         ))
         conn.commit()
 
-    # Run the new migration.
     command.upgrade(config, "head")
 
     with engine.connect() as conn:
@@ -107,7 +100,6 @@ def test_ac1_migration_round_trip_backfills_null_to_wildcard(tmp_path: Path) -> 
         )).fetchall()
     assert rows == [("legacy", "*.*.*.*")], "AC #1: NULL backfilled to wildcard"
 
-    # NOT NULL is enforced — try inserting another NULL.
     with engine.connect() as conn:
         with pytest.raises(Exception):
             conn.execute(text(
@@ -118,7 +110,6 @@ def test_ac1_migration_round_trip_backfills_null_to_wildcard(tmp_path: Path) -> 
             conn.commit()
 
 
-# ─── AC #3, AC #4: service layer ─────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -205,7 +196,6 @@ async def test_ac4_specific_ip_mask_persisted_unchanged(
     assert token.allowed_ip_mask == "192.168.1.42"
 
 
-# ─── AC #7: privacy_utils shared module ──────────────────────────────────────
 
 
 def test_privacy_utils_mask_email_basic() -> None:
@@ -245,7 +235,6 @@ def test_product_metrics_report_uses_shared_mask_email() -> None:
     assert "mask_email" in text_content
 
 
-# ─── AC #7: ip_denied audit log payload ──────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -254,7 +243,7 @@ async def test_ac7_ip_denied_audit_log_payload_privacy_safe(
 ) -> None:
     """The audit row written when IP is denied carries masked email, last segment, and expected mask only."""
     import auth.bearer as bearer
-    from auth.bearer import TOKEN_EVENT_AUTH_FAILED_IP_DENIED  # may need expose
+    from auth.bearer import TOKEN_EVENT_AUTH_FAILED_IP_DENIED
     from storage_models import Account, ServiceBearerToken, TokenUsageLog
     from sqlalchemy import select
 
@@ -271,7 +260,6 @@ async def test_ac7_ip_denied_audit_log_payload_privacy_safe(
         session.add(token)
         await session.commit()
 
-    # Hit the helper directly to avoid wiring the full request stack.
     from auth_audit import add_token_usage_log
     async with session_factory() as session:
         async with session.begin():
@@ -292,16 +280,13 @@ async def test_ac7_ip_denied_audit_log_payload_privacy_safe(
         )).scalars().all()
     assert len(rows) == 1
     payload = json.loads(rows[0].details_json)
-    # Privacy: no full email, no full client IP
     assert "leaky@example.com" not in rows[0].details_json
     assert "203.0.113.42" not in rows[0].details_json
-    # Required keys
     assert payload.get("account_email_masked") == "le***@ex***.com"
     assert payload.get("client_ip_last_segment") == "42"
     assert payload.get("expected_mask") == "10.0.0.0"
 
 
-# ─── AC #8: wildcard create emits structured warning ────────────────────────
 
 
 @pytest.mark.asyncio
@@ -361,17 +346,14 @@ async def test_ac8_specific_ip_mask_does_not_emit_wildcard_warning(
     assert relevant == [], "AC #8: specific mask must NOT emit wildcard warning"
 
 
-# ─── AC #9: operator runbook exists ──────────────────────────────────────────
 
 
 def test_ac9_operator_runbook_exists_and_lacks_secrets() -> None:
     runbook = REPO_ROOT / "artifacts" / "runbook-operator-ip-mask.md"
     assert runbook.exists(), "AC #9: operator runbook must be created"
     text = runbook.read_text(encoding="utf-8")
-    # Must mention key SQL recipes
     assert "allowed_ip_mask" in text
     assert "service_bearer_tokens" in text
     assert "token_auth_failed_ip_denied" in text
-    # Must NOT mention secrets
     assert "FEEDBACK_FINGERPRINT_PEPPER" not in text
     assert "STORAGE_ENCRYPTION_KEY" not in text

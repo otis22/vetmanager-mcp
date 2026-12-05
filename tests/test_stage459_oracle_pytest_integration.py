@@ -36,8 +36,6 @@ def test_second_node():
     assert True
 ''')
     junit = tmp_path / 'out.xml'
-    # The nested suite tests oracle attribution, not subprocess coverage.
-    # Inheriting pytest-cov's child tracing can outlive its 30s deadline.
     env = {key: value for key, value in os.environ.items() if not key.startswith('COV_CORE_')}
     env['REAL_JUNIT_DIR'] = str(tmp_path)
     env['PYTHONPATH'] = str(Path(__file__).resolve().parents[1])

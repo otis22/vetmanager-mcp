@@ -47,7 +47,6 @@ def bearer_runtime_patch():
     )
 
 
-# ── _parse_retry_after ──────────────────────────────────────────────────────
 
 
 def test_parse_retry_after_seconds_form():
@@ -105,15 +104,11 @@ def test_parse_retry_after_http_date_form(monkeypatch):
         def now(cls, tz=None):
             return fixed_now if tz is None else fixed_now.astimezone(tz)
 
-    # _parse_retry_after imports datetime locally inside the function.
-    # Patch via sys.modules trick: replace the module-level `datetime` class
-    # the function will see by monkeypatching datetime.datetime globally.
     monkeypatch.setattr(dt, "datetime", _FrozenDatetime)
     parsed = _vm._parse_retry_after(header)
     assert parsed == pytest.approx(60.0, abs=0.01)
 
 
-# ── _backoff_seconds ────────────────────────────────────────────────────────
 
 
 def test_backoff_respects_retry_after_when_larger():
@@ -123,19 +118,16 @@ def test_backoff_respects_retry_after_when_larger():
 def test_backoff_exponential_without_retry_after(monkeypatch):
     """Stage 101.3: eliminate jitter via monkeypatch and assert strict
     exponential growth instead of the previous vacuous inequality."""
-    # Stage 103d: backoff math moved to vm_transport.retry; patch it there.
     monkeypatch.setattr("vm_transport.retry.random.uniform", lambda a, b: 0.0)
     d0 = _backoff_seconds(0)
     d1 = _backoff_seconds(1)
     d2 = _backoff_seconds(2)
-    # Deterministic: 0.2 * 2^attempt = 0.2, 0.4, 0.8.
     assert d0 == pytest.approx(0.2, abs=1e-9)
     assert d1 == pytest.approx(0.4, abs=1e-9)
     assert d2 == pytest.approx(0.8, abs=1e-9)
     assert d0 < d1 < d2
 
 
-# ── Shared http client ──────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -151,7 +143,6 @@ async def test_shared_http_client_is_reused_across_requests():
     with headers_patch, runtime_patch:
         vc = VetmanagerClient()
         await vc.get("/rest/api/client/1")
-        # Stage 99.4: per-loop dict — same loop → same instance.
         assert len(vm_client_module._shared_http_clients) == 1
         client_first = next(iter(vm_client_module._shared_http_clients.values()))
         await vc.get("/rest/api/client/1")
@@ -162,7 +153,6 @@ async def test_shared_http_client_is_reused_across_requests():
     assert not client_first.is_closed
 
 
-# ── Retry on 5xx (GET) ──────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -229,7 +219,6 @@ async def test_get_gives_up_after_max_retries(monkeypatch):
             await VetmanagerClient().get("/rest/api/client", params={"limit": 1})
 
 
-# ── Non-idempotent POST does NOT retry on 5xx ───────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -250,7 +239,6 @@ async def test_post_does_not_retry_on_500():
     )
 
 
-# ── Circuit breaker ─────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -276,7 +264,6 @@ async def test_circuit_breaker_opens_after_consecutive_failures(monkeypatch):
             except Exception:
                 pass
 
-        # Next call must be rejected by the breaker BEFORE hitting upstream.
         calls_before_fast_fail = post_route.call_count
         with pytest.raises(VetmanagerUpstreamUnavailable):
             await VetmanagerClient().post("/rest/api/client", json={"x": 1})
@@ -296,8 +283,6 @@ async def test_circuit_breaker_resets_after_cooldown_and_success(monkeypatch):
         return None
     monkeypatch.setattr("vetmanager_client.asyncio.sleep", _no_sleep)
 
-    # Failing route first, then succeeding route (same path).
-    # Use a mutable counter for the route behaviour.
     state = {"phase": "fail"}
 
     def _side_effect(request):
@@ -309,30 +294,25 @@ async def test_circuit_breaker_resets_after_cooldown_and_success(monkeypatch):
 
     headers_patch, runtime_patch = bearer_runtime_patch()
     with headers_patch, runtime_patch:
-        # Trip the breaker.
         for _ in range(_BREAKER_FAILURE_THRESHOLD):
             try:
                 await VetmanagerClient().post("/rest/api/client", json={"x": 1})
             except Exception:
                 pass
 
-        # Stage 109.3: age the breaker past the cooldown via public helper.
         from vetmanager_client import force_breaker_open, get_breaker_state
         await force_breaker_open(DOMAIN, cooldown_elapsed=True)
 
         state["phase"] = "ok"
-        # Probe goes through (half-open admits one request).
         result = await VetmanagerClient().post("/rest/api/client", json={"x": 1})
         assert result["data"]["ok"] is True
 
-        # Breaker must be closed now.
         snap = get_breaker_state(DOMAIN)
         assert snap is not None and snap["state"] == "closed", (
             f"expected closed after successful probe, got {snap}"
         )
 
 
-# ── Timeout config ──────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -347,21 +327,17 @@ async def test_circuit_breaker_half_open_admits_only_one_probe():
     from vetmanager_client import force_breaker_open, get_breaker_state
 
     await reset_breakers()
-    # Force OPEN with elapsed cooldown so next check flips to HALF_OPEN.
     await force_breaker_open(DOMAIN, cooldown_elapsed=True)
 
-    # First check: admits probe, sets probe_in_flight=True.
     await vm_client_module._check_breaker_allows(DOMAIN)
     snap = get_breaker_state(DOMAIN)
     assert snap is not None
     assert snap["state"] == "half_open"
     assert snap["probe_in_flight"] is True
 
-    # Second concurrent check must be rejected — probe in flight.
     with pytest.raises(VetmanagerUpstreamUnavailable):
         await vm_client_module._check_breaker_allows(DOMAIN)
 
-    # Probe finishes successfully → closed, flag clears.
     await vm_client_module._breaker_record_success(DOMAIN)
     snap = get_breaker_state(DOMAIN)
     assert snap is not None

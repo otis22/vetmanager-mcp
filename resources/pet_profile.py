@@ -99,8 +99,6 @@ def _diagnosis_references(raw: object) -> tuple[list[dict], list[object], bool]:
             seen.add(pair)
             references.append({"id": pair[0], "type": kind})
     if items and not references:
-        # Upstream also stores legacy arrays like [32] and [{"id": 32}].
-        # Keep their previous unresolved signal until their shape is known.
         return [], [raw], False
     return references, [ref["id"] for ref in references], True
 
@@ -191,13 +189,9 @@ def _compact_invoice_line(line: dict) -> dict:
     line.pop("document", None)
     line.pop("good", None)
     line.pop("goodSaleParam", None)
-    # Пустое поле не добавляется: `good_title: null` в ответе — это шум, из
-    # которого агент не узнаёт ничего, кроме того, что мы что-то не нашли.
     if good.get("title"):
         line["good_title"] = good["title"]
     if sale_param.get("price_formation"):
-        # Этап 298 показал, что цена позиции может быть выведена из наценки, а не
-        # задана: для разбора счёта это существенно, а стоит одно поле.
         line["price_formation"] = sale_param.get("price_formation")
     return line
 
@@ -223,10 +217,6 @@ async def fetch(pet_id: int) -> dict:
     )
     pet_data = pet_payloads[0].get("data", {}).get("pet", {})
     if pet_errors:
-        # The preliminary lookup is deliberately sequential: a transport or
-        # breaker failure must stay retryable, but must not fan out into cards,
-        # invoices or dictionaries. Only a successful empty pet envelope is
-        # authoritative evidence for not-found.
         return {
             "pet": {},
             "owner": {},
@@ -251,7 +241,6 @@ async def fetch(pet_id: int) -> dict:
         }
     if not isinstance(pet_data, dict) or not pet_data.get("id"):
         raise NotFoundError(f"Pet {pet_id} not found")
-    # Владелец есть отдельным разделом верхнего уровня — вложенная копия лишняя.
     pet_data.pop("owner", None)
 
     medical_cards_params = build_list_query_params(
@@ -470,10 +459,6 @@ async def fetch(pet_id: int) -> dict:
         "last_vaccination_date": last_vaccination_date,
         "next_vaccination_date": next_vaccination_date,
     }
-    # Этап 224.3. Сказать, чего в ответе нет и как это взять. Молчаливое
-    # отсутствие агент читает как «данных нет» — тот же класс, что этапы 296
-    # и 301, где неверная или недостающая подсказка стоила неполного ответа
-    # человеку.
     more_details: list[dict] = []
     if result["medical_cards_truncated"]:
         more_details.append({

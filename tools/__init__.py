@@ -39,27 +39,14 @@ from tool_access_registry import (
 )
 from tools.medical_card_attachments import add_card_attachments
 
-# Этап 306: до этой правки обёртка ловила только `ToolError`, и механизм
-# известных проблем видел 0.2% отказов. Инструменты в массе бросают
-# `VetmanagerError` и наследников; в `ToolError` их превращал FastMCP уровнем
-# выше, уже после обёртки, — поэтому в Sentry всё выглядело как `ToolError`.
 REPORTABLE_UPSTREAM_ERRORS = (
     VetmanagerError,
     FilterPropertyValidationError,
     SortPropertyValidationError,
 )
-# Отказы, которые не являются дефектом продукта: приглашать сообщить о них как
-# о баге значит учить агента заводить баги на нормальную работу системы.
-# `NotFoundError` — 404 от десятков `get_*_by_id`, то есть устаревший
-# идентификатор. `AuthError` — отказ доступа. `RateLimitError` — наш
-# собственный ограничитель частоты, апстрим его не бросает вовсе, и вместе с
-# подписью он потерял бы `retry_after_seconds`.
 NOT_A_DEFECT_ERRORS = (AuthError, NotFoundError, RateLimitError)
 
 
-# Stage 275: what a report returns is shaped by generated SQL, so its columns
-# cannot be recognised by name. These tools get value-level cleaning on top;
-# ordinary tools must not, or predictable fields start losing real data.
 REPORT_TOOLS = frozenset({
     "create_report_ai_job",
     "confirm_report_ai_job_candidate",
@@ -144,9 +131,6 @@ async def _with_known_issue_hint(
     (этап 306). Держится одной функцией намеренно — пока это были два
     одинаковых блока рядом, любая правка одного молча расходилась со вторым.
     """
-    # Параметр передаётся только когда он есть: путь собственного `ToolError`
-    # вызывает `augment_tool_error` ровно так же, как до этапа 306, и подмены
-    # этой функции в тестах не обязаны знать про новый аргумент.
     extra = {"incident_source": incident_source} if incident_source is not None else {}
     if not blame_product:
         extra["blame_product"] = False
@@ -167,11 +151,6 @@ def _reject_placeholder_arguments(tool_name: str, args: tuple, kwargs: dict) -> 
     и один и тот же аргумент не может то отклоняться, то портить данные.
     """
     if tool_name in BASELINE_ALLOWED_TOOLS:
-        # `report_problem` и помощник промпта ничего не пишут в базу клиники и
-        # наверх не ходят. Больше того, отчёт о проблеме — единственное место,
-        # где плейсхолдер уместен: этап 299 закрепил, что в отчёте он признак
-        # соблюдения контракта, а не риска. Запрет здесь сломал бы обратную
-        # связь ровно про тот инцидент, который чинит этот этап.
         return
     if not contains_addressed_placeholder(list(args)) and not contains_addressed_placeholder(kwargs):
         return
@@ -208,9 +187,6 @@ def _wrap_tool_with_depersonalization(tool_func, *, tool_name: str | None = None
 
         with use_runtime_credentials(credentials):
             try:
-                # Этап 309. Проверка стоит внутри этого `try` намеренно: этап
-                # 307 обрабатывает ошибку вызывающего только здесь. Снаружи
-                # ошибка была бы того же типа, но без playbook.
                 _reject_placeholder_arguments(resolved_tool_name, args, kwargs)
                 projection_options = kwargs.pop("_mcp_projection_options", None)
                 if projection_options is not None:
@@ -221,14 +197,6 @@ def _wrap_tool_with_depersonalization(tool_func, *, tool_name: str | None = None
                 if resolved_tool_name in BASELINE_ALLOWED_TOOLS:
                     raise
                 if should_skip_report_hint(exc):
-                    # Этап 307. Ошибка вызывающего не получает ни приглашения
-                    # сообщить о дефекте, ни авто-отчёта — но playbook ей
-                    # полезнее всего: он говорит, что сделать вместо.
-                    #
-                    # Граница по точному типу, а не по `isinstance`:
-                    # произвольный подкласс со своей сигнатурой `__init__`
-                    # пересобрать нельзя, и augmentation вернула бы другой
-                    # объект, потеряв его атрибуты.
                     if type(exc) is not ToolInputError:
                         raise
                     raise await _with_known_issue_hint(
@@ -242,20 +210,11 @@ def _wrap_tool_with_depersonalization(tool_func, *, tool_name: str | None = None
             except NOT_A_DEFECT_ERRORS:
                 raise
             except REPORTABLE_UPSTREAM_ERRORS as exc:
-                # Этап 306: тот же путь, что у собственного ToolError. Наружу
-                # уходит ToolError — до этой правки его строил FastMCP уровнем
-                # выше, дописывая префикс `Error calling tool 'X':` и оставляя
-                # текст апстрима без редактирования приватности.
                 if resolved_tool_name in BASELINE_ALLOWED_TOOLS:
                     raise
-                # Редактирование идёт до подписи: `redact_tool_error` разбирает
-                # аргументы как JSON, а после склейки с подсказкой текст
-                # перестаёт быть разбираемым и ушёл бы к клиенту как есть.
                 raise await _with_known_issue_hint(
                     resolved_tool_name,
                     credentials,
-                    # Пустые args превратили бы отказ в пустую строку — тогда
-                    # вызывающий не узнаёт даже, что именно отказало.
                     redact_tool_error(
                         reportable_error(str(exc) or exc.__class__.__name__)
                     ),

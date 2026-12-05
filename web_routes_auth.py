@@ -102,9 +102,6 @@ def register_auth_routes(
                 window_seconds=3600,
             )
         except RateLimitError:
-            # Stage 107.3 (obs H12): rate-limited registration gets a failure
-            # metric so SRE can alert on registration spikes (credential
-            # stuffing, bot signup).
             record_auth_failure(source="web_register", reason="rate_limited")
             csrf_token = resolve_csrf_token(request)
             return html_response(
@@ -127,8 +124,6 @@ def register_auth_routes(
                     password=form.get("password", ""),
                 )
             except ValueError as exc:
-                # Stage 107.3: validation error (duplicate email, weak
-                # password) gets its own failure metric label.
                 record_auth_failure(source="web_register", reason="validation_error")
                 csrf_token = resolve_csrf_token(request)
                 return html_response(
@@ -143,12 +138,6 @@ def register_auth_routes(
                     csrf_token=csrf_token,
                 )
 
-        # Stage 107.3: structured business-event log for successful
-        # registration so audit can answer "when did account X appear".
-        # Stage 110.2: also bump the process-local Prometheus counter.
-        # Stage 112.4 (super-review 2026-04-19): explicit correlation_id
-        # so log aggregator can join event to inbound HTTP request even
-        # when RequestContextLogFilter silently omits the field.
         _ctx = get_current_request_context() or {}
         RUNTIME_LOGGER.info(
             "Account registered",
@@ -220,10 +209,6 @@ def register_auth_routes(
                 window_seconds=900,
             )
         except RateLimitError:
-            # Stage 111.3 (F5 super-review 2026-04-19): emit auth-failure
-            # metric symmetrically with the register path (stage 107.3)
-            # so credential-stuffing that trips login lockout is visible
-            # in Grafana instead of silently invisible.
             record_auth_failure(source="web_login", reason="rate_limited")
             csrf_token = resolve_csrf_token(request)
             return html_response(
@@ -291,7 +276,6 @@ def register_auth_routes(
 
         await clear_rate_limit_key("login", login_key)
         await clear_rate_limit_key("login_lockout", lockout_email_key)
-        # Stage 112.4: explicit correlation_id (see register-path above).
         _ctx = get_current_request_context() or {}
         RUNTIME_LOGGER.info(
             "Web login succeeded",

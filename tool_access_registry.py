@@ -276,9 +276,6 @@ TOOL_REQUIRED_SCOPES: dict[str, tuple[str, ...]] = {
     "update_timesheet": (SCOPE_SCHEDULE_WRITE,),
     "update_client": (SCOPE_CLIENTS_WRITE,),
     "update_good": (SCOPE_INVENTORY_WRITE,),
-    # Этап 298. Цена продажи видна клиентам клиники, поэтому инструмент без
-    # `confirm=true` ничего не пишет; право доступа то же, что у остальных
-    # изменений номенклатуры.
     "update_good_sale_price": (SCOPE_INVENTORY_WRITE,),
     "set_good_sale_param_status": (SCOPE_INVENTORY_WRITE,),
     "update_hospitalization": (SCOPE_MEDICAL_CARDS_WRITE,),
@@ -290,10 +287,6 @@ TOOL_REQUIRED_SCOPES: dict[str, tuple[str, ...]] = {
     "update_user": (SCOPE_USERS_WRITE,),
 }
 
-# Tools that need no particular right — a token only has to carry some rights
-# at all. Named here rather than derived from an empty scope list: an empty
-# list is also what a tool looks like when someone forgot to give it rights,
-# and those two must never be confused.
 BASELINE_ALLOWED_TOOLS = frozenset({"get_report_ai_prompt_helper", "get_my_feedback", "report_problem", "whoami"})
 
 
@@ -366,8 +359,6 @@ def get_presets_allowing_tool(tool_name: str) -> tuple[str, ...]:
     )
 
 
-# Stage 264: a stable marker for "the token lacks the scope", so error handling
-# never has to match on the wording of a message meant for humans.
 SCOPE_DENIED_ERROR_CODE = "scope_denied"
 
 

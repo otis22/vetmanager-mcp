@@ -40,15 +40,15 @@ def _fetch_json(url: str, timeout: float) -> tuple[int, dict] | None:
         with _open_no_redirect(request, timeout=timeout) as response:
             payload = response.read(MAX_HEALTH_BYTES + 1)
             if len(payload) > MAX_HEALTH_BYTES:
-                return None  # An oversized response cannot establish target state.
+                return None
             body = json.loads(payload)
             return response.status, body if isinstance(body, dict) else {}
     except HTTPError as exc:
         return exc.code, {}
     except (URLError, TimeoutError, OSError):
-        return None  # A transport failure does not identify a failed target.
+        return None
     except (ValueError, json.JSONDecodeError):
-        return 200, {}  # Reachable target returned an invalid health response.
+        return 200, {}
 
 
 def collect(base_url: str, token: str, authorization: str | None) -> str | None:

@@ -46,7 +46,6 @@ def _filter_from_request(route) -> list[dict]:
     return json.loads(q["filter"][0])
 
 
-# ── get_pets.alias ───────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -60,7 +59,6 @@ async def test_get_pets_alias_requires_owner_id():
     with headers_patch, runtime_patch:
         with pytest.raises(Exception) as exc_info:
             await mcp.call_tool("get_pets", {"alias": "Барсик"})
-    # FastMCP may wrap ValueError in ToolError; either way the message surfaces.
     assert "client_id" in str(exc_info.value)
 
 
@@ -97,7 +95,6 @@ async def test_get_pets_owner_only_unchanged():
     assert filters[0]["property"] == "owner_id"
 
 
-# ── get_clients.phone / email ────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -105,8 +102,6 @@ async def test_get_pets_owner_only_unchanged():
 async def test_get_clients_phone_normalized_two_phase_search():
     """Phone search: phase 1 hits ClientPhone, phase 2 batch-fetches by id IN [...]."""
     billing_mock()
-    # Phase 1: ClientPhone endpoint returns the client_id(s) whose
-    # clean_phone matches the normalized digits.
     phone_route = respx.get(f"{BASE}/rest/api/ClientPhone").mock(
         return_value=httpx.Response(
             200,
@@ -126,7 +121,6 @@ async def test_get_clients_phone_normalized_two_phase_search():
             },
         )
     )
-    # Phase 2: clients endpoint batch-fetched by id IN [42].
     client_route = respx.get(f"{BASE}/rest/api/client").mock(
         return_value=httpx.Response(
             200,
@@ -143,15 +137,12 @@ async def test_get_clients_phone_normalized_two_phase_search():
     with headers_patch, runtime_patch:
         await mcp.call_tool("get_clients", {"phone": "+7 (916) 123-45-67"})
 
-    # Verify phase 1 filter uses clean_phone LIKE with trailing 10 digits
-    # (country code "7" stripped because the input had 11 digits total).
     assert phone_route.called
     phone_filters = _filter_from_request(phone_route)
     assert phone_filters[0]["property"] == "clean_phone"
     assert phone_filters[0]["value"] == "9161234567"
     assert phone_filters[0]["operator"].upper() == "LIKE"
 
-    # Verify phase 2 filter uses id IN [...] with the collected client_ids.
     assert client_route.called
     client_filters = _filter_from_request(client_route)
     id_filters = [f for f in client_filters if f["property"] == "id"]
@@ -196,7 +187,6 @@ async def test_get_clients_phone_no_match_short_circuits():
         result = await mcp.call_tool("get_clients", {"phone": "+1 555 000 9999"})
 
     data = result.structured_content
-    # Second phase should NOT be called — short-circuit on empty phone result.
     assert not client_route.called
     assert data["data"]["client"] == []
     assert data["data"]["totalCount"] == 0
@@ -550,9 +540,6 @@ async def test_get_clients_name_filter_propagates_success_false_response():
 async def test_get_clients_phone_falls_back_to_full_digits():
     """If trailing-10 pass returns nothing, retry with full normalized digits."""
     billing_mock()
-    # First call (trailing 10 digits, "0079460958") — empty.
-    # Second call (full 12 digits, "442079460958") — finds client 77.
-    # respx returns mocks in FIFO when multiple match the same route.
     responses = [
         httpx.Response(
             200,
@@ -587,17 +574,13 @@ async def test_get_clients_phone_falls_back_to_full_digits():
     with headers_patch, runtime_patch:
         result = await mcp.call_tool("get_clients", {"phone": "+442079460958"})
 
-    # Phase 1 called twice (trailing-10 miss → full digits hit).
     assert phone_route.call_count == 2
-    # First call used trailing 10 digits.
     q1 = parse_qs(urlparse(str(phone_route.calls[0].request.url)).query)
     f1 = json.loads(q1["filter"][0])
     assert f1[0]["value"] == "2079460958"
-    # Second call used full 12 digits as fallback.
     q2 = parse_qs(urlparse(str(phone_route.calls[1].request.url)).query)
     f2 = json.loads(q2["filter"][0])
     assert f2[0]["value"] == "442079460958"
-    # Phase 2 fetched the client by id IN [77].
     assert client_route.called
     client_filters = _filter_from_request(client_route)
     id_filters = [f for f in client_filters if f["property"] == "id"]
@@ -695,7 +678,6 @@ async def test_get_clients_email_filter():
     assert email_filters and email_filters[0]["value"] == "ivan@example.com"
 
 
-# ── get_users.name / position_id / is_active ─────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -712,14 +694,12 @@ async def test_get_users_name_filter_merges_last_and_first_name():
     headers_patch, runtime_patch = bearer_runtime_patch()
     with headers_patch, runtime_patch:
         result = await mcp.call_tool("get_users", {"name": "Иванова"})
-    # Two requests total: one for last_name, one for first_name.
     assert len(route.calls) == 2
     call_props: list[set] = []
     for call in route.calls:
         q = parse_qs(urlparse(str(call.request.url)).query)
         fs = json.loads(q["filter"][0])
         call_props.append({f["property"] for f in fs})
-    # Each call should have exactly one of last_name/first_name filters set.
     assert any("last_name" in p for p in call_props)
     assert any("first_name" in p for p in call_props)
 
@@ -766,7 +746,6 @@ async def test_get_users_is_active_none_no_filter():
         await mcp.call_tool("get_users", {"is_active": None})
     url = str(route.calls.last.request.url)
     q = parse_qs(urlparse(url).query)
-    # Either no filter at all, or filter without is_active property.
     if "filter" in q:
         filters = json.loads(q["filter"][0])
         assert all(f["property"] != "is_active" for f in filters)
@@ -803,7 +782,6 @@ async def test_get_users_name_search_runs_last_and_first_name_in_parallel(monkey
         }
         branch = "last_name" if "last_name" in props else "first_name"
         started.add(branch)
-        # Yield once: both searches must have started before either can finish.
         await asyncio.sleep(0)
         assert started == {"last_name", "first_name"}
         if "last_name" in props:
@@ -821,7 +799,6 @@ async def test_get_users_name_search_runs_last_and_first_name_in_parallel(monkey
     assert started == {"last_name", "first_name"}
 
 
-# ── get_admissions date_from/to, doctor_id, pet_id, client_id ────────────────
 
 
 @pytest.mark.asyncio
@@ -845,7 +822,7 @@ async def test_get_admissions_date_range_uses_gte_lt_next_day():
     gte = [f for f in date_filters if f["operator"] == ">="][0]
     lt = [f for f in date_filters if f["operator"] == "<"][0]
     assert gte["value"] == "2026-04-01 00:00:00"
-    assert lt["value"] == "2026-04-09 00:00:00"  # next day midnight
+    assert lt["value"] == "2026-04-09 00:00:00"
 
 
 @pytest.mark.asyncio
@@ -911,13 +888,11 @@ async def test_get_admissions_doctor_pet_client_ids():
         )
     filters = _filter_from_request(route)
     props = {f["property"]: f["value"] for f in filters}
-    # doctor_id maps to user_id, pet_id maps to patient_id
     assert props.get("user_id") == 3
     assert props.get("patient_id") == 5
     assert props.get("client_id") == 42
 
 
-# ── get_goods title / group_id / is_active ───────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -966,7 +941,6 @@ async def test_get_goods_group_id():
     assert grp and grp[0]["value"] == 4
 
 
-# ── get_invoices payment_status / pet_id ─────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -1135,7 +1109,6 @@ async def test_get_invoices_money_filter_non_finite_rejected_before_http():
     assert not route.called
 
 
-# ── filter composition with user-supplied filter[] ──────────────────────────
 
 
 @pytest.mark.asyncio
@@ -1160,7 +1133,6 @@ async def test_get_pets_user_filter_preserved_with_alias():
         )
     filters = _filter_from_request(route)
     props = {f["property"] for f in filters}
-    # Original user filter + owner_id + alias all present.
     assert props == {"type_id", "owner_id", "alias"}
 
 
@@ -1191,7 +1163,6 @@ async def test_get_admissions_user_filter_preserved_with_named_params():
     assert props.count("admission_date") == 2
 
 
-# ── Stage 79: relative dates in date params ─────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -1213,7 +1184,6 @@ async def test_get_admissions_relative_dates_resolved():
     date_filters = [f for f in filters if f["property"] == "admission_date"]
     assert len(date_filters) == 2
     today = date.today()
-    # Expected: >= today 00:00:00, < (today + 8 days) 00:00:00
     expected_end = (today + timedelta(days=8)).isoformat()
     gte = [f for f in date_filters if f["operator"] == ">="][0]
     lt = [f for f in date_filters if f["operator"] == "<"][0]
@@ -1242,11 +1212,6 @@ async def test_get_invoices_relative_dates():
     thirty_ago = (today - timedelta(days=30)).isoformat()
     tomorrow = (today + timedelta(days=1)).isoformat()
     by_op = {f["operator"]: f["value"] for f in date_filters}
-    # Этап 293: до него здесь стояло `by_op["<="] == today.isoformat()` —
-    # голая дата против timestamp-колонки, то есть полночь. Тест был зелёным и
-    # потому делал дефект похожим на решение: диапазон терял последний день.
-    # Ровно такую же пару строк на `get_payments` (тест ниже) починили ещё
-    # этапом 21, а этот остался.
     assert by_op[">="] == f"{thirty_ago} 00:00:00"
     assert by_op["<"] == f"{tomorrow} 00:00:00"
 

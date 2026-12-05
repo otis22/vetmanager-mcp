@@ -31,9 +31,6 @@ from token_scopes import (
     required_scope_for_request,
 )
 
-# Tools that make Vetmanager do something: create a job, move it forward, or
-# start an export. `get_report_ai_job_export` is named like a reader and is not
-# one — it starts an export for a saved job.
 LAUNCHING_TOOLS = (
     "create_report_ai_job",
     "confirm_report_ai_job_candidate",
@@ -43,7 +40,6 @@ LAUNCHING_TOOLS = (
     "save_report_ai_job_as_report",
 )
 
-# Tools that only look at what already exists.
 READING_TOOLS = (
     "get_report_ai_job",
     "get_report_ai_job_data",

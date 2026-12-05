@@ -96,7 +96,6 @@ def _app_client() -> httpx.AsyncClient:
     )
 
 
-# ── 197.2: quick-issue panel render rules ────────────────────────────────────
 
 
 def test_quick_issue_panel_shown_only_at_needs_token() -> None:
@@ -107,7 +106,6 @@ def test_quick_issue_panel_shown_only_at_needs_token() -> None:
     assert 'name="access_preset" value="report_ai"' in needs_token
     assert 'data-testid="token-quick-ip-any"' in needs_token
     assert 'data-testid="token-quick-ip-current"' in needs_token
-    # "any" is the guided default with an honest warning next to it.
     assert 'value="any" checked' in needs_token
 
     needs_connection = _account_page(active_connection=None, integration_health_status="unknown")
@@ -131,7 +129,6 @@ def test_manual_form_collapsed_behind_quick_panel_but_open_otherwise() -> None:
     assert 'data-testid="token-manual-form" open' in with_error
 
 
-# ── 197.2: quick-issue route behaviour ───────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -202,9 +199,7 @@ async def test_quick_issue_current_ip_binds_to_request_ip(
         token = (
             await session.execute(select(ServiceBearerToken))
         ).scalars().one()
-    # httpx ASGI transport reports a concrete client IP; the token is bound to it.
     assert token.allowed_ip_mask not in ("", "*.*.*.*")
-    # Blank name in the quick flow falls back to the default quick name.
     assert token.name == QUICK_TOKEN_NAME
 
     await engine.dispose()
@@ -240,7 +235,6 @@ async def test_quick_issue_current_ip_rejects_unknown_request_ip(
     storage.reset_storage_state()
 
 
-# ── 197.3: issued panel config copy + instructions ───────────────────────────
 
 
 def test_issued_token_panel_has_open_instructions_and_config_copy() -> None:
@@ -265,7 +259,6 @@ def test_client_instructions_become_primary_content_at_needs_client_use() -> Non
     assert "Cursor / Claude Code" in html
     assert "ChatGPT" in html
     assert "ВАШ_ТОКЕН" in html
-    # Waiting indicator with polling marker.
     assert 'data-testid="activation-waiting"' in html
     assert 'data-poll-activation="needs_client_use"' in html
     assert "maxPollAttempts = 80" in html
@@ -283,7 +276,6 @@ def test_copy_buttons_report_token_copied_telemetry() -> None:
     assert 'data-copy-kind="mcp_url"' in html
 
 
-# ── 197.3: telemetry endpoint ────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -345,7 +337,6 @@ async def test_token_copied_endpoint_requires_session_and_csrf(
     storage.reset_storage_state()
 
 
-# ── 197.4: activation-status polling endpoint ────────────────────────────────
 
 
 @pytest.mark.asyncio

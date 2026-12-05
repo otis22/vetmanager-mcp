@@ -37,7 +37,6 @@ def bearer_patch():
         yield
 
 
-# ── crud_list ────────────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -74,7 +73,6 @@ async def test_crud_list_with_extra_params():
     assert "client_id=42" in str(route.calls[0].request.url)
 
 
-# ── crud_get_by_id ───────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -90,7 +88,6 @@ async def test_crud_get_by_id_constructs_url():
     assert result == {"data": {"id": 99}}
 
 
-# ── crud_create ──────────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -106,7 +103,6 @@ async def test_crud_create_posts_payload():
     assert result == {"data": {"id": 1}}
 
 
-# ── crud_update ──────────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -122,7 +118,6 @@ async def test_crud_update_puts_payload():
     assert result == {"data": {"id": 5}}
 
 
-# ── crud_delete ──────────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -138,7 +133,6 @@ async def test_crud_delete_calls_delete():
     assert result == {"data": {"id": 7}}
 
 
-# ── paginate_all ─────────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio

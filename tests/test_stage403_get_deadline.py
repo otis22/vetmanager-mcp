@@ -51,7 +51,7 @@ async def test_get_deadline_stops_slow_progress_and_does_not_trip_closed_breaker
         nonlocal calls
         calls += 1
         while True:
-            await asyncio.sleep(0.01)  # Continuous progress can evade phase read timeout.
+            await asyncio.sleep(0.01)
 
     monkeypatch.setattr(vm, "READ_REQUEST_BUDGET_SECONDS", 0.04)
     monkeypatch.setattr(vm, "REQUEST_GAP_SECONDS", 0.0)
@@ -162,7 +162,6 @@ async def test_deadline_is_counted_as_dated_cards_timeout(monkeypatch):
     async def delayed_error_hint(_tool_name, _credentials, exc, **_kwargs):
         assert isinstance(exc, ToolError)
         assert isinstance(_kwargs["incident_source"], VetmanagerTimeoutError)
-        # Error decoration happens after the read budget and is not part of it.
         await asyncio.sleep(0.3)
         decorated.append(_tool_name)
         return exc

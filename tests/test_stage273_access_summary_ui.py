@@ -45,9 +45,6 @@ def test_every_right_is_shown_somewhere():
     covered.discard(None)
     covered.add(SCOPE_RECORDS_DELETE)
 
-    # Stage 310: a right kept alive only so older key manifests still parse
-    # has nothing to show — but it must be listed as stale on purpose, not
-    # simply missing, or a right dropped by accident would look the same.
     assert set(SUPPORTED_TOKEN_SCOPES) == covered | STALE_SCOPES
 
 
@@ -195,8 +192,6 @@ def test_the_account_page_shows_the_summary_of_every_preset():
     for preset in TOKEN_PRESET_CHOICES:
         for name, value in summarize_access(TOKEN_PRESET_SCOPES[preset]):
             assert _rendered(name, value) in html
-    # The line that was missing when a reader concluded the token deletes
-    # whatever it likes.
     assert _rendered("Удаление", NOTHING) in html
 
 

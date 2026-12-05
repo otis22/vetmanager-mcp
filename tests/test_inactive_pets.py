@@ -55,7 +55,6 @@ async def test_get_inactive_pets_returns_pets_at_last_visit_via_invoice():
     """Pet with matching invoice on/after client.last_visit_date is included with source=invoice."""
     billing_mock()
 
-    # 1 inactive client, 2 alive pets — only Rex was at the last visit (has invoice)
     respx.get(f"{BASE}/rest/api/client").mock(
         return_value=_client_response([
             {
@@ -74,16 +73,14 @@ async def test_get_inactive_pets_returns_pets_at_last_visit_via_invoice():
             {"id": 11, "alias": "Luna", "type_id": 1, "owner_id": 1, "status": "alive"},
         ])
     )
-    # Invoice for Rex on the visit day
     respx.get(f"{BASE}/rest/api/invoice").mock(
         side_effect=[
             _invoice_response([
                 {"id": 100, "pet_id": 10, "invoice_date": "2024-12-15 15:00:00"}
             ]),
-            _invoice_response([]),  # Luna: no invoice
+            _invoice_response([]),
         ]
     )
-    # Luna fallback to medcard — also nothing
     respx.get(f"{BASE}/rest/api/MedicalCards").mock(
         return_value=_medcards_response([])
     )
@@ -125,9 +122,7 @@ async def test_get_inactive_pets_falls_back_to_medcard_when_no_invoice():
             {"id": 20, "alias": "Buddy", "type_id": 1, "owner_id": 2, "status": "alive"},
         ])
     )
-    # No invoices
     respx.get(f"{BASE}/rest/api/invoice").mock(return_value=_invoice_response([]))
-    # But there is a medcard
     respx.get(f"{BASE}/rest/api/MedicalCards").mock(
         return_value=_medcards_response([
             {"id": 200, "patient_id": 20, "date_create": "2024-10-01 09:30:00"}
@@ -338,21 +333,18 @@ async def test_get_inactive_pets_batches_invoice_and_medcard_via_in_operator():
             }
         ])
     )
-    # 5 alive pets for this client
     respx.get(f"{BASE}/rest/api/pet").mock(
         return_value=_pet_response([
             {"id": 800 + i, "alias": f"P{i}", "owner_id": 8, "status": "alive"}
             for i in range(5)
         ])
     )
-    # One batched invoice response containing records for pets 800 and 801 only
     invoice_route = respx.get(f"{BASE}/rest/api/invoice").mock(
         return_value=_invoice_response([
             {"id": 1, "pet_id": 800, "invoice_date": "2024-09-10 11:00:00"},
             {"id": 2, "pet_id": 801, "invoice_date": "2024-09-10 12:00:00"},
         ])
     )
-    # One batched medcard response for remaining pets — returns card for pet 802
     medcard_route = respx.get(f"{BASE}/rest/api/MedicalCards").mock(
         return_value=_medcards_response([
             {"id": 500, "patient_id": 802, "date_create": "2024-09-10 13:00:00"},
@@ -363,30 +355,24 @@ async def test_get_inactive_pets_batches_invoice_and_medcard_via_in_operator():
     with headers_patch, runtime_patch:
         result = await mcp.call_tool("get_inactive_pets", {})
 
-    # Exactly 1 invoice call + 1 medcard call (batching via IN).
     assert invoice_route.call_count == 1
     assert medcard_route.call_count == 1
 
-    # Invoice filter must use IN operator with a list of pet_ids.
     inv_filter = invoice_route.calls.last.request.url.params.get("filter", "")
     assert '"IN"' in inv_filter
     assert '"pet_id"' in inv_filter
 
-    # Medcard filter must use IN on patient_id only for pets 802, 803, 804
-    # (pets 800, 801 already matched via invoices).
     mc_filter = medcard_route.calls.last.request.url.params.get("filter", "")
     assert '"IN"' in mc_filter
     assert '"patient_id"' in mc_filter
     assert "802" in mc_filter
     assert "803" in mc_filter
     assert "804" in mc_filter
-    # 800 and 801 should NOT be in the remaining list
     mc_filter_data = json.loads(mc_filter)
     patient_in = next(f for f in mc_filter_data if f["property"] == "patient_id")
     assert 800 not in patient_in["value"]
     assert 801 not in patient_in["value"]
 
-    # Result: pets 800, 801 (invoice), 802 (medcard) = 3 visited
     data = json.loads(result.content[0].text)
     assert len(data["inactive_pets"]) == 3
     sources = {p["id"]: p["visit_source"] for p in data["inactive_pets"]}
@@ -427,7 +413,6 @@ async def test_get_inactive_pets_invoice_filter_uses_strict_day_window():
 
     request = invoice_route.calls.last.request
     filter_param = request.url.params.get("filter", "")
-    # Both bounds for the same day
     assert "2024-09-15 00:00:00" in filter_param
     assert "2024-09-16 00:00:00" in filter_param
     assert '">="' in filter_param
@@ -440,7 +425,6 @@ async def test_get_inactive_pets_paginates_clients_until_limit_reached():
     """When first page has few visited pets, scan additional pages to reach limit."""
     billing_mock()
 
-    # Page 1: 100 clients, only 1 with visited pet (others have no pets/no visits)
     page1_clients = [
         {
             "id": 1000 + i,
@@ -452,7 +436,6 @@ async def test_get_inactive_pets_paginates_clients_until_limit_reached():
         }
         for i in range(100)
     ]
-    # Page 2: 5 more clients, all with visited pets
     page2_clients = [
         {
             "id": 2000 + i,
@@ -465,7 +448,6 @@ async def test_get_inactive_pets_paginates_clients_until_limit_reached():
         for i in range(5)
     ]
 
-    # respx returns sequence: page1 then page2 then empty
     respx.get(f"{BASE}/rest/api/client").mock(
         side_effect=[
             httpx.Response(200, json={"data": {"totalCount": 105, "client": page1_clients}}),
@@ -473,8 +455,6 @@ async def test_get_inactive_pets_paginates_clients_until_limit_reached():
         ]
     )
 
-    # Batched path:
-    # page 1 owner batch -> no pets, page 2 owner batch -> 5 pets, one invoice batch.
     respx.get(f"{BASE}/rest/api/pet").mock(
         side_effect=[
             _pet_response([]),
@@ -507,7 +487,6 @@ async def test_get_inactive_pets_paginates_clients_until_limit_reached():
         result = await mcp.call_tool("get_inactive_pets", {"limit": 5})
 
     data = json.loads(result.content[0].text)
-    # Pagination: did not give up after page 1, returned all 5 from page 2
     assert len(data["inactive_pets"]) == 5
     assert data["clients_scanned"] >= 100
 
@@ -626,10 +605,6 @@ async def test_get_inactive_pets_batches_lookup_for_large_client_page():
     assert len(data["inactive_pets"]) == 50
     assert pet_route.call_count < 30
     assert invoice_route.call_count < 30
-    # Stage 223: the tool reaches for one pet beyond the limit to learn whether
-    # the list is cut. That 51st pet has no invoice here, so the batched medcard
-    # fallback fires once. Once — the point of the assertion is that the
-    # fallback stays batched and does not become a call per client.
     assert medcard_route.call_count <= 1
 
 

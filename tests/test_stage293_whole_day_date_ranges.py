@@ -229,6 +229,4 @@ async def test_inactive_client_window_keeps_its_newest_day() -> None:
     upper = date.fromisoformat(bounds["<"].split(" ")[0])
     lower = date.fromisoformat(bounds[">="].split(" ")[0])
     assert upper > lower
-    # Верхняя граница — начало дня, следующего за днём отсечки: сам день
-    # отсечки должен входить в окно целиком.
     assert upper - lower > timedelta(days=1)

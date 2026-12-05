@@ -14,7 +14,7 @@ from server import mcp
 from tests.runtime_factories import patch_runtime_credentials
 
 
-ROW_ID = 816  # Dedicated test goodSaleParam, clinic 1.
+ROW_ID = 816
 PATH = f"/rest/api/goodSaleParam/{ROW_ID}"
 
 
@@ -83,7 +83,7 @@ async def main() -> None:
                             raise
                     else:
                         raise RuntimeError("Lost response was reported as success")
-            read_http, reconciled = await read_status()  # No second write.
+            read_http, reconciled = await read_status()
             if len(actual_puts) != 1 or not 200 <= actual_puts[0] < 300 or reconciled != "disabled":
                 raise RuntimeError("Unknown write was replayed or readback failed")
             print(json.dumps({"write_http": actual_puts, "tool_outcome": "unknown",

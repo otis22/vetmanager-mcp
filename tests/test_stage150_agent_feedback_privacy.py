@@ -65,8 +65,6 @@ def test_feedback_sanitizer_redacts_contextual_pii_and_keeps_domain_language():
     )
     assert feedback.PRIVACY_REDACTIONS.isdisjoint(harmless.redactions)
 
-    # Метка в любом регистре ловится по-прежнему; кличка после неё остаётся
-    # (этап 290), фамилия с именем — нет.
     capitalized = feedback.sanitize_text_with_metadata("Client: John Smith; PATIENT Барсик", limit=1000)
     assert "John Smith" not in (capitalized.text or "")
     assert "Барсик" in (capitalized.text or "")
@@ -95,8 +93,6 @@ def test_report_problem_instructions_describe_shape_not_data():
     assert "<owner>" in description
     assert "Describe the shape of the problem, not the data" in description
     assert "client <client> lookup returns 500" in feedback_source
-    # Этап 290: модель больше не просят прятать кличку — иначе решение
-    # оставлять её в тексте не действует, кличка исчезает до записи.
     assert "<patient>" not in feedback_source
     assert "<phone>" in feedback_source
 

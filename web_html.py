@@ -34,9 +34,6 @@ from vetmanager_connection_service import (
 )
 from web_security import CSRF_FIELD_NAME
 
-# Stage 210 (K-3): display-only labels for the cabinet, which clinic staff read.
-# `TOKEN_PRESET_LABELS` stays English on purpose — it is embedded in MCP
-# scope-denied messages addressed to an AI agent, not to a person.
 TOKEN_PRESET_DISPLAY_LABELS: dict[str, str] = {
     PRESET_FULL_ACCESS: "Полный доступ",
     PRESET_READ_ONLY: "Только чтение",
@@ -47,8 +44,6 @@ TOKEN_PRESET_DISPLAY_LABELS: dict[str, str] = {
     PRESET_REPORT_AI: "Аналитика",
 }
 
-# Stage 210 (K-4): the status column was the most important field and the only
-# one with no visual signal — all three states shared one grey pill.
 TOKEN_STATUS_DISPLAY: dict[str, str] = {
     "active": "Работает",
     "expired": "Истёк",
@@ -56,9 +51,6 @@ TOKEN_STATUS_DISPLAY: dict[str, str] = {
 }
 
 
-# Stage 275: shown wherever depersonalization is offered. A promise stated
-# without its limit is exactly what sent a reader of this service to write that
-# it hands out full access to the clinic database.
 REPORT_PRIVACY_NOTE = (
     "Отчёты строятся по свободному запросу, поэтому полной гарантии скрытия персональных данных нет. "
     "Мы применяем три слоя защиты: персональные колонки скрываются по названию, распознаваемые телефоны, "
@@ -142,9 +134,6 @@ _CHATGPT_OAUTH_PRESET_COPY = {
     ),
     PRESET_FRONTDESK: (
         "Регистратура",
-        # Stage 310: "расписание" here meant appointments. The preset now also
-        # runs the staff work schedule, and a clinic reading this line is
-        # choosing what to hand out — so both belong in it by name.
         "записи на приём, график работы сотрудников, клиенты, питомцы и сообщения",
     ),
     PRESET_FULL_ACCESS: (
@@ -156,11 +145,6 @@ _CHATGPT_OAUTH_PRESET_COPY = {
 
 _SUPPORT_ISSUES_URL = "https://github.com/otis22/vetmanager-mcp/issues"
 
-# Этап 284, ревью диффа: белый список, а не чёрный. Первая версия запрещала
-# ломающие разметку символы и пропускала URI-уровень: `?bcc=`, `&subject=`,
-# `%2C` — `escape()` не нейтрализует их смысл внутри `mailto:`, и адрес
-# переставал быть одним адресом. Запрет сырой запятой при разрешённом `%2C` —
-# защита по совпадению символа, а не по правилу.
 _SUPPORT_EMAIL_RE = re.compile(r"^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$")
 
 
@@ -267,10 +251,6 @@ def compute_activation_state(
     )
     if not integration_ready:
         return "needs_connection"
-    # An active grant whose access and refresh tokens have all expired cannot
-    # serve a request; treating it as access would show "ready" to somebody the
-    # runtime would now reject. Callers that cannot tell (no key in the dict)
-    # fall back to the grant status.
     grants = [
         grant for grant in (oauth_grants or [])
         if str(grant.get("status")) == OAUTH_STATUS_ACTIVE
@@ -294,7 +274,6 @@ def compute_activation_state(
     return "ready"
 
 
-# Stage 197.2: defaults for the one-click token issuance panel.
 QUICK_TOKEN_NAME = "Мой первый токен"
 
 _ACTIVATION_STEPPER = {
@@ -1277,9 +1256,6 @@ def render_account_page(
     feedback_items: list[dict] | None = None,
     feedback_next_id: int | None = None,
 ) -> str:
-    # Stage 100.6: escape even though _resolve_site_base_url validates —
-    # defense-in-depth against future misconfig where validation may be
-    # relaxed. html.escape is cheap and idempotent on safe strings.
     site_base_url = escape(_resolve_site_base_url())
     selected_auth_mode = form_auth_mode or (
         active_connection.auth_mode if active_connection else VETMANAGER_AUTH_MODE_DOMAIN_API_KEY
@@ -1326,9 +1302,6 @@ def render_account_page(
         <p>Vetmanager credential хранится в зашифрованном виде и больше не показывается после сохранения.</p>
         {reauth_html}
         """
-    # Stage 196.3: alerts are announced to screen readers and auto-scrolled
-    # into view after the full-page POST re-render — on mobile the form sits
-    # deep in the page and an unscrolled error is effectively invisible.
     error_html = (
         f'<div class="error" id="integration-error" role="alert" data-autoscroll="true">{escape(integration_error)}</div>'
         if integration_error
@@ -1368,9 +1341,6 @@ def render_account_page(
             (PRESET_INVENTORY, PRESET_INVENTORY, TOKEN_PRESET_DISPLAY_LABELS[PRESET_INVENTORY]),
         )
     )
-    # One block per preset, only the selected one shown. Rendered by the server
-    # rather than built in the browser, so the page still answers "what does
-    # this level give" when the script does not run.
     access_summary_blocks = "".join(
         (
             f'<div data-access-summary="{escape(form_value)}"'
@@ -1513,16 +1483,12 @@ def render_account_page(
     else:
         activation_title = "Готово к работе"
         activation_summary = f"Помощник уже получает данные клиники. Например, спросите: «{FIRST_REQUEST_EXAMPLES[0][0]}»"
-    # Stage 199.2: compact stepper under the page title while activation is
-    # in progress; disappears once the account is fully ready.
     stepper_html = ""
     if activation_state in _ACTIVATION_STEPPER:
         stepper_html = (
             f'<p class="stepper" data-testid="activation-stepper">'
             f"{escape(_ACTIVATION_STEPPER[activation_state])}</p>"
         )
-    # Stage 197.4: live waiting indicator — the page polls activation status
-    # and reloads once the first MCP request lands.
     waiting_html = ""
     if activation_state == "needs_client_use":
         help_url = f"mailto:{escape(_resolve_support_email())}" if _resolve_support_email() else _SUPPORT_ISSUES_URL
@@ -1659,8 +1625,6 @@ def render_account_page(
             "</table>"
         )
 
-    # Stage 210 (K-4): 9 of 13 rows were expired or revoked and took 70% of the
-    # section, so finished keys fold away behind a counter.
     token_list_html = "<p>Ключей пока нет.</p>"
     working_tokens = [t for t in bearer_tokens if str(t["status"]) == "active"]
     finished_tokens = [t for t in bearer_tokens if str(t["status"]) != "active"]
@@ -1700,8 +1664,6 @@ def render_account_page(
                 if grant.get("is_last_used")
                 else ""
             )
-            # Stage 210 (K-2): these used to render inside a ~78px column and
-            # broke mid-word. They are warnings, not errors, and get a full row.
             notes = []
             if grant.get("legacy_full_access"):
                 notes.append(
@@ -1749,16 +1711,12 @@ def render_account_page(
             f"<tbody>{''.join(rows)}</tbody>"
             "</table>"
         )
-    # Stage 196.6: re-auth is meaningless before the first save — show the
-    # second submit button only when the saved user token actually went stale.
     reauth_button_html = ""
     if integration_health_status == INTEGRATION_HEALTH_REAUTH_REQUIRED or show_reauth_retry:
         reauth_button_html = (
             '<button type="submit" formaction="/account/integration/reauth" '
             'data-testid="integration-reauth-submit">Переавторизоваться и обновить токен</button>'
         )
-    # Stage 199.2: activation-first layout — each big section is a <details>
-    # that opens only when it is the current funnel step or carries a message.
     integration_open = "open" if (
         activation_state == "needs_connection"
         or integration_error is not None
@@ -1778,8 +1736,6 @@ def render_account_page(
         "активна" if integration_ready
         else ("требуется повторная авторизация" if integration_health_status == INTEGRATION_HEALTH_REAUTH_REQUIRED else "не настроена")
     )
-    # Stage 197.2: one-click issuance with explicit IP-scope choice. Choosing
-    # "any" is the wildcard confirmation (stage-155 contract stays explicit).
     quick_issue_html = ""
     if activation_state == "needs_token":
         quick_issue_html = f"""
@@ -1817,9 +1773,6 @@ def render_account_page(
           </div>
         """
     manual_form_open = "" if (issued_raw_token or (quick_issue_html and token_error is None)) else "open"
-    # Stage 197.3: when the token exists but no client used it yet, the
-    # connect instructions become the primary content instead of a collapsed
-    # afterthought.
     client_instructions_html = ""
     if activation_state == "needs_client_use" and has_active_token and not issued_raw_token:
         chatgpt_mcp_url_html = escape(chatgpt_mcp_url)

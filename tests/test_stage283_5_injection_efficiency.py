@@ -58,7 +58,6 @@ def _one_day_old_payload() -> dict:
     )
 
 
-# ── глубина данных ─────────────────────────────────────────────────────────
 
 
 def test_depth_comes_from_the_series_not_from_the_report_window():
@@ -153,7 +152,6 @@ def test_absurd_timestamp_is_malformed_not_an_overflow():
         assert out["reason"] == "malformed_response"
 
 
-# ── числитель, знаменатель и отношение ─────────────────────────────────────
 
 
 def test_deliveries_and_lookups_come_from_the_same_answer():
@@ -221,7 +219,6 @@ def test_hourly_pieces_are_added_up_across_the_window():
     assert out["by_kind"]["failure"]["deliveries"] == 4
 
 
-# ── три разных сорта пустоты ───────────────────────────────────────────────
 
 
 def test_missing_matched_inside_an_existing_kind_is_zero_not_no_data():
@@ -265,7 +262,6 @@ def test_malformed_payload_is_no_data_not_an_exception():
         assert out["reason"] == "malformed_response"
 
 
-# ── поход по сети ──────────────────────────────────────────────────────────
 
 
 def _transport(handler):
@@ -288,8 +284,6 @@ async def test_request_asks_for_hourly_increase_under_the_aggregation():
     assert url.path == "/api/v1/query_range"
     query = url.params["query"]
     assert query == KNOWN_ISSUE_LOOKUPS_QUERY
-    # increase считает Prometheus по каждому ряду, sum by применяется после —
-    # иначе рестарт одного ряда маскируется ростом соседнего.
     assert "increase(vetmanager_known_issue_lookups_total[1h])" in query
     assert query.index("sum by") < query.index("increase(")
     assert url.params["step"] == str(PROMETHEUS_STEP_SECONDS)
@@ -404,7 +398,6 @@ async def test_body_that_is_not_json_becomes_no_data():
     assert out["reason"] == "malformed_response"
 
 
-# ── место в отчёте ─────────────────────────────────────────────────────────
 
 
 def test_markdown_names_the_depth_next_to_the_rate():
@@ -416,9 +409,6 @@ def test_markdown_names_the_depth_next_to_the_rate():
         )
     )
     text = format_markdown(metrics, now=NOW)
-    # Глубина обязана стоять рядом с числом, иначе отношение врёт окном.
-    # Проверяется целая строка, а не наличие «24» где-то в отчёте: цифры
-    # встречаются и в других секциях.
     assert (
         "_data depth: 24h of a 30d window — window not covered. "
         "Counts are Prometheus estimates._"
@@ -473,8 +463,6 @@ def _report_skeleton(delivery: dict) -> dict:
         },
         "known_issue_delivery": delivery,
     }
-    # Остальные секции отчёта нас здесь не интересуют: любое недостающее
-    # скалярное поле читается нулём, списки заданы явно.
     accounts = _Zeros()
     accounts["dead_list"] = []
     accounts["top_by_requests_30d"] = []
@@ -498,7 +486,6 @@ class _Zeros(dict):
         return "0"
 
 
-# ── невозможные числа роняют секцию, а не отчёт ────────────────────────────
 
 
 @pytest.mark.parametrize("bad", ["NaN", "+Inf", "-Inf", "-3"])
@@ -572,7 +559,6 @@ def test_naive_now_is_read_as_utc_not_as_local_time(monkeypatch):
         time.tzset()
 
 
-# ── битый адрес — такой же отказ метрик, как и молчащий сервис ─────────────
 
 
 @pytest.mark.asyncio
@@ -630,7 +616,6 @@ async def test_window_is_thirty_real_days_even_across_a_dst_shift():
     assert span == pytest.approx(WINDOW_DAYS * 24 * 3600)
 
 
-# ── сеть не живёт внутри сессии БД ─────────────────────────────────────────
 
 
 @pytest_asyncio.fixture

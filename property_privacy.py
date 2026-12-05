@@ -9,9 +9,6 @@ from collections.abc import Mapping
 
 REDACTED_SECRET = "[redacted:secret]"
 
-# Exact names found in the read-only Vetmanager source are retained as a
-# regression list. The pattern below is the future-proof protection: a newly
-# introduced setting must be redacted before somebody updates this set.
 KNOWN_SECRET_PROPERTY_NAMES = frozenset({
     "abaxxis_login", "abaxxis_pass", "admin_api_token", "alpha_sms_api_key",
     "auth_barcode_key", "auth_key", "auth_pw", "backup_downloader_api",

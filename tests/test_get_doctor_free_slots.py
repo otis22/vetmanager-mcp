@@ -33,7 +33,6 @@ def bearer_runtime_patch():
     )
 
 
-# ── Validation errors ────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -97,7 +96,6 @@ async def test_bad_slot_minutes_rejected():
     assert "slot_minutes" in str(exc_info.value)
 
 
-# ── Happy path ───────────────────────────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -242,11 +240,10 @@ async def test_admission_blocks_slots():
             },
         )
     data = result.structured_content
-    # 9:00-10:00 = 2 slots, 10:00-10:30 blocked, 10:30-11:00 = 1 slot → 3 total
     assert data["total_slots"] == 3
     starts = [s["start"] for s in data["slots"]]
-    assert "2026-04-10T10:00:00" not in starts  # blocked
-    assert "2026-04-10T10:30:00" in starts  # free after admission
+    assert "2026-04-10T10:00:00" not in starts
+    assert "2026-04-10T10:30:00" in starts
 
 
 @pytest.mark.asyncio
@@ -314,7 +311,6 @@ async def test_deleted_admission_ignored():
             },
         )
     data = result.structured_content
-    # Both admissions ignored → 2 free slots (9:00 and 9:30)
     assert data["total_slots"] == 2
 
 
@@ -376,7 +372,6 @@ async def test_admission_length_zero_fallback():
             },
         )
     data = result.structured_content
-    # Admission at 9:00 for fallback 30min blocks 9:00-9:30 → 1 remaining slot.
     assert data["total_slots"] == 1
     assert data["slots"][0]["start"] == "2026-04-10T09:30:00"
 
@@ -426,7 +421,6 @@ async def test_night_shift_slots():
             },
         )
     data = result.structured_content
-    # 22:00-24:00 = 2 hours = 2 slots
     assert data["total_slots"] == 2
     assert data["slots"][0]["start"] == "2026-04-10T22:00:00"
     assert data["slots"][-1]["end"] == "2026-04-11T00:00:00"
@@ -490,8 +484,6 @@ async def test_long_admission_started_before_window_blocks_slot():
             },
         )
     data = result.structured_content
-    # Admission extends to 01:30 on the 11th. Work is 00:00-03:00.
-    # Free = 01:30-03:00 = 3 slots of 30 min.
     assert data["total_slots"] == 3
     assert data["slots"][0]["start"] == "2026-04-11T01:30:00"
 
@@ -554,7 +546,6 @@ async def test_admission_ended_before_window_ignored():
             },
         )
     data = result.structured_content
-    # Admission 22:00-22:30 ends before window 00:00 next day → no block.
     assert data["total_slots"] == 2
 
 
@@ -635,8 +626,6 @@ async def test_filter_contains_doctor_id_and_date_range():
     filters = json.loads(q["filter"][0])
     props = {(f["property"], f["operator"]) for f in filters}
     assert ("doctor_id", "=") in props
-    # Must have the begin_datetime upper bound and end_datetime lower bound
-    # (overlap semantics: fetch any row whose interval touches the window).
     assert any(f["property"] == "begin_datetime" for f in filters)
     assert any(f["property"] == "end_datetime" for f in filters)
 

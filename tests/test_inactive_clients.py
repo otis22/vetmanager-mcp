@@ -102,8 +102,6 @@ async def test_get_inactive_clients_sends_status_active_and_last_visit_date_filt
 
     request = route.calls.last.request
     filter_param = request.url.params.get("filter", "")
-    # Parse as JSON and assert structurally — substring match would pass
-    # for any occurrence of '"ACTIVE"' regardless of which property owns it.
     import json as _json
     filter_list = _json.loads(filter_param)
     status_filter = next(
@@ -119,8 +117,6 @@ async def test_get_inactive_clients_sends_status_active_and_last_visit_date_filt
     assert len(last_visit_filters) == 2, (
         f"expected two last_visit_date clauses (>= and <), got {last_visit_filters}"
     )
-    # Этап 293: было `["<=", ">="]` — голая дата против timestamp-колонки.
-    # Третий по счёту тест этого этапа, прибивавший неверную границу.
     operators = sorted(f.get("operator") for f in last_visit_filters)
     assert operators == ["<", ">="]
     assert all(f["value"].endswith(" 00:00:00") for f in last_visit_filters)

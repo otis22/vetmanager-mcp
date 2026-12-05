@@ -224,7 +224,6 @@ def main():
                 if not path.is_file() or json.loads(path.read_text()).get("results") != {"test": 0, "cleanup": 0}:
                     raise ValueError("unfinished write/restore group blocks later groups")
         evidence = evidence_root / (args.group + "-" + uuid.uuid4().hex[:12])
-        # Register attempt before any build or test; a later failed attempt supersedes green.
         with index_path.open("a") as stream:
             fcntl.flock(stream, fcntl.LOCK_EX)
             stream.write(json.dumps({"group": args.group, "directory": evidence.name}) + "\n")
@@ -408,7 +407,6 @@ def main():
         return int(any(summary["results"].values()))
     finally:
         signal.signal(signal.SIGTERM, prior)
-        # Never clean an existing installation, even if Compose returned a bad ID.
         ids = subprocess.check_output([*compose, "ps", "-a", "-q"], text=True).split()
         for container in ids:
             owned_container(container, project, service=None)

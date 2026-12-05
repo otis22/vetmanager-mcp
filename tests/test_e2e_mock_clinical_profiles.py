@@ -49,7 +49,6 @@ def bearer_runtime_patch(domain=DOMAIN, api_key=API_KEY):
     )
 
 
-# ── Client tools ─────────────────────────────────────────────────────────────
 
 
 
@@ -86,7 +85,6 @@ async def test_create_hospitalization():
     assert result["data"]["id"] == 20
 
 
-# ── Clinical: HospitalBlock ───────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -110,7 +108,6 @@ async def test_get_hospital_block_by_id():
     assert result["data"]["is_active"] == 1
 
 
-# ── Clinical: Diagnoses ───────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -123,7 +120,6 @@ async def test_get_diagnoses_returns_list():
     assert result["data"][0]["title"] == "Ринит"
 
 
-# ── Operations: Clinics ───────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -147,7 +143,6 @@ async def test_get_clinic_by_id():
     assert result["data"]["time_zone"] == "Europe/Moscow"
 
 
-# ── Operations: Timesheet ─────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -171,7 +166,6 @@ async def test_get_timesheet_by_id():
     assert result["data"]["all_day"] == 0
 
 
-# ── Operations: Properties ────────────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -184,7 +178,6 @@ async def test_get_properties_returns_list():
     assert result["data"][0]["property_name"] == "timezone"
 
 
-# ── Operations: AnonymousClient ───────────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -244,7 +237,6 @@ async def test_get_vaccinations_empty_list():
     assert result["data"]["medicalcards"] == []
 
 
-# ── Profile tools: get_client_profile ────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -311,14 +303,12 @@ async def test_get_client_profile_aggregates_data():
     assert len(result["last_invoices"]) == 1
     assert result["last_invoices"][0]["payment_status"] == "full"
     assert len(result["last_admissions"]) == 2
-    # next_admission may be populated (mock returns same data for all admission requests)
     assert "client" in result
     assert "last_invoices" in result
     assert "last_admissions" in result
     assert "next_admission" in result
 
 
-# ── Profile tools: get_pet_profile ───────────────────────────────────────────
 
 @pytest.mark.asyncio
 @respx.mock
@@ -576,8 +566,6 @@ async def test_get_pet_profile_returns_owner_medical_cards_and_invoice_line_item
 
     payload = result.structured_content
     assert payload["pet"]["id"] == 14
-    # Этап 308: в агрегаторе владелец адресуется своим client-id, а не id
-    # питомца, — значение скрыто по-прежнему, но видно, о ком речь.
     assert payload["owner"]["first_name"] == "[client:422:first_name]"
     assert payload["owner"]["phone"] == "[client:422:phone]"
     assert payload["owner"]["email"] == "[client:422:email]"
@@ -585,8 +573,6 @@ async def test_get_pet_profile_returns_owner_medical_cards_and_invoice_line_item
     assert [row["id"] for row in payload["last_medical_cards"]] == [905, 904, 903, 902, 901]
     assert [invoice["id"] for invoice in payload["last_invoices"]] == [306, 305, 304, 303, 302]
     assert payload["last_invoices_total"] == 6
-    # Этап 224: позиция счёта сжата — вместо полного справочника товара
-    # остаётся название, ради которого его и читали.
     assert payload["last_invoices"][0]["invoice_documents"][0]["good_title"] == "Осмотр"
     assert payload["last_invoices"][0]["invoice_documents_total"] == 1
     assert payload["last_invoices"][0]["invoice_documents_truncated"] is False

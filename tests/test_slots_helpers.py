@@ -18,7 +18,6 @@ def dt(y, m, d, h=0, mi=0, s=0):
     return datetime(y, m, d, h, mi, s)
 
 
-# ── merge_intervals ──────────────────────────────────────────────────────────
 
 
 class TestMergeIntervals:
@@ -55,7 +54,6 @@ class TestMergeIntervals:
         assert merge_intervals([z, a]) == [a]
 
 
-# ── subtract_intervals ───────────────────────────────────────────────────────
 
 
 class TestSubtract:
@@ -141,7 +139,6 @@ class TestSubtract:
         ]
 
 
-# ── chunk_into_slots ─────────────────────────────────────────────────────────
 
 
 class TestChunk:
@@ -154,7 +151,6 @@ class TestChunk:
 
     def test_leftover_returned(self):
         gap = (dt(2026, 4, 10, 9), dt(2026, 4, 10, 9, 45))
-        # 2 slots @30m wouldn't fit; 1 full slot + 15m leftover (>=min) → 2 slots.
         assert chunk_into_slots(gap, 30, 15) == [
             (dt(2026, 4, 10, 9), dt(2026, 4, 10, 9, 30)),
             (dt(2026, 4, 10, 9, 30), dt(2026, 4, 10, 9, 45)),
@@ -162,7 +158,6 @@ class TestChunk:
 
     def test_leftover_dropped(self):
         gap = (dt(2026, 4, 10, 9), dt(2026, 4, 10, 9, 40))
-        # 1 slot @30m + 10m leftover (<min 15) → drop leftover.
         assert chunk_into_slots(gap, 30, 15) == [
             (dt(2026, 4, 10, 9), dt(2026, 4, 10, 9, 30))
         ]
@@ -172,7 +167,6 @@ class TestChunk:
         assert chunk_into_slots(gap, 30, 15) == []
 
 
-# ── compute_free_slots (integration of the three) ────────────────────────────
 
 
 class TestComputeFreeSlots:
@@ -206,7 +200,6 @@ class TestComputeFreeSlots:
         ]
         busy = []
         slots = compute_free_slots(work, busy, 60, 30)
-        # 3 slots morning + 3 afternoon = 6
         assert len(slots) == 6
 
     def test_invalid_slot_minutes(self):
@@ -218,7 +211,6 @@ class TestComputeFreeSlots:
             compute_free_slots([], [], 30, 31)
 
 
-# ── parse_admission_length ───────────────────────────────────────────────────
 
 
 class TestParseAdmissionLength:
@@ -241,7 +233,6 @@ class TestParseAdmissionLength:
         assert parse_admission_length("01:30:00", 15) == timedelta(hours=1, minutes=30)
 
 
-# ── parse_vm_datetime ────────────────────────────────────────────────────────
 
 
 class TestParseVmDatetime:

@@ -56,7 +56,6 @@ def _account_page(**overrides) -> str:
     return render_account_page(account, **kwargs)
 
 
-# ── 196.2: domain normalization ──────────────────────────────────────────────
 
 
 @pytest.mark.parametrize(
@@ -150,7 +149,6 @@ def test_domain_inputs_carry_mobile_attributes_and_format_hint() -> None:
     assert html.count("мы возьмём из него поддомен") == 2
 
 
-# ── 196.3: error texts and visibility ────────────────────────────────────────
 
 
 def test_integration_error_text_maps_known_failures_to_russian_next_steps() -> None:
@@ -188,7 +186,6 @@ def test_integration_success_renders_status_with_cta_to_token_section() -> None:
     assert 'href="#token-section"' in html
 
 
-# ── 196.5: submit lock and API key reveal ────────────────────────────────────
 
 
 def test_integration_form_has_submit_lock_and_status_slot() -> None:
@@ -205,7 +202,6 @@ def test_api_key_field_has_reveal_toggle() -> None:
     assert "input.type = reveal ? 'text' : 'password'" in html
 
 
-# ── 196.6: reauth button visibility and selection highlight ─────────────────
 
 
 def test_reauth_button_hidden_for_new_and_healthy_accounts() -> None:

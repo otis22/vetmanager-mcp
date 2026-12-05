@@ -108,8 +108,6 @@ def test_report_ai_write_commits_pg_barrier_before_cross_slot_read(prepared_web_
             "generation": 1, "active_writes": 0,
         })
 
-        # Read on B first so it holds an old cache entry; update on A must
-        # advance the shared generation before B serves that entry again.
         marker = uuid.uuid4().hex[:12]
         client_id = None
         def record(payload: dict) -> dict:

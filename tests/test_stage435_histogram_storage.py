@@ -29,7 +29,6 @@ async def test_cross_slot_buckets_and_legacy_reader(monkeypatch):
     assert result["buckets"]["20"] == 1
     assert result["buckets"]["30"] == 2
 
-    # Stage 385 reader scanned this exact prefix and rejected unknown families.
     old_rows = [workers[0]._redis.hgetall(key) for key in workers[0]._redis.scan_iter(
         match="vetmanager:metrics:v1:latency:*")]
     assert old_rows

@@ -47,7 +47,6 @@ async def test_stuck_active_stage_gets_diagnostics_naming_its_own_status(monkeyp
     assert diagnostics["status"] == status
     assert diagnostics["age_scope"] == "stage"
     assert diagnostics["observed_age_seconds"] >= report_ai.REPORT_AI_LONG_QUEUED_THRESHOLD_SECONDS
-    # The queue-specific field belongs to the queue only.
     assert "observed_queued_age_seconds" not in diagnostics
 
 

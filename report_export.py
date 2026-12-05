@@ -35,9 +35,6 @@ REPORT_EXPORT_TTL_SECONDS = 3 * 24 * 60 * 60
 REPORT_EXPORT_MAX_BYTES = 25 * 1024 * 1024
 AI_EXPORT_PROOF_TTL_SECONDS = 3 * 24 * 60 * 60
 REPORT_EXPORT_CONTENT_TYPE = "text/csv; charset=utf-8"
-# What the CDN is allowed to answer with. An HTML error page parsed as CSV
-# would be stored and served as if it were a report — and a body with no type
-# at all is exactly that case with the label torn off, so it is refused too.
 REPORT_EXPORT_ALLOWED_CONTENT_TYPES = frozenset({
     "text/csv",
     "text/plain",
@@ -46,8 +43,6 @@ REPORT_EXPORT_ALLOWED_CONTENT_TYPES = frozenset({
 })
 
 _SEGMENT_RE = re.compile(r"^[0-9a-f]{32}$")
-# Excel executes a cell that starts with one of these. A number is the one
-# exception: without it every negative sum in the report would grow a quote.
 _FORMULA_LEAD = ("=", "+", "@", "-")
 _SAFE_NUMBER_RE = re.compile(r"^-?\d+(?:[.,]\d+)?$")
 
@@ -71,7 +66,6 @@ class StoredExport:
         return self.created_at + REPORT_EXPORT_TTL_SECONDS
 
 
-# ── The link ─────────────────────────────────────────────────────────────────
 
 
 def reset_link_key_cache() -> None:
@@ -128,8 +122,6 @@ def sign_ai_export_proof(
         "ai-export", str(report_file_id), domain, subject_type, str(subject_id), str(expires)
     )
     digest = hmac.new(_link_key(), message, hashlib.sha256).hexdigest()
-    # Short hex groups keep the report value sanitizer from treating the
-    # opaque proof as a phone-shaped sequence of decimal digits.
     signature = "x".join(digest[index:index + 8] for index in range(0, 64, 8))
     return f"v1.{expires:x}.{signature}"
 
@@ -161,7 +153,6 @@ def new_export_filename(*, report_file_id: int) -> str:
     return f"{report_file_id}-{secrets.token_hex(16)}"
 
 
-# ── The file ─────────────────────────────────────────────────────────────────
 
 
 def _decode(raw: bytes) -> str:
@@ -227,7 +218,6 @@ def build_export_csv(
     return "﻿" + buffer.getvalue(), len(rows) - 1, len(header)
 
 
-# ── The disk ─────────────────────────────────────────────────────────────────
 
 
 def get_export_root() -> Path:
@@ -241,8 +231,6 @@ def _write_private(path: Path, data: bytes) -> None:
     """Write through a temporary name so a reader never sees a half file."""
     temporary = path.with_name(f".{path.name}.{secrets.token_hex(4)}.tmp")
     try:
-        # The sweep removes a directory once it is empty, so a parallel export
-        # can find its own directory gone between mkdir and the first write.
         path.parent.mkdir(parents=True, exist_ok=True)
         with open(temporary, "wb") as handle:
             handle.write(data)
@@ -279,7 +267,6 @@ def store_export(
         "owner": owner,
         "download_name": download_name,
     }
-    # The companion goes first: a finished CSV without one does not exist.
     _write_private(meta_path, json.dumps(meta, ensure_ascii=False).encode("utf-8"))
     try:
         _write_private(csv_path, csv_text.encode("utf-8"))

@@ -3,8 +3,6 @@ from filters import FILTER_FIELDS_BY_ENTITY
 from list_projection import FIELDS_ONLY_TOOLS, LIST_FIELDS, LIST_RELATIONS
 
 
-# Each entry is a REST list entity whose accepted field names were checked
-# against the external contract. A missing entry is a catalogue error.
 RAW_CLAUSE_ENTITIES: dict[str, str] = {
     "get_clients": "client", "get_pets": "pet", "get_admissions": "admission",
     "get_medical_cards": "medicalCards", "get_medical_cards_by_date": "medicalCards",
@@ -25,8 +23,6 @@ RAW_CLAUSE_ENTITIES: dict[str, str] = {
     "get_timesheets": "timesheet", "get_properties": "properties",
 }
 
-# The invoice tool requires its dedicated invoice_id argument for the parent.
-# It rejects document_id in raw filters, though sorting by it is valid.
 RAW_FILTER_FIELD_EXCLUSIONS = {"get_invoice_documents": frozenset({"document_id"})}
 
 
@@ -708,10 +704,6 @@ SPECIAL_TOOL_DESCRIPTIONS: dict[str, str] = {
         "параметр продажи, включить параметр продажи, убрать дубль товара из счёта, "
         "номенклатура, sale option, goodSaleParam status."
     ),
-    # Этап 298.8. До 06.09.2026 инструмент уезжал в `tools/list` generic-строкой
-    # «Update an existing good / service catalog item»: ни цены, ни подтверждения,
-    # ни того, что группа переоценивается только процентом. От правки карточки
-    # товара он был неотличим, хотя весь смысл этапа 298 — в двух шагах.
     "update_good_sale_price": (
         "Change the sale price of a good or service. Two steps, always: the first "
         "call returns a preview and writes nothing; only a repeat call with "
@@ -1401,9 +1393,6 @@ _BULK_RULE = (
     "the wrong shape and stalls when upstream is slow."
 )
 
-# Этап 288: решение владельца 03.09.2026 по отчёту #60. Отдельный словарь, а не
-# приписка к приватным суффиксам: суффикс про приватность и правило про объём —
-# разные вещи, и складывать их в один ящик значит со временем потерять оба.
 BULK_DESCRIPTION_SUFFIXES: dict[str, str] = {
     "get_invoice_by_id": _BULK_RULE,
 }

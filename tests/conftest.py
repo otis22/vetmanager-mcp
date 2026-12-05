@@ -291,7 +291,7 @@ def _run_coro_in_thread(coro):
     def _runner() -> None:
         try:
             result.append(asyncio.run(coro))
-        except BaseException as exc:  # pragma: no cover - escalated back to fixture caller
+        except BaseException as exc:  # pragma: no cover
             error.append(exc)
 
     worker = threading.Thread(target=_runner, name="pytest-async-fixture-worker", daemon=True)

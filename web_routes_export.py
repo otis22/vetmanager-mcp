@@ -82,8 +82,6 @@ def register_export_routes(mcp, *, observed_route, plain_text_response) -> None:
         if stored is None:
             return _not_found("not_found")
 
-        # Only now, with a path that matched a real file, is the database
-        # touched: an unauthenticated route must not be a way to make queries.
         try:
             alive = await asyncio.wait_for(
                 _subject_is_alive(stored.subject_type, stored.subject_id),
@@ -93,8 +91,6 @@ def register_export_routes(mcp, *, observed_route, plain_text_response) -> None:
         except asyncio.CancelledError:
             raise
         except Exception as exc:
-            # A broken check is not a revoked token, and the counter must not
-            # say it was: the answer is the same 404, the reason is not.
             RUNTIME_LOGGER.warning(
                 "Report export access check failed.",
                 extra={

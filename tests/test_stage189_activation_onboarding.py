@@ -337,7 +337,6 @@ def test_activation_panel_ready_state(now_utc) -> None:
     assert "Bearer token issued and active" not in html
     assert "MCP client made at least one request" not in html
     assert "ChatGPT OAuth connection configured" not in html
-    # Stage 210: the readiness checklist names each step in plain Russian.
     assert "Vetmanager подключён" in html
     assert "Доступ настроен" in html
     assert "Bearer-ключ выпущен" in html

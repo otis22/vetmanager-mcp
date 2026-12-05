@@ -211,9 +211,9 @@ def test_origin_allowlist_env_is_wired_without_a_default_value():
     example = Path(".env.example").read_text(encoding="utf-8")
 
     assert "- REPORT_EXPORT_ALLOWED_ORIGINS" in compose
-    assert "# REPORT_EXPORT_ALLOWED_ORIGINS=" in example
-    assert "REPORT_EXPORT_ALLOWED_ORIGINS=https://" not in compose
-    assert "REPORT_EXPORT_ALLOWED_ORIGINS=https://" not in example
+    assert "REPORT_EXPORT_ALLOWED_ORIGINS=" not in compose
+    assert "REPORT_EXPORT_ALLOWED_ORIGINS=" not in example
+    assert "`REPORT_EXPORT_ALLOWED_ORIGINS`" in Path("docs/source-comments.md").read_text(encoding="utf-8")
 
 
 def test_httpcore_is_a_direct_bounded_dependency():

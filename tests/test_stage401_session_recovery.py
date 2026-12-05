@@ -116,7 +116,7 @@ async def test_fixed_slot_collision_undercounts_without_false_repeat(monkeypatch
     assert backend.snapshot()["mcp_session_retries_total"] == 1
     keys = list(redis_client.scan_iter(match="vetmanager:metrics:v1:session-retry:*"))
     assert len(keys) == 1
-    redis_client.delete(keys[0])  # expired marker starts a new observation window
+    redis_client.delete(keys[0])
     await request(client="first")
     assert await wait_pending()
     assert backend.snapshot()["mcp_session_retries_total"] == 1

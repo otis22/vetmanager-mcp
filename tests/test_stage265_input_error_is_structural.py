@@ -26,7 +26,6 @@ def test_input_error_is_skipped_whatever_it_says():
 def test_a_real_defect_still_offers_the_report():
     """A plain ToolError is a defect until proven otherwise."""
     assert should_skip_report_hint(ToolError("Vetmanager returned 500.")) is False
-    # Wording that merely looks like a validation message is not enough any more.
     assert should_skip_report_hint(ToolError("Invalid response from upstream.")) is False
 
 

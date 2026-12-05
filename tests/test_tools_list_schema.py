@@ -37,7 +37,6 @@ def _tools_by_name(all_tool_exports):
     return {tool["name"]: tool for tool in all_tool_exports}
 
 
-# ── Fixtures ──────────────────────────────────────────────────────────────────
 
 @pytest.fixture
 def all_tool_exports(run_async):
@@ -53,7 +52,6 @@ def list_tools_with_limit(all_tool_exports):
     ]
 
 
-# ── Tests ─────────────────────────────────────────────────────────────────────
 
 class TestToolsListSchema:
     """Stages 16-18: tools/list must export useful descriptions and schemas."""
@@ -198,8 +196,6 @@ class TestToolsListSchema:
 
     def test_stage185_high_impact_tools_have_safety_wording(self, all_tool_exports):
         tools = _tools_by_name(all_tool_exports)
-        # Stage 268 removed the two invoice delete tools; the wording contract
-        # covers the destructive tools that are left.
         for tool_name in (
             "delete_client",
             "delete_pet",
@@ -311,9 +307,6 @@ class TestToolsListSchema:
 
     def test_stage185_readme_tool_count_matches_live_tools(self, all_tool_exports):
         readme = (ROOT / "README.md").read_text(encoding="utf-8")
-        # Stage 310: the count line used to be found by the exact word
-        # "инструментов", so the guard broke on 123 — where Russian wants
-        # "инструмента". It was matching grammar, not the number it guards.
         match = re.search(r"\*\*(\d+) инструмент\w*\*\* по", readme)
 
         assert match is not None, "README has no tool count line"

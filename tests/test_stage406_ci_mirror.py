@@ -38,7 +38,7 @@ def test_one_image_build_feeds_three_test_jobs():
         job = jobs[name]
         expected = ["scope-and-reuse", "build-image", "inventory-preflight"]
         if name == "default":
-            expected.append("fast-aggregate")  # default never reruns fast nodes
+            expected.append("fast-aggregate")
         assert job["needs"] == expected
         assert "actions/download-artifact@v4" in str(job)
         load_index = next(i for i, step in enumerate(job["steps"]) if step.get("name") == "Load test image")

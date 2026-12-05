@@ -198,11 +198,6 @@ async def clear_rate_limit_key(namespace: str, key: str) -> None:
 
 def get_rate_limit_config(prefix: str, *, default_attempts: int, default_window_seconds: int) -> tuple[int, int]:
     """Resolve web limiter settings from env with stable defaults."""
-    # Этап 285: пустое значение — это тоже «не задано», иначе первый же вход
-    # отвечает 500 вместо того, чтобы взять встроенный дефолт.
-    # positive_only отключён везде: этап меняет обработку ПУСТОГО значения и
-    # больше ничего. Ноль раньше принимался — молча подменять его дефолтом
-    # значило бы завести ту же болезнь с другого конца.
     attempts = env_int(f"{prefix}_ATTEMPTS", default_attempts, positive_only=False)
     window_seconds = env_int(
         f"{prefix}_WINDOW_SECONDS", default_window_seconds, positive_only=False

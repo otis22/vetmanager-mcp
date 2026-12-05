@@ -7,15 +7,10 @@ entity key (`client`) used for cache-tag invalidation.
 
 from __future__ import annotations
 
-# Default cache TTL for stable reference data (breeds, cities, goods, etc.).
 CACHE_TTL_SECONDS = 900.0
 
-# Short TTL for frequently-updated entities: admissions, medical cards,
-# invoices, clients. Keeps data fresh while still reducing redundant API
-# calls within a single session.
 CACHE_TTL_SHORT_SECONDS = 60.0
 
-# Entities that change often and should use the short TTL.
 SHORT_TTL_ENTITIES = frozenset({
     "admission",
     "medicalcards",

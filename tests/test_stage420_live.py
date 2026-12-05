@@ -82,7 +82,7 @@ def _seed_matched_report(client, *, year: int, request_id: int) -> tuple[int, st
         seed_job_id = int(job["id"])
         request_id += 1
         if job["status"] not in {"queued", "recognizing", "building_preview"}:
-            continue  # The exact-intent contract covers an active job only.
+            continue
         if not exact_dedup_checked:
             duplicate_code, duplicate = _call(client, "create_report_ai_job", {
                 "intent_text": intent, "wait_seconds": 0}, request_id)
@@ -193,8 +193,6 @@ def _check_repeated_intent_dedup(client, *, seed_report_id: int, seed_intent: st
     else:
         matched_report_id = int(job["report_id"])
         assert matched_report_id > 0, (job_id, statuses)
-        # Vetmanager may select an older report with another recognized shape.
-        # A valid match must still lead to readable rows through MCP.
         action = job["next_action"]
     assert action["call"] == {
         "tool": "get_report_ai_job_data", "arguments": {"job_id": job_id}}, (

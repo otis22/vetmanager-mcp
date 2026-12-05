@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# post_deploy_smoke_checks.sh — базовые smoke checks после deploy/restart.
-#
-# Использование:
-#   ./scripts/post_deploy_smoke_checks.sh [base_url] [public_domain]
 
 set -euo pipefail
 
@@ -21,9 +17,6 @@ preview_text() {
   printf '%s' "$1" | tr '\n' ' ' | head -c 200
 }
 
-# No curl on purpose: since stage 267 the production image does not carry it,
-# and this script runs inside that image in tests. Python is present in both
-# places, so one implementation serves the host and the container.
 SMOKE_REQUEST_PY='
 import os, sys, threading, urllib.error, urllib.request
 

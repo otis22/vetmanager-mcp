@@ -117,21 +117,7 @@ AUTO_EVENT_STATUSES = (
     KNOWN_ISSUE_STATUS_ACKNOWLEDGED,
     KNOWN_ISSUE_STATUS_WORKAROUND_AVAILABLE,
 )
-# Stage 261: what makes an issue answerable is a written playbook, not the
-# triage status. Delivering only `workaround_available` while recording
-# auto-events for all three active statuses meant four issues sat in
-# `acknowledged` holding an answer nobody was allowed to hand over.
-# `fixed` and `wontfix` stay out: there is nothing to work around.
 KB_AGENT_STATUSES = AUTO_EVENT_STATUSES
-# Этап 299. `placeholder_seen` отсюда убран. Из 61 отчёта 12 были помечены
-# `possible_pii`, и у всех двенадцати это была **единственная** причина: агент
-# написал `<client>` или `<phone>` — ровно как велит описание `report_problem`.
-# Флаг «возможны персональные данные» поднимался там, где агент их убрал, и
-# показывал разбирающему самые чистые отчёты, а на дашборде читался как утечка.
-#
-# Сам признак остаётся в наборе `redactions`: он свидетельство того, что
-# контракт соблюдён, и выбрасывать его незачем — он просто перестаёт означать
-# риск.
 PRIVACY_REDACTIONS = frozenset({
     "email",
     "phone",
@@ -158,18 +144,7 @@ _CONTEXT_NAME_RE = re.compile(
     rf"\b(?P<label>(?i:client|owner|клиент|владелец))\s*(?P<sep>[:=])?\s+"
     rf"(?P<value>{_NAME_VALUE})\b"
 )
-# Этап 290: кличка питомца больше не чистится — решение Владимира 03.09.2026.
-# «Рекс» никого не опознаёт, а отчёт «поиск не находит [REDACTED]» невозможно
-# ни воспроизвести, ни понять: ради защиты, которая ничего не защищала,
-# терялось содержание жалобы.
 
-# Значение после метки `client:` / `owner:` чистится целиком, в том числе
-# одиночное слово. Попытка отличить там имя от фамилии по списку суффиксов
-# была отклонена внешним ревью и проверкой: список пропускал Толстой, Горький,
-# Белая, Кац, Смит, Ivanov, Smith — то есть обычные фамилии, а не экзотику.
-# Указание владельца «имя без фамилии оставляем» и без того выполняется:
-# санитайзер трогает только размеченные конструкции, а имя в свободном тексте
-# («Иван просит выгрузку») он не видел никогда.
 _CONTEXT_ADDRESS_RE = re.compile(
     r"\b(?P<label>address|адрес)\s*(?P<sep>[:=])\s*(?P<value>[^.;\n]{1,120})",
     re.IGNORECASE,
@@ -212,8 +187,6 @@ class KnownIssueMatch:
     status: str
     title: str
     playbook: dict[str, Any]
-    # Stage 151 review: cache fingerprint computed by lookup so callers (e.g.,
-    # augment_tool_error → match-event write) do not recompute it.
     fingerprint_hash: str | None = None
 
     def as_response(self) -> dict[str, Any]:
@@ -370,8 +343,6 @@ def should_skip_report_hint(exc: BaseException) -> bool:
 
 def build_error_fingerprint_hash(incident: FeedbackIncident) -> str | None:
     normalized_text = normalize_error_text(incident.error_excerpt)
-    # Stage 153 (F14): explicit `is not None` for http_status so http_status=0
-    # (connection reset etc.) still produces a fingerprint instead of None.
     if not (
         incident.http_status is not None
         or incident.error_code
@@ -429,7 +400,6 @@ def _reject_playbook(reason: str, detail: str = "") -> None:
 
 
 def validate_agent_playbook(raw_json: str | None) -> dict[str, Any] | None:
-    # Отсутствие playbook — не отказ: у большинства проблем он просто не написан.
     if not raw_json:
         return None
     try:
@@ -457,8 +427,6 @@ def validate_agent_playbook(raw_json: str | None) -> dict[str, Any] | None:
         if key == "recommended_tool_sequence":
             unknown = [tool for tool in value if tool not in TOOL_REQUIRED_SCOPES]
             if unknown:
-                # Имя инструмента — единственная часть playbook, которая может
-                # устареть без правки самого playbook: инструмент переименовали.
                 _reject_playbook("unknown_tool", ", ".join(unknown))
                 return None
         playbook[key] = value
@@ -490,11 +458,6 @@ def validate_match_rules_json(
     if not isinstance(data, dict) or data.get("version") != 1:
         return None
     conditions = data.get("all")
-    # Этап 305.3: пустой список условий проходил валидацию и совпадал с любым
-    # инцидентом. У проблемы с `related_tool = None` такая запись становится
-    # кандидатом почти на каждый отказ и затеняет остальные — выбирается первый
-    # по `priority`. Пока правила задавались только при создании проблемы, дыра
-    # была теоретической; команда правки делает её достижимой одним файлом.
     if not isinstance(conditions, list) or not conditions or len(conditions) > 16:
         return None
     for condition in conditions:
@@ -560,9 +523,6 @@ def _contains_all_members(actual: Any, expected: list[Any]) -> bool:
         return all(item in actual for item in expected)
     if isinstance(actual, str):
         return all(str(item) in actual for item in expected)
-    # Empty `expected` with non-collection actual: preserve `all([]) == True`
-    # semantics for backwards compatibility with rules using contains_all on
-    # absent fields with empty expected list.
     return not expected
 
 
@@ -602,9 +562,6 @@ def match_rules(raw_json: str | None, incident: FeedbackIncident) -> bool:
     return True
 
 
-# Заглушки, которыми агент заполняет «кода ошибки нет». `-` не выдумка: именно
-# так отсутствующий код печатает `triage_agent_feedback.py recent`, и агент,
-# видевший вывод разбора, повторит эту строку. Внешнее ревью 04.09.2026.
 _ERROR_CODE_PLACEHOLDERS = frozenset(
     {"-", "--", "—", "none", "null", "nil", "n/a", "na", "undefined", "unknown"}
 )
@@ -652,9 +609,6 @@ async def _ordered_known_issue_candidates(
     statuses: tuple[str, ...],
 ) -> AsyncIterator[KnownIssue]:
     fingerprint_hash = build_error_fingerprint_hash(incident)
-    # Отпечаток остаётся записанным в отчёте — он нужен для склейки повторов и
-    # для ручной привязки. Правом быть основанием для автоматического матча он
-    # пользуется только тогда, когда собран из признаков отказа.
     matchable_fingerprint = fingerprint_hash if _has_error_signal(incident) else None
     fingerprint_matches = (
         KnownIssue.error_fingerprint_hash == matchable_fingerprint
@@ -691,11 +645,6 @@ async def _ordered_known_issue_candidates(
             rule_matches.append(issue)
 
     if suppressed and not rule_matches:
-        # Отказ должен быть виден разбору: отчёт остался неразобранным не
-        # потому, что подходящей проблемы нет, а потому что основания не было.
-        # Счётчик считает только тех кандидатов, что и так были выбраны по
-        # инструменту: отдельного запроса ради диагностики здесь не делается,
-        # поэтому число — нижняя оценка, а не точный подсчёт.
         RUNTIME_LOGGER.info(
             "known_issue_match_skipped_no_error_signal",
             extra={
@@ -760,9 +709,6 @@ async def _enforce_report_rate_limit(
             .where(AgentFeedbackReport.account_id == account_id)
             .where(AgentFeedbackReport.created_at >= cutoff)
         )
-        # Stage 316: this is deliberately a channel bucket, not a source
-        # bucket. An MCP/OAuth call may also truthfully use source=human, but
-        # it must not be able to exhaust the dashboard form.
         if human_web_bucket:
             account_query = account_query.where(AgentFeedbackReport.is_human_web_submission.is_(True))
         account_count = await session.scalar(account_query)
@@ -822,9 +768,6 @@ async def create_feedback_report(
         known_issue = await find_known_issue_match(session, incident)
         now = _now()
         if known_issue is not None:
-            # Stage 153 (F4): atomic UPDATE avoids lost-update under concurrent
-            # feedback reports. Row-level serialization is provided by the SQL
-            # engine; no explicit `with_for_update` needed.
             await session.execute(
                 update(KnownIssue)
                 .where(KnownIssue.id == known_issue.id)
@@ -835,7 +778,6 @@ async def create_feedback_report(
                 )
                 .execution_options(synchronize_session=False)
             )
-            # Stage 151: persist match event atomically with report insert.
             await write_known_issue_match_event(
                 session,
                 known_issue_id=known_issue.id,
@@ -913,9 +855,6 @@ async def create_account_human_feedback_report(
             account_id=account_id,
             summary="Account dashboard feedback",
             details=details,
-            # 0 is an explicit marker for text stored as the person entered
-            # it; triage masks it at read time. It must not masquerade as a
-            # writer-sanitized report of the current redaction version.
             redaction_version=0,
             possible_pii=True,
             is_human_web_submission=True,
@@ -1004,15 +943,11 @@ async def write_auto_feedback_event(*, credentials, tool_name: str, exc: BaseExc
     bearer_token_id = getattr(credentials, "bearer_token_id", None)
     if account_id is None and bearer_token_id is None:
         return
-    # Stage 151: lookup happens in its own short-lived session so we don't
-    # hold two pool connections at once (avoids pool exhaustion under load).
     async with get_session_factory()() as lookup_session:
         known_issue = await find_known_issue_for_auto_event(lookup_session, incident)
     if known_issue is None:
         return
     known_issue_id = known_issue.id
-    # Stage 151: persist match event BEFORE dedup query so the event survives
-    # even when the report is later skipped by dedup window or per-minute cap.
     async with get_session_factory()() as event_session:
         await write_known_issue_match_event(
             event_session,
@@ -1046,7 +981,6 @@ async def write_auto_feedback_event(*, credentials, tool_name: str, exc: BaseExc
                 extra={"event_name": "feedback_auto_cap"},
             )
             return
-        # Stage 153 (F5): atomic UPDATE for auto-event report_count too.
         await session.execute(
             update(KnownIssue)
             .where(KnownIssue.id == known_issue_id)
@@ -1067,9 +1001,6 @@ async def write_auto_feedback_event(*, credentials, tool_name: str, exc: BaseExc
             related_tool=tool_name,
             summary=f"Matched known issue during {tool_name} failure",
             details="Auto-event created for a tool failure matching a verified known issue.",
-            # Этап 306: тот же код, по которому проблема и нашлась. Отпечаток
-            # считается из инцидента, а в отчёт ложилось имя python-класса —
-            # разбирающий видел один код, а сработал другой.
             error_code=incident.error_code,
             error_fingerprint_hash=fingerprint_hash,
             known_issue_id=known_issue_id,
@@ -1185,9 +1116,6 @@ async def augment_tool_error(
                 exc_info=True,
             )
     if known_issue is not None:
-        # Stage 151: best-effort write of injection match event in own session.
-        # Failure must NOT block the ToolError flow — log and continue.
-        # Reuse fingerprint already computed by lookup (no double HMAC).
         try:
             await asyncio.wait_for(
                 _persist_injection_match_event(
@@ -1204,18 +1132,9 @@ async def augment_tool_error(
                 extra={"event_name": "known_issue_match_event_write_failed", "tool_name": tool_name},
                 exc_info=True,
             )
-    # Этап 306: если поиск уже не смог — второй заход в ту же базу не делаем.
-    # Найдено ревью дифа: отказ платил 0.2 с за упавший поиск и ещё до 0.5 с за
-    # авто-событие, которое пошло бы в ту же недоступную базу. Открытый
-    # предохранитель существует ради быстрого отказа, и это ровно тот случай,
-    # когда лишнее ожидание вреднее пропущенной записи.
     if lookup_failed:
         return ToolError(f"{exc}\n\n{hint}") if blame_product else exc
     if not blame_product:
-        # Авто-отчёт — заявка «в продукте дефект». Для чужой опечатки это
-        # ложь, и ровно её этап 265.5 и убирал. Заодно журнал платит одну
-        # строку вместо двух: у потока отказов совпадение стоит `injection`
-        # и `auto`, здесь остаётся только `injection`.
         return exc if known_issue is None else type(exc)(
             f"{exc}\n\nKnown issue playbook: "
             + json.dumps(known_issue.as_response(), ensure_ascii=True, sort_keys=True)

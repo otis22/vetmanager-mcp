@@ -47,7 +47,6 @@ def bearer_runtime_patch():
     )
 
 
-# ── record_upstream_request ─────────────────────────────────────────────────
 
 
 def test_record_upstream_request_accumulates_count_and_latency():
@@ -72,7 +71,6 @@ def test_record_upstream_request_accumulates_count_and_latency():
     assert latency_200["max_seconds"] == pytest.approx(0.25, rel=1e-6)
 
 
-# ── record_tool_call ────────────────────────────────────────────────────────
 
 
 def test_record_tool_call_tracks_success_and_error_outcomes():
@@ -96,7 +94,6 @@ def test_record_tool_call_tracks_success_and_error_outcomes():
     assert snap["tool_calls_total"]["/rest/api/admission|POST|success"] == 1
 
 
-# ── correlation id propagation to VM API ────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -116,12 +113,9 @@ async def test_vm_api_request_includes_correlation_id_header():
     outgoing = route.calls.last.request.headers
     corr_id = outgoing.get("x-correlation-id")
     assert corr_id, f"expected X-Correlation-ID header, headers: {dict(outgoing)}"
-    # When no context is available (test runs outside HTTP), a fresh UUID4 hex
-    # is generated — 32 hex chars.
     assert len(corr_id) >= 8
 
 
-# ── upstream latency metric recorded on success ─────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -142,7 +136,6 @@ async def test_upstream_request_metric_recorded_on_success():
     assert snap["upstream_requests_total"][keys[0]] == 1
 
 
-# ── structured log + latency on timeout ─────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -168,12 +161,6 @@ async def test_timeout_emits_structured_warning_and_records_latency():
 
     handler = _ListHandler(level=logging.DEBUG)
     runtime_logger.addHandler(handler)
-    # Stage 101.8: alembic test earlier in the suite calls
-    # logging.config.fileConfig which defaults to
-    # `disable_existing_loggers=True`, flipping `vetmanager.runtime.disabled`
-    # to True. Revive it defensively (alembic/env.py now passes
-    # `disable_existing_loggers=False`, but keep this re-enable as belt-and-
-    # suspenders for any other dictConfig caller).
     prev_disabled = runtime_logger.disabled
     runtime_logger.disabled = False
     try:
@@ -204,8 +191,6 @@ async def test_timeout_emits_structured_warning_and_records_latency():
     record = timeout_records[0]
     assert record.domain == DOMAIN
     assert record.method == "GET"
-    # Stage 112.3 (super-review 2026-04-19): url_path replaced with entity
-    # name to avoid leaking customer IDs into log aggregation.
     assert record.entity == "client"
     assert isinstance(record.elapsed_ms, (int, float))
 
@@ -227,8 +212,6 @@ async def test_network_error_emits_structured_warning_and_records_latency(monkey
     Guards against regression where the two branches drift (e.g. wrong
     event_name, missing field, latency not recorded).
     """
-    # No real sleep between retries — otherwise 3 retries eat ~ whatever
-    # backoff_seconds yields; monkeypatch keeps the test fast & stable.
     async def _no_sleep(_):
         return None
     monkeypatch.setattr("vetmanager_client.asyncio.sleep", _no_sleep)
@@ -273,17 +256,14 @@ async def test_network_error_emits_structured_warning_and_records_latency(monkey
     record = network_records[0]
     assert record.domain == DOMAIN
     assert record.method == "GET"
-    # Stage 112.3: entity replaces url_path (privacy-safe).
     assert record.entity == "client"
     assert isinstance(record.elapsed_ms, (int, float))
-    # error_class preserved for debugging the underlying httpx exception type.
     assert record.error_class == "ConnectError"
 
     snap = snapshot_service_metrics()
     assert snap["upstream_requests_total"].get("vetmanager_api|connect_error") == 1
 
 
-# ── per-tool metric via crud_helpers ────────────────────────────────────────
 
 
 @pytest.mark.asyncio
@@ -299,8 +279,6 @@ async def test_crud_list_instrumented_with_tool_metric_on_success():
         await crud_list("/rest/api/client", limit=20, offset=0)
 
     snap = snapshot_service_metrics()
-    # Stage 98.7: _instrumented_call composes endpoint#operation label so
-    # list vs get_by_id vs create can be told apart on the same REST path.
     assert snap["tool_calls_total"].get("/rest/api/client#list|GET|success") == 1
     latency = snap["tool_call_latency_seconds"].get("/rest/api/client#list|GET")
     assert latency and latency["count"] == 1
@@ -324,7 +302,6 @@ async def test_crud_create_instrumented_with_error_outcome_on_failure():
     assert snap["tool_calls_total"].get("/rest/api/client#create|POST|error") == 1
 
 
-# ── Prometheus exposition ───────────────────────────────────────────────────
 
 
 def test_prometheus_output_exposes_new_metrics():
@@ -342,7 +319,6 @@ def test_prometheus_output_exposes_new_metrics():
     assert "vetmanager_upstream_request_latency_seconds" in text
     assert "vetmanager_tool_calls_total" in text
     assert "vetmanager_tool_call_latency_seconds" in text
-    # And the concrete labeled rows are present
     assert 'target="vetmanager_api"' in text
     assert 'endpoint="/rest/api/pet"' in text
     assert 'tool="pet"' in text

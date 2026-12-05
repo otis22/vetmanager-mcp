@@ -377,7 +377,6 @@ async def test_cross_worker_issuance_waits_for_failed_first_insert(monkeypatch):
         async with factory() as session:
             assert (await session.get(AccountFirstSession, other_id)).first_tool_success_at == first_success
 
-        # The same account lock must serialize a bearer issuer against OAuth.
         async with factory() as session:
             mixed = Account(email="stage374-race-mixed@example.test", created_at=datetime.now(timezone.utc))
             session.add(mixed)

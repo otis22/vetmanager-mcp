@@ -161,7 +161,6 @@ def test_stage399_projection_live(live_server_url):
               json.dumps({"contact_present": True, "contact_values_masked": True,
                           "owner_contact_verified": owner_contact_verified}))
 
-        # Pick a real row with a nonempty contact; compare in memory only.
         _, clients = invoke("get_clients", {"limit": 100})
         client_rows = clients["data"]["client"]
         contact_keys = ("cell_phone", "home_phone", "work_phone", "email", "address")

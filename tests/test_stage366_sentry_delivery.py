@@ -22,8 +22,6 @@ from tool_error_tracking import ToolErrorTrackingMiddleware
 def transport():
     reset_service_metrics()
     with warnings.catch_warnings():
-        # SDK 2.x has no supported reset API; its guard restores the prior
-        # client, but warns about the context-manager form under strict CI.
         warnings.filterwarnings("ignore", message="Using the return value of sentry_sdk.init as a context manager", category=DeprecationWarning)
         with sentry_sdk.init(
             dsn="http://public@127.0.0.1:1/1",
@@ -160,8 +158,6 @@ def test_queue_overflow_on_caller_thread_is_counted_without_changing_capture(tra
     ],
 )
 def test_urllib3_wrapped_network_failure_keeps_root_cause(transport, socket_failure, reason):
-    # Let urllib3 build its own NameResolutionError/NewConnectionError and
-    # MaxRetryError wrappers; mocking _pool.request would skip the risky path.
     with patch("urllib3.connection.connection.create_connection", side_effect=socket_failure):
         transport._send_envelope(_envelope("event"))
     assert snapshot_service_metrics()["sentry_delivery_lost_total"] == {reason: 1}

@@ -1,6 +1,6 @@
 """The production/test base image must resolve Uvicorn auto to its native paths."""
 
-import httptools  # noqa: F401 - absence is a failing guard
+import httptools  # noqa: F401
 import uvicorn
 import uvloop
 

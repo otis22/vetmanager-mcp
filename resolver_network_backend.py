@@ -25,10 +25,10 @@ class _ResolverStream(httpcore.AsyncNetworkStream):
                 ssl_context, server_hostname=server_hostname, timeout=timeout
             )
         except asyncio.CancelledError:
-            source = self._inner._stream  # httpcore AnyIOStream private field
+            source = self._inner._stream
             while hasattr(source, "transport_stream"):
                 source = source.transport_stream
-            transport = source._transport  # AnyIO SocketStream private field
+            transport = source._transport
             transport.abort()
             raise
         return _ResolverStream(stream)

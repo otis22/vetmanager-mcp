@@ -64,11 +64,11 @@ def test_a_phone_is_found_however_it_is_written(written):
 @pytest.mark.parametrize(
     "value",
     [
-        "643094100123456",   # микрочип питомца, 15 цифр
-        "4600051000057",     # штрихкод товара, 13 цифр
-        "7712345678",        # ИНН юрлица, 10 цифр — совпадает по длине с телефоном
-        "2026-08-31 10:11",  # дата со временем
-        "12345",             # внутренний идентификатор
+        "643094100123456",
+        "4600051000057",
+        "7712345678",
+        "2026-08-31 10:11",
+        "12345",
     ],
 )
 def test_numbers_that_are_not_phones_survive(value):
@@ -98,8 +98,6 @@ def test_a_full_name_is_found_but_a_clinic_name_is_not():
 
     assert clean["rows"][0]["Кто"] == REDACTED_NAME
     assert clean["rows"][1]["Кто"] == REDACTED_NAME
-    # Two capitalised words are a name as often as they are a company or a
-    # street, and a report that redacts its own service names is useless.
     assert clean["rows"][2]["Кто"] == "Клиника Айболит"
     assert clean["rows"][3]["Кто"] == "ООО Ветмир"
     assert clean["rows"][4]["Кто"] == "Вакцинация комплексная"
@@ -210,7 +208,6 @@ def test_the_reserved_room_is_charged_only_to_the_tokens_that_get_the_requiremen
     assert _validate_intent_text(longest, reserve=reserve) == longest
     with pytest.raises(ToolInputError):
         _validate_intent_text("я" * (INTENT_MAX_LENGTH - reserve + 1), reserve=reserve)
-    # And the full length still passes for a token that gets no requirement.
     assert _validate_intent_text("я" * INTENT_MAX_LENGTH, reserve=0)
 
 
@@ -221,9 +218,6 @@ def test_the_report_right_never_comes_without_full_reading():
     from tool_access_registry import TOKEN_PRESET_SCOPES
     from token_scopes import SCOPE_REPORT_AI_WRITE, SUPPORTED_TOKEN_SCOPES
 
-    # Only rights some tool actually asks for: `messaging.read` is a legacy
-    # scope no tool requires, so holding it or not changes nothing a report
-    # could reach.
     from tool_access_registry import TOOL_REQUIRED_SCOPES
 
     in_use = {scope for scopes in TOOL_REQUIRED_SCOPES.values() for scope in scopes}
@@ -235,16 +229,10 @@ def test_the_report_right_never_comes_without_full_reading():
             assert reading.issubset(set(scopes)), preset
 
 
-# The probe behind the wording shown to owners: what the three layers stop, and
-# what they do not. Written as a test so the claim on the page cannot quietly
-# stop being true.
 @pytest.mark.parametrize(
     ("value", "expected_to_be_hidden"),
     [
         ("Иванов Пётр Сергеевич", True),
-        # A database column holds the same name shouted, lowercased or
-        # transliterated, and a rule that knew one form would look like it
-        # worked while leaking the other three.
         ("иванов петр сергеевич", True),
         ("ИВАНОВ ПЕТР СЕРГЕЕВИЧ", True),
         ("Ivanov Petr Sergeevich", True),
@@ -263,22 +251,14 @@ def test_the_report_right_never_comes_without_full_reading():
         ("ivanov@example.com", True),
         ("г. Краснодар, ул. Ленина, д. 5, кв. 12", True),
         ("ул. Красная, д. 12", True),
-        # Stage 277 closed the two-word form with a dictionary of given names:
-        # shape cannot tell `Иванов Пётр` from `Клиника Вера`, but a dictionary
-        # can. The lone surname is still the stated residual.
         ("Иванов Пётр", True),
         ("Иванов", False),
-        # And the data a report exists for must survive.
-        # A report grouped by street is an ordinary question, and a diagnosis
-        # is not a patronymic however it ends.
         ("улица Красных Партизан", False),
         ("проспект Чекистов", False),
         ("Вялый паралич", False),
         ("Ампициллин 500 мг", False),
         ("Вакцинация комплексная", False),
         ("Клиника Айболит", False),
-        # Stage 277 markers: a clinic keeps its name even when that name is a
-        # person's, and a service keeps its three ordinary words.
         ("Клиника Вера", False),
         ("Вера Плюс", False),
         ("Стрижка когтей собаке", False),
@@ -298,5 +278,4 @@ def test_the_page_states_what_reports_can_and_cannot_promise():
     from web_html import REPORT_PRIVACY_NOTE
 
     assert "три слоя" in REPORT_PRIVACY_NOTE
-    # A promise without its limit is the thing this whole stage came from.
     assert "гарант" in REPORT_PRIVACY_NOTE

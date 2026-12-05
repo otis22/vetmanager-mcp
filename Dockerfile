@@ -1,8 +1,6 @@
 ARG BASE_IMAGE=ghcr.io/otis22/python:3.12-slim@sha256:d632bda0952ef8a17cd233c1f50b987c6ea31423e9b797aad792fd8f8762e336
 FROM ${BASE_IMAGE} AS base
 
-# Build args so files created in the container are owned by the host user,
-# preventing permission issues with bind-mounted source code.
 ARG UID=1000
 ARG GID=1000
 ARG ERROR_TRACKING_RELEASE=unknown
@@ -14,17 +12,10 @@ RUN groupadd -g "${GID}" app && \
 
 WORKDIR /app
 
-# No apt step on purpose. `curl` was here only for the healthcheck below, and
-# the image already carries a Python that can make the same request. Reaching
-# deb.debian.org costs a build-time dependency on a network path this host does
-# not have: 27.08.2026 the deploy failed twice because Fastly's IPv4 addresses
-# time out from this VDS — the host itself only gets through over IPv6, which
-# containers do not have.
 
 COPY requirements/production.txt /tmp/production-requirements.txt
 RUN pip install --require-hashes --timeout 120 --no-cache-dir -r /tmp/production-requirements.txt
 
-# ── Production image ─────────────────────────────────────────────────────────
 FROM base AS production
 
 COPY . .
@@ -39,7 +30,6 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
 
 CMD ["python", "server.py"]
 
-# ── Test image (includes Playwright, pytest, respx) ──────────────────────────
 FROM base AS test
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
@@ -47,7 +37,6 @@ ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 COPY requirements/test.txt /tmp/test-requirements.txt
 RUN pip install --require-hashes --timeout 120 --no-cache-dir -r /tmp/test-requirements.txt
 
-# Node из Playwright требует libatomic ещё до установки зависимостей браузера.
 RUN apt-get update && \
     apt-get install -y --no-install-recommends libatomic1 && \
     rm -rf /var/lib/apt/lists/* && \

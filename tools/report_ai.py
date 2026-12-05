@@ -68,7 +68,6 @@ from clinic_timezone import (
 
 
 INTENT_MAX_LENGTH = 20000
-# Релиз 18.09: `/data` отдаёт до 10000 строк; `limited` показывает обрезку.
 REPORT_AI_DATA_ROW_LIMIT = 10000
 REPORT_AI_LARGE_RESULT_GUIDANCE_THRESHOLD = 9000
 REPORT_AI_LONG_QUEUED_THRESHOLD_SECONDS = 30
@@ -89,8 +88,6 @@ REPORT_AI_RATING_GUIDANCE = (
     "A NEEDS_CLARIFICATION job is not a failed report: ask its questions and "
     "create a new job instead of rating it."
 )
-# Stage 510: the job failed with questions; clarification_questions are
-# model-written upstream text, bounded before they reach the agent.
 REPORT_AI_NEEDS_CLARIFICATION = "NEEDS_CLARIFICATION"
 REPORT_AI_CLARIFICATION_MAX_QUESTIONS = 5
 REPORT_AI_CLARIFICATION_MAX_QUESTION_CHARS = 500
@@ -164,9 +161,6 @@ _REPORT_AI_STAGE_BY_STATUS = {
 _REPORT_AI_TERMINAL_OUTCOMES = frozenset({
     "saved", "existing_report_matched", "failed", "rejected",
 })
-# Stage 252.3: stages where the service is supposed to be working. Waiting here
-# past the limit is a hang; `needs_confirmation` waits for a person and
-# `ready_to_save` waits for the caller, so neither belongs.
 _REPORT_AI_ACTIVE_STAGE_STATUSES = ("recognizing", "building_preview")
 _REPORT_AI_WAIT_DONE_STATUSES = frozenset({
     "needs_confirmation", "ready_to_save", "built", "saved", "existing_report_matched",
@@ -248,7 +242,7 @@ def _is_reject_pending(job: dict) -> bool:
             return False
         except Exception as exc:
             _report_ai_observation_failed(exc, operation="reject_pending_read")
-            return True  # A stale candidate must not be recommended after Redis fails.
+            return True
     if started is None:
         return False
     if job.get("status") in _REPORT_AI_WAIT_DONE_STATUSES - {"needs_confirmation"}:
@@ -360,7 +354,6 @@ async def _finish_failed_report_ai_rating_action(payload: dict) -> None:
     if payload.get("success") is not True or job.get("status") != "failed":
         return
     if job.get("error_code") == REPORT_AI_NEEDS_CLARIFICATION:
-        # Stage 510: the next step is a new job, not a rating of this one.
         job.pop("mcp_rating_unavailable", None)
         return
     credentials = get_current_runtime_credentials()
@@ -1241,8 +1234,6 @@ def _annotate_report_ai_workarounds(payload: dict) -> dict:
         job.setdefault("mcp_workaround", _report_ai_provider_unreachable_workaround())
     elif _looks_like_goods_good_id_preview_failure(job):
         job.setdefault("mcp_workaround", _report_ai_goods_good_id_workaround())
-    # The upstream calls this field safe, but PREVIEW_FAILED can contain raw
-    # SQLSTATE and SQL. Classify legacy messages above, then drop their text.
     if job.get("error_message_safe") is not None and job["error_message_safe"] != "":
         job["error_message_safe"] = (
             "Report AI job failed; follow mcp_workaround when present."
@@ -1317,10 +1308,6 @@ async def _annotate_report_ai_queue_diagnostics(payload: dict, *, now: float | N
         return payload
 
     status = str(job.get("status") or "")
-    # The queue answers "how long until this starts"; an active stage answers
-    # "how long has this stage stopped moving". Mixing them would hand a job
-    # that merely queued for an hour an instant wait-limit on its first second
-    # of recognising.
     if status == "queued":
         observed_age_seconds = await asyncio.to_thread(_observe_report_ai_queue, job, now=now)
         upstream_age_seconds = await _upstream_job_age_seconds(job)
@@ -1358,7 +1345,6 @@ async def _annotate_report_ai_queue_diagnostics(payload: dict, *, now: float | N
         ),
     }
     if age_scope == "job":
-        # Kept for callers that already read the queue-specific field.
         diagnostics["observed_queued_age_seconds"] = diagnostic_age_seconds
     diagnostics["age_source"] = age_source
     for field_name in ("created_at", "updated_at"):
@@ -1382,16 +1368,10 @@ async def _annotate_report_ai_queue_diagnostics(payload: dict, *, now: float | N
         })
 
     job.setdefault("mcp_queue_diagnostics", diagnostics)
-    # The queue counter keeps meaning "waiting to start"; a stalled working
-    # stage is a different question and gets its own counter.
     if age_scope == "job":
         record_report_ai_long_queued_poll()
     else:
         record_report_ai_stage_stall_poll()
-    # The log contract is split the same way the metric is: an external alert
-    # on `report_ai_job_long_queued` was written to mean the queue, and a
-    # stalled working stage is a different failure. The queue keeps its event
-    # name and its `observed_queued_age_seconds`; the stage gets its own.
     if age_scope == "job":
         event_name = "report_ai_job_long_queued"
         age_field = "observed_queued_age_seconds"
@@ -1421,9 +1401,6 @@ async def _annotate_report_ai_job_payload(payload: dict) -> dict:
     raw_job = _extract_job(payload)
     raw_code = raw_job.get("error_code")
     annotated = await asyncio.to_thread(_annotate_report_ai_workarounds, payload)
-    # Stage 252.3: the lifecycle observation is updated first — the diagnostics
-    # read the current stage's clock from it, and on the first poll of a new
-    # stage a stale observation would still hold the previous stage's time.
     job = _extract_job(annotated)
     if job:
         _best_effort_observation("status_lifecycle", _observe_report_ai_lifecycle, job,
@@ -1550,10 +1527,6 @@ def _annotate_report_ai_data_payload(payload: dict) -> dict:
     return payload
 
 
-# Stage 275, layer three. Asked before the report is built, so the personal
-# columns are never selected in the first place — the other two layers only get
-# to clean what already arrived. Constant on purpose: an identical request must
-# stay identical, or upstream deduplication stops recognising repeats.
 DEPERSONALIZED_INTENT_REQUIREMENT = (
     "Важно: не включай в результат персональные данные — "
     "ФИО клиентов и сотрудников, телефоны, адреса и электронную почту. "
@@ -1610,9 +1583,6 @@ def _validate_report_title(title: str) -> str:
 def _classify_report_ai_data_failure(exc: VetmanagerError) -> None:
     if exc.status_code != 500 or exc.error_code != "INTERNAL_ERROR":
         return
-    # The upstream normally says only "Внутренняя ошибка", but its message is
-    # untrusted. Keep HTTP/code and a fixed excerpt for KI 60; never pass raw
-    # upstream text to feedback matching or no-match traces.
     exc.feedback_safe_excerpt = (
         "Report AI data read failed (INTERNAL_ERROR, HTTP 500): Внутренняя ошибка"
     )
@@ -1628,8 +1598,6 @@ def _classify_report_ai_data_failure(exc: VetmanagerError) -> None:
 def _tool_error_from_vm(exc: VetmanagerError, *, create_not_sent: bool = False) -> ToolError:
     """Keep machine codes, but never pass arbitrary upstream messages or SQL."""
     if isinstance(exc, AuthError) and exc.error_code == SCOPE_DENIED_ERROR_CODE:
-        # Generated by our scope layer, not Vetmanager. Its group guidance is
-        # the point of the denial and is safe to preserve verbatim.
         return reportable_error(str(exc))
     if create_not_sent:
         return reportable_error(
@@ -1858,9 +1826,6 @@ def _safe_export_error(
             message = (
                 "Report is not REST-exportable: Vetmanager denied StartReport for this report_id."
             )
-            # Stage 265.6: when the caller chose the report_id, this is a
-            # precondition its own docstring states, not a defect. Sentry issue
-            # PYTHON-N is exactly this refusal, filed against us.
             if report_id_from_caller:
                 return ToolInputError(message)
             return reportable_error(message)
@@ -1884,8 +1849,6 @@ def _is_retryable_export_file_error(exc: VetmanagerError) -> bool:
     )
 
 
-# Stage 276: what the CDN is allowed to answer with, and how long we wait for
-# it. An HTML error page parsed as CSV would be stored and served as a report.
 _EXPORT_DOWNLOAD_TIMEOUT = httpx.Timeout(connect=10.0, read=60.0, write=10.0, pool=10.0)
 
 
@@ -1948,9 +1911,6 @@ async def _download_export_bytes(locator: str) -> io.BytesIO:
             "The export file could not be downloaded from Vetmanager storage."
         ) from None
     finally:
-        # Stage 278: silencing httpx took away the only place this request's
-        # status and duration were visible. Our own record keeps both and knows
-        # nothing about the address.
         record_upstream_request(
             target="report_export_storage",
             status=status,
@@ -1977,8 +1937,6 @@ def _uncertain_create_error(client: VetmanagerClient, *, code: str) -> Vetmanage
     correlation = client.last_outbound_correlation_id
     status = client.last_response_status_code
     failure_class = code.removeprefix("REPORT_AI_CREATE_").lower()
-    # Both fields come from the actual outbound request/response, never from
-    # an upstream error string or the free-text report intent.
     RUNTIME_LOGGER.warning(
         "report_ai_create_uncertain",
         extra={"event_name": "report_ai_create_uncertain", "failure_class": failure_class, "code": code,
@@ -1995,8 +1953,6 @@ def _uncertain_create_error(client: VetmanagerClient, *, code: str) -> Vetmanage
         "Otherwise give the correlation to an operator to check the job state before any new creation.",
         status_code=status, error_code=code,
     )
-    # The public response and structured log carry the correlation. Feedback
-    # fingerprints must group the same failure across different requests.
     error.feedback_safe_excerpt = (
         f"Report AI creation outcome is uncertain (class {failure_class}; "
         f"code {code}; HTTP {status if status is not None else 'unknown'})."
@@ -2114,8 +2070,6 @@ async def _start_report_export(
         payload = _ensure_start_report_payload(payload)
         report_file_id = _extract_report(payload).get("report_file_id")
         if tool_name == "get_report_ai_job_export":
-            # Proof is optional. A missing signing key must not turn a
-            # successful StartReport into a retryable error and duplicate it.
             try:
                 credentials = get_current_runtime_credentials()
                 subject_type, subject_id = _export_subject(credentials)
@@ -2195,8 +2149,6 @@ def register(mcp: FastMCP) -> None:
         """
         wait_seconds = _validate_report_ai_wait_seconds(wait_seconds)
         try:
-            # The requirement is part of what upstream must fit, so its length
-            # is reserved before the user's own text is measured.
             original_intent = _validate_intent_text(intent_text, reserve=_privacy_requirement_reserve())
             intent = _intent_with_privacy_requirement(original_intent)
             payload = await _call_vm(
@@ -2752,16 +2704,11 @@ def register(mcp: FastMCP) -> None:
             _complete_report_ai_export(file_id, outcome="error")
             raise
 
-        # Stage 276: from here on the file is ours. Vetmanager's own address is
-        # a public CDN link that serves the raw export to anyone who has it, so
-        # it never leaves this function — not in the answer, not in an error.
         try:
             locator, delimiter = _pick_csv_locator(_extract_report(payload))
             raw = await _download_export_bytes(locator)
             credentials = get_current_runtime_credentials()
             depersonalize = bool(getattr(credentials, "is_depersonalized", False))
-            # Cleaning is CPU work over every cell, and a 25 MB export is
-            # hundreds of thousands of them: off the event loop it goes.
             subject_type, subject_id = _export_subject(credentials)
             ai_origin = report_export.verify_ai_export_proof(
                 ai_export_proof, report_file_id=file_id, domain=credentials.domain,

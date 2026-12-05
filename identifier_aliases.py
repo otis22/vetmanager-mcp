@@ -94,7 +94,6 @@ def normalize_result(value, *, report_mode: bool = False, report_rows: bool = Fa
         return value
     result = {}
     conflicts = []
-    # An explicit canonical key wins independent of the VM object's key order.
     for key, item in value.items():
         if isinstance(key, str) and canonical_name(key) == key:
             result[key] = normalize_result(item, report_mode=report_mode,
@@ -149,7 +148,6 @@ def canonical_tool(func, *, tool_name: str, report_mode: bool = False):
         ))
     public_signature = original.replace(parameters=renamed)
     if tool_name.endswith("_by_id") and "id" not in public_signature.parameters:
-        # Medical cards already publish and validate their own id alias.
         primary_ids = [parameter.name for parameter in public_signature.parameters.values()
                        if parameter.name.endswith("_id")
                        and parameter.default is inspect.Parameter.empty]

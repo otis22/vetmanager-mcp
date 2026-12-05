@@ -113,7 +113,7 @@ async def test_alias_owner_embedded_and_fallback_matrix(
     candidate = result["data"]["pets"][0]
     assert candidate["id"] == 7 and candidate["client_id"] == 42
     assert candidate["alias"] == "Рекс" and candidate["status"] == "alive"
-    assert candidate["owner"]["name"] != ""  # names remain usable or sanitized
+    assert candidate["owner"]["name"] != ""
     if masked:
         assert candidate["owner"]["phone"] == "[redacted-phone]"
     elif depersonalized:

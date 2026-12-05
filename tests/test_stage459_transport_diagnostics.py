@@ -139,7 +139,6 @@ def test_oracle_checks_only_after_successful_pool_cleanup(tmp_path):
     oracle = ResourceOracle('node-a', snapshot_fds)
     left, right = socket.socketpair()
     try:
-        # The pool is allowed to hold a live connection during the node.
         assert left.fileno() in snapshot_fds()
     finally:
         left.close(); right.close()

@@ -84,8 +84,6 @@ def test_postgres_journal_index_upgrade_plan_and_downgrade(caplog):
                 WHERE c.relname='ix_token_usage_logs_account_event_at'
             """)).scalar_one()
             assert valid is True
-            # The first query mirrors the scan's bounded EXISTS for a quiet
-            # account. The second mirrors the descending last-request lookup.
             probe_plan = "\n".join(conn.execute(sa.text("""
                 EXPLAIN (ANALYZE, BUFFERS)
                 SELECT a.id FROM accounts a WHERE a.id=:account AND EXISTS (
@@ -149,16 +147,12 @@ def test_postgres_journal_index_upgrade_plan_and_downgrade(caplog):
         assert "ix_token_usage_logs_account_event_at" not in {
             i["name"] for i in sa.inspect(engine).get_indexes("token_usage_logs")
         }
-        # Simulate a process dying after CREATE INDEX CONCURRENTLY committed
-        # but before Alembic advanced its revision marker.
         with engine.begin() as conn:
             conn.execute(sa.text("""
                 CREATE INDEX ix_token_usage_logs_account_event_at
                 ON token_usage_logs (account_id, event_type, event_at)
             """))
         command.upgrade(config, "head")
-        # Simulate a process dying after DROP INDEX CONCURRENTLY committed
-        # but before Alembic advanced the downgrade revision marker.
         with engine.connect() as conn:
             conn = conn.execution_options(isolation_level="AUTOCOMMIT")
             conn.execute(sa.text("DROP INDEX CONCURRENTLY ix_token_usage_logs_account_event_at"))
