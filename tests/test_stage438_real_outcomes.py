@@ -11,6 +11,7 @@ import pytest
 
 from exceptions import AuthError, VetmanagerError
 from tests import real_suite_outcomes as outcomes
+from tests.transport_diagnostics import write_diagnostic
 from scripts.run_opt_in_real_test_suite import configuration_errors, contour_inventory, read_outcome
 from scripts import run_opt_in_real_test_suite as real_runner
 from tests.test_e2e_real import call
@@ -153,6 +154,26 @@ def test_runner_rejects_skip_error_in_either_group(monkeypatch, capsys, bad_grou
     output = capsys.readouterr().out
     assert "skipped-error=1" in output
     assert "skipped-error: synthetic::test" in output
+
+
+def test_runner_keeps_diagnostics_for_both_real_groups(monkeypatch, tmp_path):
+    monkeypatch.setattr(real_runner.os, "environ", {"REAL_JUNIT_DIR": str(tmp_path)})
+
+    def finish_group(command, *, env, check):
+        evidence = Path(env["REAL_JUNIT_DIR"]) / "resource-session.json"
+        write_diagnostic(evidence, {"schema_version": 1, "ownership_errors": []})
+        Path(env["PYTEST_REAL_OUTCOME_FILE"]).write_text(json.dumps({
+            "collected": 1, "counts": {"passed": 1, "failed": 0,
+                                      "skipped-not-configured": 0, "skipped-error": 0},
+            "not_configured": [], "skip_errors": [],
+        }))
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(real_runner.subprocess, "run", finish_group)
+    assert real_runner.main() == 0
+    for label in ("real-group-1", "real-group-2"):
+        assert (tmp_path / label / "resource-session.json").is_file()
+        assert (tmp_path / f"{label}.outcome.json").is_file()
 
 
 @pytest.mark.parametrize("process_exit,write_report", [(0, False), (2, True)])

@@ -136,11 +136,15 @@ def main(argv=None) -> int:
             label = f"real-group-{index}" if args.group_nodes_file is None else "group"
             path = (junit_dir / f"{label}.outcome.json" if junit_dir is not None
                     else Path(temp_dir) / f"group-{index}.json")
-            path.unlink(missing_ok=True)
-            env["PYTEST_REAL_OUTCOME_FILE"] = str(path)
+            group_env = {**env, "PYTEST_REAL_OUTCOME_FILE": str(path)}
             if junit_dir is not None:
+                if args.group_nodes_file is None:
+                    diagnostic_dir = junit_dir / label
+                    diagnostic_dir.mkdir()
+                    group_env["REAL_JUNIT_DIR"] = str(diagnostic_dir)
                 command = [*command, f"--junitxml={junit_dir / (label + '.xml')}"]
-            completed = subprocess.run(command, env=env, check=False)
+            path.unlink(missing_ok=True)
+            completed = subprocess.run(command, env=group_env, check=False)
             if completed.returncode != 0:
                 failed = True
             try:
