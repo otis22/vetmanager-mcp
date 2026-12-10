@@ -660,8 +660,8 @@
     "sha256": "a0255f4fe2be604cd152c99f9763fb85486c6b0613bfd2a8ad05a5213cecd139"
   },
   "tests/test_stage298_7_preview_offers_only_what_it_can_do.py": {
-    "count": 10,
-    "sha256": "7830423da085180e4a19ef89af9eaeea21fd131cebbee76898dd7e8bded841c0"
+    "count": 35,
+    "sha256": "02e9135ac78f9299dec933433765f7ce0e07ddb82d19c641d8631c10b3c40c6d"
   },
   "tests/test_stage298_8_price_tool_says_what_it_does.py": {
     "count": 8,
@@ -752,8 +752,8 @@
     "sha256": "6be979c41d3dfe5e3c18396145e48c6aef8925753f2774d03f6ca0701595ea81"
   },
   "tests/test_stage322_repricing_recovery.py": {
-    "count": 11,
-    "sha256": "f77c22714ac0113b0a6c6c79630e43309d2865cd91cbb54bf8eec2d7352f2549"
+    "count": 12,
+    "sha256": "7ed65da178b2e62bdcbd6a46f4eb1af1b61f89933768c8258105405aadf9899a"
   },
   "tests/test_stage323_honest_pagination.py": {
     "count": 22,
@@ -1224,8 +1224,8 @@
     "sha256": "9535dacefe09ffbcff7d97ca6541d455ce477159955dbd2455ed6a83454f65e4"
   },
   "tests/test_stage438_real_outcomes.py": {
-    "count": 20,
-    "sha256": "6ddb24ea35335c311544bd15594bc7c4eb8657d6d2d5991081e22f26a1d72f2c"
+    "count": 21,
+    "sha256": "6d4241f976761b1465ca5096daaac28ee5b6293f72311e58b96fd01facc55f90"
   },
   "tests/test_stage439_report_money_redaction.py": {
     "count": 27,

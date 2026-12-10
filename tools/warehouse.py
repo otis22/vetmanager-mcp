@@ -496,8 +496,18 @@ def register(mcp: FastMCP) -> None:
         except (InvalidOperation, TypeError, ValueError):
             raise reportable_error(f"Sale parameter carries an unusable {field}: {value!r}")
 
-    async def _all_rows(endpoint: str, key: str, filters: list, what: str) -> list[dict]:
-        """Все строки, а не первая страница.
+    def _fetch_limit_message(what: str, total: int) -> str:
+        return (
+            f"{what}: Vetmanager reports {total} records, above the "
+            f"{_PRICE_UPDATE_FETCH_LIMIT} this tool will read. A repricing that "
+            "wide is done from a report and by hand — a partial pass over prices "
+            "is worse than none."
+        )
+
+    async def _all_rows(
+        endpoint: str, key: str, filters: list, what: str, *, group_id: int | None = None,
+    ) -> tuple[list[dict] | None, int]:
+        """Return a complete list, or its count alone when above the read limit.
 
         Внешнее ревью 05.09.2026 (finding high): выборка шла одной страницей по
         100 и игнорировала `totalCount`. На большой группе превью было бы
@@ -517,7 +527,6 @@ def register(mcp: FastMCP) -> None:
             )
             data = payload.get("data", {}) if isinstance(payload, dict) else {}
             rows = data.get(key) if isinstance(data, dict) else None
-            batch = [row for row in rows or [] if isinstance(row, dict)]
             total = data.get("totalCount") if isinstance(data, dict) else None
             if isinstance(total, bool) or not isinstance(total, int) or total < 0:
                 raise reportable_error(
@@ -531,13 +540,17 @@ def register(mcp: FastMCP) -> None:
                     f"{what}: Vetmanager changed totalCount during pagination; "
                     "no prices were changed."
                 )
-            if total > _PRICE_UPDATE_FETCH_LIMIT:
-                raise ToolInputError(
-                    f"{what}: Vetmanager reports {total} records, above the "
-                    f"{_PRICE_UPDATE_FETCH_LIMIT} this tool will read. A repricing that "
-                    "wide is done from a report and by hand — a partial pass over prices "
-                    "is worse than none."
+            if group_id is None and total > _PRICE_UPDATE_FETCH_LIMIT:
+                return None, total
+            if total == 0 and rows is None:
+                rows = []
+            if payload.get("success") is False or not isinstance(rows, list) or not all(
+                isinstance(row, dict) for row in rows
+            ):
+                raise reportable_error(
+                    f"{what}: Vetmanager returned an invalid list; no prices were changed."
                 )
+            batch = rows
             if len(batch) > page_size:
                 raise reportable_error(
                     f"{what}: Vetmanager returned more rows than requested; "
@@ -556,6 +569,20 @@ def register(mcp: FastMCP) -> None:
                         "no prices were changed."
                     )
                 seen_ids.add(item_id)
+            if group_id is not None and any(
+                str(item.get("group_id")) != str(group_id) for item in batch
+            ):
+                raise reportable_error(
+                    f"{what}: Vetmanager returned a good outside the requested group; "
+                    "no prices were changed."
+                )
+            if total > _PRICE_UPDATE_FETCH_LIMIT:
+                if len(batch) != page_size:
+                    raise reportable_error(
+                        f"{what}: Vetmanager returned an invalid over-limit page; "
+                        "no prices were changed."
+                    )
+                return None, total
             collected.extend(batch)
             if len(collected) > total:
                 raise reportable_error(
@@ -569,16 +596,17 @@ def register(mcp: FastMCP) -> None:
                     "no prices were changed."
                 )
             if offset >= total:
-                return collected
+                return collected, total
 
     async def _rows_for_good(good_id: int, clinic_id: int) -> list[dict]:
         filters = [_filter_eq("good_id", good_id)]
         if clinic_id:
             filters.append(_filter_eq("clinic_id", clinic_id))
-        return await _all_rows(
-            "/rest/api/goodSaleParam", "goodSaleParam", filters,
-            f"price rows of good {good_id}",
-        )
+        what = f"price rows of good {good_id}"
+        rows, total = await _all_rows("/rest/api/goodSaleParam", "goodSaleParam", filters, what)
+        if rows is None:
+            raise ToolInputError(_fetch_limit_message(what, total))
+        return rows
 
     async def _count_rows(filters: list) -> int | None:
         """Сколько строк подходит под фильтр — без вычитывания самих строк.
@@ -624,10 +652,10 @@ def register(mcp: FastMCP) -> None:
             return None, None
         return total, max(total - derived, 0)
 
-    async def _goods_in_group(group_id: int) -> list[dict]:
+    async def _goods_in_group(group_id: int) -> tuple[list[dict] | None, int]:
         return await _all_rows(
             "/rest/api/good", "good", [_filter_eq("group_id", group_id)],
-            f"goods in group {group_id}",
+            f"goods in group {group_id}", group_id=group_id,
         )
 
     @mcp.tool
@@ -647,8 +675,9 @@ def register(mcp: FastMCP) -> None:
         sends no write request at all.
 
         A good does NOT have one price. `good_sale_param` holds a row per clinic
-        and per sale unit, so the preview lists the update variants and how many
-        rows each one touches. Rows where `price_formation` is `increase` derive
+        and per sale unit, so the preview lists update variants with row counts
+        when known. A group above the goods read limit has unknown row counts
+        and cannot be selected in the preview. Rows where `price_formation` is `increase` derive
         their price from a markup: writing `price` there looks done and changes
         nothing, so such a row is refused.
 
@@ -718,22 +747,35 @@ def register(mcp: FastMCP) -> None:
         good_rows = await _rows_for_good(good_id, clinic_id) if good_id else [row]
         group_id = int(good.get("group_id") or 0)
         needs_group = not confirm or scope == "group"
-        group_goods = await _goods_in_group(group_id) if group_id and needs_group else []
+        group_goods, group_goods_count = (
+            await _goods_in_group(group_id) if group_id and needs_group else ([], 0)
+        )
+        group_limit_note = ""
+        if group_goods is None:
+            group_limit_note = _fetch_limit_message(f"goods in group {group_id}", group_goods_count)
+            if confirm or scope == "group":
+                raise ToolInputError(group_limit_note)
+            group_goods = []
 
+        clinic_args = {"clinic_id": clinic_id} if clinic_id else {}
         if not confirm:
             _change_args = (
                 {"new_price": new_price} if new_price else {"change_percent": change_percent}
             )
             group_ids = [int(member.get("id") or 0) for member in group_goods if member.get("id")]
-            group_rows_total, group_rows_writable = await _group_row_counts(group_ids, clinic_id)
+            group_rows_total, group_rows_writable = (
+                (None, None) if group_limit_note else await _group_row_counts(group_ids, clinic_id)
+            )
             good_writable = _writable_count(good_rows)
 
             def _variant(
                 variant_scope: str, *, rows: int | None, writable: int | None,
-                note: str, call, **extra
+                note: str, call, limit_note: str = "", **extra
             ) -> dict:
                 exceeds = writable is None or writable > _PRICE_UPDATE_ROW_LIMIT
-                if writable is None:
+                if limit_note:
+                    note = limit_note
+                elif writable is None:
                     note = (
                         f"{note} Не предлагается: апстрим не вернул totalCount, "
                         "и число строк неизвестно."
@@ -761,7 +803,10 @@ def register(mcp: FastMCP) -> None:
                         f"Только эта строка: клиника {row.get('clinic_id')}, "
                         f"единица продажи {row.get('unit_sale_id')}."
                     ),
-                    call=dict(_change_args, sale_param_id=sale_param_id, scope="row", confirm=True),
+                    call=dict(
+                        _change_args, sale_param_id=sale_param_id, scope="row", confirm=True,
+                        expected_price=str(current), **clinic_args,
+                    ),
                 ),
                 _variant(
                     "good", rows=len(good_rows), writable=good_writable,
@@ -769,11 +814,15 @@ def register(mcp: FastMCP) -> None:
                         f"Все строки цены товара {good_id}"
                         + (f" в клинике {clinic_id}." if clinic_id else " во всех клиниках.")
                     ),
-                    call=dict(_change_args, sale_param_id=sale_param_id, scope="good", confirm=True),
+                    call=dict(
+                        _change_args, sale_param_id=sale_param_id, scope="good", confirm=True,
+                        **clinic_args,
+                    ),
                 ),
                 _variant(
                     "group", rows=group_rows_total, writable=group_rows_writable,
-                    goods=len(group_goods),
+                    goods=group_goods_count,
+                    limit_note=group_limit_note,
                     note=(
                         (
                             f"Все товары группы {group_id} — только процентом."
@@ -787,6 +836,7 @@ def register(mcp: FastMCP) -> None:
                         {
                             "sale_param_id": sale_param_id, "scope": "group",
                             "change_percent": change_percent, "confirm": True,
+                            **clinic_args,
                         }
                         if group_ids and change_percent else None
                     ),
@@ -808,7 +858,8 @@ def register(mcp: FastMCP) -> None:
                 "scope": scope,
                 "variants": variants,
                 "next_step": (
-                    "Ничего не изменено. Повторите вызов с confirm=true и нужным scope."
+                    "Ничего не изменено. Для подтверждения используйте аргументы "
+                    "из поля call выбранного варианта. При call=null смотрите note."
                 ),
             }
             return preview
@@ -887,6 +938,7 @@ def register(mcp: FastMCP) -> None:
                     "new_price": item["target"],
                     "expected_price": item["before"],
                     "confirm": True,
+                    **clinic_args,
                 }
                 for item in untouched
             ]

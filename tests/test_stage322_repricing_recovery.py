@@ -256,3 +256,39 @@ async def test_expected_price_equal_with_different_scale_allows_noop_write() -> 
 
     assert put.call_count == 1
     assert answer["complete"] is True and answer["applied"] is True
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_recovery_replay_keeps_the_clinic_filter():
+    rows = _base_mocks([dict(row, clinic_id=1) for row in ROWS])
+
+    def _rows(request):
+        clauses = json.loads(request.url.params["filter"])
+        scoped = {"property": "clinic_id", "operator": "=", "value": 1} in clauses
+        return httpx.Response(200, json={"data": {
+            "goodSaleParam": rows if scoped else rows[:1],
+            "totalCount": len(rows) if scoped else 501,
+        }})
+
+    respx.get(f"{BASE}/rest/api/goodSaleParam").mock(side_effect=_rows)
+    respx.put(f"{BASE}/rest/api/goodSaleParam/38").respond(200, json={"success": True})
+    respx.get(f"{BASE}/rest/api/goodSaleParam/38").mock(side_effect=[
+        _verification(rows[0], rows[0]["price"]), _verification(rows[0], "110.00"),
+    ])
+    respx.put(f"{BASE}/rest/api/goodSaleParam/39").respond(404, json={"success": False})
+    put = respx.put(f"{BASE}/rest/api/goodSaleParam/41").respond(200, json={"success": True})
+    respx.get(f"{BASE}/rest/api/goodSaleParam/41").mock(side_effect=[
+        _verification(rows[2], rows[2]["price"]), _verification(rows[2], "330.00"),
+    ])
+
+    answer = await _call(sale_param_id=38, change_percent=10, scope="good", clinic_id=1, confirm=True)
+    assert answer["status"] == "partial"
+    assert answer["updated_rows"] == 1
+    assert len(answer["resume_calls"]) == 1
+    resume = answer["resume_calls"][0]
+    assert resume["clinic_id"] == 1
+    result = await _call(**resume)
+    assert result["applied"] is True
+    assert put.call_count == 1
+    assert json.loads(put.calls[0].request.content) == {"price": "330.00"}

@@ -50,7 +50,7 @@ def _rpc(response: httpx.Response) -> dict:
 def _issue_bearer(client: httpx.Client, label: str) -> tuple[str, int]:
     email = f"stage400-{label}-{uuid4().hex}@example.test"
     response = _post_with_csrf_sync(client, "/register", data={
-        "email": email, "password": secrets.token_urlsafe(24)})
+        "email": email, "password": f"Strong-Pass-123-{secrets.token_urlsafe(24)}"})
     assert response.status_code == 200
     response = _post_with_csrf_sync(client, "/account/integration", data={
         "auth_mode": "domain_api_key", "domain": os.environ["TEST_DOMAIN"],
