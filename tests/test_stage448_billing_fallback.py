@@ -43,6 +43,48 @@ async def test_primary_cloud_success_skips_alias(caplog):
 
 @pytest.mark.asyncio
 @respx.mock
+async def test_ru_primary_success_skips_cloud(monkeypatch):
+    monkeypatch.setenv("BILLING_RESOLVER_PRIMARY", "ru")
+    ru = respx.get(ALIAS).respond(200, json={"url": ORIGIN})
+    cloud = respx.get(CLOUD).respond(200, json={"url": ORIGIN})
+
+    assert await host_resolver.resolve_vetmanager_host(DOMAIN) == ORIGIN
+    assert ru.call_count == 1
+    assert cloud.call_count == 0
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize(("failure", "reason", "primary_attempts"), [
+    (httpx.ReadTimeout("ru"), "read_timeout", 2),
+    (httpx.Response(503), "http_5xx", 1),
+])
+async def test_ru_primary_failure_uses_cloud(monkeypatch, caplog, failure, reason, primary_attempts):
+    monkeypatch.setenv("BILLING_RESOLVER_PRIMARY", "ru")
+    ru = respx.get(ALIAS)
+    if isinstance(failure, Exception):
+        ru.mock(side_effect=failure)
+    else:
+        ru.mock(return_value=failure)
+    cloud = respx.get(CLOUD).respond(200, json={"url": ORIGIN})
+
+    assert await host_resolver.resolve_vetmanager_host(DOMAIN) == ORIGIN
+    assert ru.call_count == primary_attempts
+    assert cloud.call_count == 1
+    upstream = snapshot_service_metrics()["upstream_requests_total"]
+    assert upstream[f"billing_api|{reason}"] == primary_attempts
+    assert upstream["billing_api|http_200"] == 1
+    assert any(
+        getattr(record, "event_name", None) == "billing_host_resolved_via_fallback"
+        and record.source == "cloud"
+        and record.primary_source == "alias"
+        and record.primary_failure_reason == reason
+        for record in caplog.records
+    )
+
+
+@pytest.mark.asyncio
+@respx.mock
 @pytest.mark.parametrize("failure", [httpx.ConnectTimeout("timeout"), httpx.Response(503)])
 async def test_cloud_failure_uses_alias(failure):
     respx.get(CLOUD).mock(side_effect=failure if isinstance(failure, Exception) else None,

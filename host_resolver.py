@@ -23,6 +23,7 @@ Non-scope (deferred to stage 113b/c):
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from urllib.parse import urljoin, urlparse
 from weakref import WeakKeyDictionary
@@ -305,19 +306,23 @@ async def _resolve_vetmanager_host_uncached_impl(
     transport_failures = 0
     last_error: Exception | None = None
     primary_failure_reason: str | None = None
-    for source, template in (("cloud", BILLING_API), ("alias", BILLING_API_ALIAS)):
+    sources = (("cloud", BILLING_API), ("alias", BILLING_API_ALIAS))
+    if os.getenv("BILLING_RESOLVER_PRIMARY") == "ru":
+        sources = sources[::-1]
+    primary_source = sources[0][0]
+    for source, template in sources:
         url = template.format(domain=domain)
         for attempt in range(min(max_retries, 1) + 1):
             try:
                 resolved = await _lookup_billing_host(
                     client, url, domain, source, correlation_id=correlation_id
                 )
-                if source == "alias":
+                if source != primary_source:
                     RUNTIME_LOGGER.warning(
                         "Billing host resolved via fallback.",
                         extra={"event_name": "billing_host_resolved_via_fallback",
                                "domain": domain, "source": source,
-                               "primary_source": "cloud",
+                               "primary_source": primary_source,
                                "primary_failure_reason": primary_failure_reason,
                                "resolved_host": resolved,
                                "correlation_id": correlation_id},
@@ -330,7 +335,7 @@ async def _resolve_vetmanager_host_uncached_impl(
                     )
                 return resolved
             except HostResolutionError as exc:
-                if getattr(exc, "billing_5xx", False) and source == "cloud":
+                if getattr(exc, "billing_5xx", False) and source == primary_source:
                     last_error = exc
                     primary_failure_reason = "http_5xx"
                     break
@@ -338,7 +343,7 @@ async def _resolve_vetmanager_host_uncached_impl(
             except httpx.RequestError as exc:
                 reason = classify_transport_error(exc)
                 last_error = exc
-                if source == "cloud":
+                if source == primary_source:
                     primary_failure_reason = reason
                 RUNTIME_LOGGER.warning(
                     "Billing API transport failure",
