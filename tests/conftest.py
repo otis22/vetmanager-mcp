@@ -152,11 +152,13 @@ def _reset_service_metrics_state():
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def _reset_billing_resolver_state():
+async def _reset_billing_resolver_state(monkeypatch, request):
     """Stage 113.F7: drop billing-api resolver cache + shared client between
     tests. Without this, the first test to successfully resolve a domain
     poisons subsequent tests expecting respx mocks to be hit.
     """
+    if not request.node.get_closest_marker("real_api"):
+        monkeypatch.delenv("BILLING_RESOLVER_PRIMARY", raising=False)
     from host_resolver import reset_billing_resolver
     await reset_billing_resolver()
     yield

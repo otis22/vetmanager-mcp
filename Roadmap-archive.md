@@ -11448,3 +11448,30 @@ limit/offset/sort/filter для GET `MedicalCards/MedcardsTextTemplates`. На �
   периоду, услугам, статусам, возвратам, филиалам и ответственным.
   Критерий — совпадение счётчиков по каждой группе и общего итога.
   Проверка остаётся условием закрытия обращения #188. — `stop`
+## Этап 501. Синхронизация публичного OpenAPI перед spec-dependent работами — `done`
+
+Documentation-only этап перед 494. Локальный
+`artifacts/vetmanager_openapi_v6.json` синхронизирован с чистым
+`vetmanager-openapi` master commit `4e3b0e5`: 143 paths, 194 operations,
+86 schemas, SHA-256 `f62902165ef950de7303c27b572b68d08ed3a5cf8fa96ee58ec720e64e53290b`.
+Предыдущая копия содержала 101 path, 129 operations и 36 schemas.
+
+**Правило источников.** Решение владельца 28.11.2026: код фактической
+реализации — окончательный источник истины при расхождении; OpenAPI
+документирует контракт. Ни схема, ни исторический runtime probe сами по себе не
+доказывают текущее поведение. Расхождение исследуется и записывается, закрытая
+реализация в публичные артефакты не переносится.
+
+**Зафиксированные documentation gaps.** `update_invoice` вызывает
+`PUT /rest/api/invoice/{id}`, которого нет в OpenAPI. Публичная спецификация не
+содержит `report-ai-job`, включая используемый `POST .../{id}/reject`, и не
+доказывает `treatment`; состав полей и связи `MedcardsTextTemplates` также не
+подтверждены. Параметры `messages/reports` и `user/anonymousList` расходятся с
+текущими MCP-вызовами. Семантика `Diagnoses` против `AllDiagnoses`, фактические
+поля лабораторного HTML и поведение invoice create/pay требуют проверки, а не
+слепого доверия схемам. Оба invoice POST помечены upstream «на тестировании».
+
+- 501.1 Скопировать актуальный JSON, зафиксировать source commit, правило
+  источников и известные пробелы в `AGENTS.md`, `AGENT_ONBOARDING.md` и
+  `artifacts/api-research-notes-ru.md`. Runtime, commit/push/deploy и production
+  feedback не менять. — `done` 28.11.2026
