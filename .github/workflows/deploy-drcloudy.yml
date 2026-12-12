@@ -1,0 +1,62 @@
+name: Deploy DrCloudy
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Exact SHA from main with completed required Tests
+        required: true
+        type: string
+      generation:
+        description: Expected DrCloudy generation for local deploy. Leave empty to stage only.
+        required: false
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: deploy-drcloudy
+  cancel-in-progress: false
+
+jobs:
+  deploy-eu:
+    if: github.ref == 'refs/heads/main'
+    environment: drcloudy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Stage exact EU candidate
+        env:
+          REQUESTED_SHA: ${{ inputs.source_sha }}
+          EXPECTED_GENERATION: ${{ inputs.generation }}
+          GITHUB_TOKEN: ${{ github.token }}
+          DRCLOUDY_TARGET_ORIGIN: ${{ vars.DRCLOUDY_TARGET_ORIGIN }}
+          DRCLOUDY_TARGET_IPV4: ${{ vars.DRCLOUDY_TARGET_IPV4 }}
+          DRCLOUDY_SSH_TARGET: ${{ secrets.DRCLOUDY_SSH_TARGET }}
+          DRCLOUDY_SSH_KEY: ${{ secrets.DRCLOUDY_SSH_KEY }}
+          DRCLOUDY_KNOWN_HOSTS: ${{ secrets.DRCLOUDY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          test "$REQUESTED_SHA" = "$GITHUB_SHA"
+          test -n "$DRCLOUDY_SSH_KEY"
+          test -n "$DRCLOUDY_KNOWN_HOSTS"
+          umask 077
+          ssh_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$DRCLOUDY_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$DRCLOUDY_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          unset DRCLOUDY_SSH_KEY DRCLOUDY_KNOWN_HOSTS
+          args=()
+          if [ -n "$EXPECTED_GENERATION" ]; then
+            [[ "$EXPECTED_GENERATION" =~ ^[0-9]+$ ]]
+            args+=(--deploy-generation "$EXPECTED_GENERATION")
+          fi
+          python3 -m scripts.drcloudy_release "$REQUESTED_SHA" "$(git rev-parse HEAD^{tree})" \
+            --require-current-main --stage --known-hosts "$ssh_dir/known_hosts" --identity "$ssh_dir/key" "${args[@]}"

@@ -1,0 +1,10 @@
+[Unit]
+Description=Reconcile the DrCloudy MCP release after an interrupted operation
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/drcloudy/controller
+ExecStart=/usr/bin/python3 -B -m scripts.drcloudy_cutover reconcile
+TimeoutStartSec=90

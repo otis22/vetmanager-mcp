@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from oauth_metadata import get_mcp_path, get_site_base_url
 import re
 from datetime import datetime, timezone
@@ -11,6 +12,7 @@ from first_request_examples import EXAMPLE_DISCLAIMER, FIRST_REQUEST_EXAMPLES
 
 from env_utils import env_email
 from observability_logging import RUNTIME_LOGGER
+from privacy_utils import REGISTRATION_ADDRESS_PATH
 from storage_models import OAUTH_STATUS_ACTIVE, Account, VetmanagerConnection
 from access_summary import summarize_access
 from tool_access_registry import (
@@ -287,12 +289,14 @@ def hidden_csrf_input(csrf_token: str) -> str:
     return f'<input type="hidden" name="{CSRF_FIELD_NAME}" value="{escape(csrf_token)}">'
 
 
-def render_shell(title: str, body: str, *, main_class: str = "card") -> str:
+def render_shell(title: str, body: str, *, main_class: str = "card", noindex: bool = False) -> str:
+    robots = '<meta name="robots" content="noindex, nofollow, noarchive">' if noindex else ""
     return f"""<!doctype html>
 <html lang="ru">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  {robots}
   <title>{escape(title)}</title>
   <style>
     :root {{
@@ -1009,17 +1013,51 @@ def render_shell(title: str, body: str, *, main_class: str = "card") -> str:
 </html>"""
 
 
+@dataclass(frozen=True)
+class RegistrationHintView:
+    example: str
+    notice: str = ""
+    target: str = ""
+    target_label: str = ""
+
+
+def _render_registration_hint(view: RegistrationHintView, csrf_token: str, agent_html: str) -> str:
+    notice = f'<p role="status">{escape(view.notice)}</p>' if view.notice else ""
+    link = (
+        f'<p><a class="link" href="{escape(view.target, quote=True)}" rel="noreferrer">'
+        f'Перейти к регистрации в {escape(view.target_label)}</a></p>' if view.target else ""
+    )
+    return f"""
+        <form method="post" action="{REGISTRATION_ADDRESS_PATH}" data-testid="register-address-form">
+          {hidden_csrf_input(csrf_token)}
+          {agent_html}
+          <label for="register-clinic-address">Веб-адрес кабинета</label>
+          <div id="register-clinic-address-help">По какому веб-адресу вы входите в Ветменеджер?</div>
+          <input id="register-clinic-address" name="clinic_address" type="text" inputmode="url"
+                 maxlength="512" autocomplete="off" autocapitalize="off" required
+                 aria-describedby="register-clinic-address-help register-clinic-address-example">
+          <small id="register-clinic-address-example">Например, {escape(view.example)}.</small>
+          <button type="submit" class="secondary">Проверить адрес</button>
+        </form>
+        {notice}
+        {link}
+        """
+
+
 def render_register_page(
-    *, csrf_token: str, error: str | None = None, email: str = "", selected_agent: str = ""
+    *, csrf_token: str, error: str | None = None, email: str = "", selected_agent: str = "",
+    hint: RegistrationHintView | None = None,
 ) -> str:
     error_html = f'<div class="error">{escape(error)}</div>' if error else ""
     agent_html = f'<input type="hidden" name="agent" value="{escape(selected_agent)}">' if selected_agent else ""
+    hint_html = _render_registration_hint(hint, csrf_token, agent_html) if hint else ""
     return render_shell(
         "Регистрация аккаунта",
         f"""
         <h1>Регистрация аккаунта</h1>
         <p>Аккаунт нужен, чтобы подключить клинику и выдать помощнику доступ. Занимает пару минут.</p>
         {error_html}
+        {hint_html}
         <form method="post" action="/register" data-testid="register-form">
           {hidden_csrf_input(csrf_token)}
           {agent_html}
@@ -1037,6 +1075,7 @@ def render_register_page(
           <a class="link" href="/">На лендинг</a>
         </div>
         """,
+        noindex=True,
     )
 
 

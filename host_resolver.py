@@ -23,6 +23,7 @@ Non-scope (deferred to stage 113b/c):
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import time
 from urllib.parse import urljoin, urlparse
@@ -31,10 +32,11 @@ from weakref import WeakKeyDictionary
 import httpx
 
 from env_utils import env_float
-from domain_validation import validate_domain
+from domain_validation import DOMAIN_PATTERN, validate_domain
 from exceptions import HostResolutionError, HostResolutionTimeoutError, VetmanagerError
 from host_validation import validate_resolved_vetmanager_origin
 from observability_logging import RUNTIME_LOGGER
+from privacy_utils import private_registration_network_logs
 from request_context import get_current_request_context
 from resolver_network_backend import install_resolver_backend
 from service_metrics import record_host_resolution, record_upstream_failure, record_upstream_request
@@ -384,6 +386,82 @@ async def _resolve_vetmanager_host_uncached_impl(
     raise VetmanagerError("Failed to resolve Vetmanager host.")
 
 
+def _billing_origin_fields(data: object, *, missing: object = None) -> tuple[object, object]:
+    if not isinstance(data, dict) or data.get("success") is False:
+        return missing, missing
+    nested = data.get("data")
+    return (nested.get("url", missing) if isinstance(nested, dict) else missing), data.get("url", missing)
+
+
+def _registration_billing_origin(body: bytes, account_key: str) -> str | None:
+    data = json.loads(body)
+    if not isinstance(data, dict) or ("success" in data and data["success"] is not True):
+        return None
+    missing = object()
+    candidates = [value for value in _billing_origin_fields(data, missing=missing) if value is not missing]
+    if not candidates or not all(isinstance(value, str) and value for value in candidates):
+        return None
+    origins = {
+        validate_resolved_vetmanager_origin(
+            value if "://" in value else f"https://{value}", domain=account_key,
+        )
+        for value in candidates
+    }
+    return origins.pop() if len(origins) == 1 else None
+
+
+def _registration_billing_transport() -> httpx.AsyncHTTPTransport:
+    ssl = httpx.create_ssl_context(verify=True, trust_env=False)
+    ssl.set_ecdh_curve("prime256v1")
+    return httpx.AsyncHTTPTransport(verify=ssl, trust_env=False)
+
+
+async def _registration_billing_response(
+    transport: httpx.AsyncBaseTransport, url: str, account_key: str,
+) -> tuple[bool, str | None]:
+    request = httpx.Request("GET", url, headers={"Accept-Encoding": "identity"}, extensions={
+        "timeout": {"connect": 1.8, "read": 1.8, "write": 1.8, "pool": 1.8},
+    })
+    async with asyncio.timeout(2):
+        response = await transport.handle_async_request(request)
+        try:
+            if response.status_code != 200:
+                return response.status_code >= 500, None
+            if response.headers.get("content-encoding", "identity").lower() != "identity":
+                return False, None
+            body = bytearray()
+            async for chunk in response.aiter_raw():
+                if len(body) + len(chunk) > 8192:
+                    return False, None
+                body.extend(chunk)
+            return False, _registration_billing_origin(bytes(body), account_key)
+        finally:
+            await response.aclose()
+
+
+async def confirm_registration_billing_origin(account_key: str) -> str | None:
+    """Confirm a configured key through fixed billing hosts without cache or logs."""
+    if not DOMAIN_PATTERN.fullmatch(account_key):
+        return None
+    sources = (BILLING_API, BILLING_API_ALIAS)
+    if os.environ.get("BILLING_RESOLVER_PRIMARY") == "ru":
+        sources = sources[::-1]
+    with private_registration_network_logs():
+        async with _registration_billing_transport() as transport:
+            for template in sources:
+                try:
+                    retry, origin = await _registration_billing_response(
+                        transport, template.format(domain=account_key), account_key,
+                    )
+                except (TimeoutError, httpx.TimeoutException):
+                    continue
+                except (ValueError, RecursionError, HostResolutionError, httpx.RequestError):
+                    return None
+                if not retry:
+                    return origin
+    return None
+
+
 async def _lookup_billing_host(
     client: httpx.AsyncClient, url: str, domain: str, source: str,
     *, correlation_id: str | None = None,
@@ -424,12 +502,8 @@ async def _lookup_billing_host(
         record_upstream_failure(target="billing_api", reason="malformed_response")
         record_upstream_request(target="billing_api", status="malformed_response", duration_seconds=elapsed)
         raise HostResolutionError("Unexpected billing API host response. Please retry shortly.")
-    nested_data = data.get("data") if isinstance(data, dict) else None
-    host = (
-        nested_data.get("url") or data.get("url")
-        if isinstance(nested_data, dict)
-        else data.get("url") if isinstance(data, dict) else None
-    )
+    nested_origin, root_origin = _billing_origin_fields(data)
+    host = nested_origin or root_origin
     if not host:
         record_upstream_failure(target="billing_api", reason="malformed_response")
         record_upstream_request(target="billing_api", status="malformed_response", duration_seconds=elapsed)

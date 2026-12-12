@@ -98,6 +98,25 @@ def account_key_for_custom_host(host: str) -> str | None:
     return None
 
 
+def strict_account_key_for_custom_host(host: str) -> tuple[str | None, bool]:
+    """Return the sole configured key and flag colliding raw mapping entries."""
+    host_entries = []
+    counts: dict[str, int] = {}
+    for entry in (os.environ.get(CUSTOM_CLINIC_HOSTS_ENV) or "").split(","):
+        key, separator, configured = entry.partition("=")
+        key = key.strip().lower()
+        if not separator or not key or not (configured := _hostname_only(configured)):
+            continue
+        counts[key] = counts.get(key, 0) + 1
+        if configured == host:
+            host_entries.append(key)
+    if not host_entries:
+        return None, False
+    if len(host_entries) != 1 or counts[host_entries[0]] != 1:
+        return None, True
+    return host_entries[0], False
+
+
 def log_custom_clinic_hosts() -> None:
     """Сказать в журнал, доехала ли карта.
 

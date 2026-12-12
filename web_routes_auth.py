@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
-from starlette.requests import Request
+from urllib.parse import parse_qsl
+
+from starlette.requests import ClientDisconnect, Request
 from starlette.responses import HTMLResponse, RedirectResponse
 
 from exceptions import RateLimitError
 from observability_logging import RUNTIME_LOGGER
+from privacy_utils import REGISTRATION_ADDRESS_PATH
+from registration_hint import (
+    REGION_LABELS,
+    RegistrationHintConfig,
+    get_registration_hint_config,
+    recommend_registration_region,
+)
 from request_context import get_current_request_context
 from service_metrics import record_auth_failure, record_business_event
 from storage import get_session_factory
@@ -17,7 +26,7 @@ from web_auth import (
     register_account,
     set_account_session_cookie,
 )
-from web_html import render_login_page, render_register_page
+from web_html import RegistrationHintView, render_login_page, render_register_page
 from web_security import (
     CSRF_FIELD_NAME,
     check_rate_limit,
@@ -43,6 +52,41 @@ def _selected_agent(raw_value: str | None) -> str:
     return value if value in {"chatgpt", "claude", "manus"} else ""
 
 
+async def _read_registration_hint_form(request: Request) -> dict[str, str] | None:
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/x-www-form-urlencoded":
+        return None
+    body = bytearray()
+    try:
+        async for part in request.stream():
+            if len(body) + len(part) > 4096:
+                return None
+            body.extend(part)
+        pairs = parse_qsl(body.decode("utf-8"), max_num_fields=3, errors="strict")
+    except (ValueError, ClientDisconnect):
+        return None
+    data = dict(pairs)
+    return data if len(data) == len(pairs) else None
+
+
+def _registration_hint_view(
+    config: RegistrationHintConfig | None, agent: str, *,
+    recommendation: str | None = None, notice: str = "",
+) -> RegistrationHintView | None:
+    if config is None:
+        return None
+    example = "moya-klinika.vetmanager2.ru"
+    if config.region == "eu":
+        example = "moya-klinika.vetmanager.cloud"
+        if config.drcloudy_example_confirmed:
+            example += " или moya-klinika.drcloudy.com"
+    if recommendation is None or recommendation == config.region:
+        return RegistrationHintView(example, notice)
+    destination = f"{config.origins[recommendation]}/register"
+    if agent:
+        destination += f"?agent={agent}"
+    return RegistrationHintView(example, notice, destination, REGION_LABELS[recommendation])
+
+
 def register_auth_routes(
     mcp,
     *,
@@ -52,33 +96,82 @@ def register_auth_routes(
     read_form,
     resolve_csrf_token,
 ):
-    @observed_route(mcp, "/register", methods=["GET"], include_in_schema=False)
-    async def register_page(request: Request) -> HTMLResponse:
+    def _render_registration(
+        request: Request, *, agent: str = "", status_code: int = 200,
+        hint: RegistrationHintView | None = None, error: str | None = None,
+        email: str = "",
+    ) -> HTMLResponse:
         csrf_token = resolve_csrf_token(request)
         return html_response(
             request,
-            render_register_page(csrf_token=csrf_token, selected_agent=_selected_agent(request.query_params.get("agent"))),
-            with_csrf_cookie=True,
-            csrf_token=csrf_token,
+            render_register_page(csrf_token=csrf_token, selected_agent=agent, hint=hint,
+                                 error=error, email=email),
+            with_csrf_cookie=True, csrf_token=csrf_token, status_code=status_code, no_store=True,
         )
+
+    @observed_route(mcp, "/register", methods=["GET"], include_in_schema=False)
+    async def register_page(request: Request) -> HTMLResponse:
+        agent = _selected_agent(request.query_params.get("agent"))
+        return _render_registration(
+            request, agent=agent, hint=_registration_hint_view(get_registration_hint_config(), agent),
+        )
+
+    @observed_route(mcp, REGISTRATION_ADDRESS_PATH, methods=["POST"], include_in_schema=False)
+    async def register_clinic_address(request: Request) -> HTMLResponse:
+        config = get_registration_hint_config()
+        data = await _read_registration_hint_form(request)
+        if data is None:
+            return _render_registration(
+                request, status_code=400, hint=_registration_hint_view(config, ""),
+            )
+        agent = _selected_agent(data.get("agent"))
+
+        def respond(status_code: int, notice: str = "", recommendation: str | None = None):
+            return _render_registration(
+                request, agent=agent, status_code=status_code,
+                hint=_registration_hint_view(config, agent, notice=notice, recommendation=recommendation),
+            )
+
+        if config is None:
+            return respond(200)
+        try:
+            validate_csrf_request(request, data.get(CSRF_FIELD_NAME))
+        except ValueError:
+            return respond(403, "Обновите страницу и повторите проверку адреса.")
+        try:
+            await consume_rate_limit(
+                "register_address_ip", get_request_ip(request),
+                limit=6, window_seconds=60, require_redis=True,
+            )
+            await consume_rate_limit(
+                "register_address_global", "all",
+                limit=30, window_seconds=60, require_redis=True,
+            )
+        except RateLimitError:
+            return respond(429, "Слишком много проверок адреса. Повторите через минуту.")
+        except Exception:
+            return respond(503, "Проверка адреса временно недоступна.")
+        try:
+            region = await recommend_registration_region(config, data.get("clinic_address", ""))
+        except Exception:
+            return respond(503, "Проверка адреса временно недоступна.")
+        if region is None:
+            return respond(200, "Не удалось определить сервис. Проверьте адрес или обратитесь в поддержку.")
+        if region == config.region:
+            return respond(200, "Продолжите регистрацию ниже.")
+        return respond(200, f"Для вашего кабинета подходит {REGION_LABELS[region]}.", region)
 
     @observed_route(mcp, "/register", methods=["POST"], include_in_schema=False)
     async def register_submit(request: Request) -> HTMLResponse | RedirectResponse:
         form = await read_form(request)
+        selected_agent = _selected_agent(form.get("agent"))
+        hint = _registration_hint_view(get_registration_hint_config(), selected_agent)
         try:
             validate_csrf_request(request, form.get(CSRF_FIELD_NAME))
         except ValueError as exc:
-            csrf_token = resolve_csrf_token(request)
-            return html_response(
-                request,
-                render_register_page(
-                    csrf_token=csrf_token,
-                    error=str(exc),
-                    email=form.get("email", ""),
-                ),
-                status_code=403,
-                with_csrf_cookie=True,
-                csrf_token=csrf_token,
+            return _render_registration(
+                request, status_code=403, agent=selected_agent, hint=hint,
+                error=str(exc), email=form.get("email", ""),
             )
 
         register_limit, register_window = get_rate_limit_config(
@@ -103,17 +196,9 @@ def register_auth_routes(
             )
         except RateLimitError:
             record_auth_failure(source="web_register", reason="rate_limited")
-            csrf_token = resolve_csrf_token(request)
-            return html_response(
-                request,
-                render_register_page(
-                    csrf_token=csrf_token,
-                    error="Too many registration attempts.",
-                    email=form.get("email", ""),
-                ),
-                status_code=429,
-                with_csrf_cookie=True,
-                csrf_token=csrf_token,
+            return _render_registration(
+                request, status_code=429, agent=selected_agent, hint=hint,
+                error="Too many registration attempts.", email=form.get("email", ""),
             )
 
         async with get_session_factory()() as session:
@@ -125,17 +210,9 @@ def register_auth_routes(
                 )
             except ValueError as exc:
                 record_auth_failure(source="web_register", reason="validation_error")
-                csrf_token = resolve_csrf_token(request)
-                return html_response(
-                    request,
-                    render_register_page(
-                        csrf_token=csrf_token,
-                        error=str(exc),
-                        email=form.get("email", ""),
-                    ),
-                    status_code=400,
-                    with_csrf_cookie=True,
-                    csrf_token=csrf_token,
+                return _render_registration(
+                    request, status_code=400, agent=selected_agent, hint=hint,
+                    error=str(exc), email=form.get("email", ""),
                 )
 
         _ctx = get_current_request_context() or {}
@@ -149,7 +226,6 @@ def register_auth_routes(
         )
         record_business_event("account_registered")
 
-        selected_agent = _selected_agent(form.get("agent"))
         destination = f"/account?agent={selected_agent}" if selected_agent else "/account"
         response = redirect_response(request, url=destination, status_code=303)
         set_account_session_cookie(response, account.id)

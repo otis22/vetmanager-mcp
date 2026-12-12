@@ -129,7 +129,7 @@ def test_local_nginx_smoke_rejects_missing_mcp_and_redirect(monkeypatch):
 def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=False,
                       fail_nginx=False, repeat=False, partial_new=False, fail_preflight=False,
                       fail_probe=False, site_base_url="https://example.org",
-                      site_env_style="equals"):
+                      site_env_style="equals", previous_privacy=False, site_privacy=None):
     monkeypatch.delenv("SITE_BASE_URL", raising=False)
     live = tmp_path / "live"
     release = live / "releases" / ("a" * 40)
@@ -143,7 +143,11 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
         + (f"SITE_BASE_URL{'=' if site_env_style == 'equals' else ': '}{site_base_url}\n"
            if site_base_url is not None else ""))
     site = tmp_path / "site.conf"
-    site.write_text(render_nginx_site(PROD_SITE, "active") if repeat else PROD_SITE)
+    if site_privacy is None:
+        site_privacy = previous_privacy
+    site.write_text(
+        render_nginx_site(PROD_SITE, "active", registration_privacy=site_privacy) if repeat else PROD_SITE,
+    )
     old_image = "sha256:" + "b" * 64
     new_image = "sha256:" + "c" * 64
     if repeat:
@@ -153,7 +157,10 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
         state_dir = live / "release-state"
         state_dir.mkdir()
         (state_dir / "base-nginx.conf").write_text(PROD_SITE)
-        (state_dir / "current.json").write_text(json.dumps({"release": str(previous), "image": old_image}))
+        previous_state = {"release": str(previous), "image": old_image}
+        if previous_privacy:
+            previous_state["registration_privacy"] = True
+        (state_dir / "current.json").write_text(json.dumps(previous_state))
     events = []
     monkeypatch.setattr(stage385_deploy, "_project_and_image", lambda: ("probe", old_image))
 
@@ -356,7 +363,7 @@ def test_failed_probe_start_restores_release_state_and_old_monitoring(monkeypatc
     assert state == {"release": str(previous), "image": old_image}
     assert any(event[0] == "compose_dir" and event[1] == previous
                and "prometheus" in event[2] for event in events)
-    assert site.read_text() == render_nginx_site(PROD_SITE, "active")
+    assert site.read_text() == render_nginx_site(PROD_SITE, "active", registration_privacy=False)
 
 
 def test_failed_local_nginx_route_automatically_rolls_back(monkeypatch, tmp_path):
@@ -424,3 +431,30 @@ def test_failed_stateless_preflight_keeps_maintenance_until_rollback(monkeypatch
     assert events.index(("protocol", 8001)) < rollback < events.index(("nginx", "active"))
     assert events.count(("stop_old",)) == 2
     assert "mcp_session_backend" in site.read_text()
+
+
+def test_both_release_ingresses_keep_address_lookup_out_of_nginx_logs():
+    active = render_nginx_site(PROD_SITE, "active")
+    eu = (ROOT / "ops/nginx/drcloudy-location.conf").read_text()
+    for tls_config, upstream in ((active, "mcp_backend"), (eu, "127.0.0.1:8000")):
+        (_, location) = tls_config.split("location = /register/clinic-address {", 1)
+        directives = location.split("}", 1)[0]
+        assert "access_log off;" in directives
+        assert "error_log /dev/null;" in directives
+        assert "client_max_body_size 4k;" in directives
+        assert 'add_header Cache-Control "no-store" always;' in directives
+        assert 'add_header Referrer-Policy "no-referrer" always;' in directives
+        assert f"proxy_pass http://{upstream};" in directives
+
+
+@pytest.mark.parametrize("previous_privacy", [False, True])
+def test_ru_cutover_persists_privacy_version_after_accepting_expected_nginx(monkeypatch, tmp_path, previous_privacy):
+    _, site, _ = _simulate_cutover(monkeypatch, tmp_path, repeat=True, previous_privacy=previous_privacy)
+    state = json.loads((tmp_path / "live/release-state/current.json").read_text())
+    assert state["registration_privacy"] is True
+    assert site.read_text() == render_nginx_site(PROD_SITE, "active")
+
+
+def test_ru_cutover_rejects_legacy_nginx_after_privacy_was_deployed(monkeypatch, tmp_path):
+    with pytest.raises(RuntimeError, match="disagrees with release state"):
+        _simulate_cutover(monkeypatch, tmp_path, repeat=True, previous_privacy=True, site_privacy=False)

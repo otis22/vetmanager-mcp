@@ -1,0 +1,31 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    deployment: drcloudy
+
+scrape_configs:
+  - job_name: vetmanager-mcp
+    metrics_path: /metrics
+    bearer_token_file: /tmp/metrics_bearer_token
+    static_configs:
+      - targets: [mcp:8000]
+        labels: {deployment: drcloudy}
+
+  - job_name: vetmanager-workers
+    metrics_path: /metrics
+    bearer_token_file: /tmp/metrics_bearer_token
+    static_configs:
+      - targets: [mcp:8000]
+        labels: {slot: mcp, deployment: drcloudy}
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: .*
+        action: drop
+
+  - job_name: vetmanager-availability
+    metrics_path: /probe-metrics
+    bearer_token_file: /tmp/metrics_bearer_token
+    static_configs:
+      - targets: [availability-probe:8003]
+        labels: {deployment: drcloudy}

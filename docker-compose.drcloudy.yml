@@ -1,0 +1,125 @@
+name: drcloudy
+
+x-drcloudy-database-url: &drcloudy_database_url postgresql+asyncpg://${POSTGRES_USER:-vetmanager}:${POSTGRES_PASSWORD:?DrCloudy PostgreSQL password is required}@postgres:5432/vetmanager
+x-drcloudy-logging: &drcloudy_logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  postgres:
+    profiles: !override [drcloudy]
+    ports: !reset []
+    logging: *drcloudy_logging
+    volumes: !override
+      - drcloudy-postgres-data:/var/lib/postgresql/data
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?DrCloudy PostgreSQL password is required}
+
+  redis:
+    profiles: !override [drcloudy]
+    logging: *drcloudy_logging
+
+  migrate:
+    profiles: [drcloudy]
+    image: ${MCP_IMAGE:?DrCloudy release image is required}
+    command: ["alembic", "upgrade", "head"]
+    environment:
+      DATABASE_URL: *drcloudy_database_url
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    logging: *drcloudy_logging
+
+  mcp:
+    profiles: [drcloudy]
+    build: !reset null
+    image: ${MCP_IMAGE:?DrCloudy release image is required}
+    ports: !override ["127.0.0.1:8000:8000"]
+    command: ["python", "-m", "scripts.drcloudy_start"]
+    logging: *drcloudy_logging
+    volumes:
+      - type: bind
+        source: ${DRCLOUDY_CONTROL_DIR:-/opt/drcloudy/control}
+        target: /run/drcloudy-control
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      DATABASE_URL: *drcloudy_database_url
+      SITE_BASE_URL: ${SITE_BASE_URL:?DrCloudy HTTPS origin is required}
+      STORAGE_ENCRYPTION_KEY: ${STORAGE_ENCRYPTION_KEY:?DrCloudy encryption key is required}
+      WEB_SESSION_SECRET: ${WEB_SESSION_SECRET:?DrCloudy web session secret is required}
+      FEEDBACK_FINGERPRINT_PEPPER: ${FEEDBACK_FINGERPRINT_PEPPER:?DrCloudy feedback pepper is required}
+      METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:?DrCloudy metrics token is required}
+      MCP_TRANSPORT: streamable-http
+      MCP_HOST: 0.0.0.0
+      MCP_PATH: /mcp
+      MCP_WORKER_SLOTS: "1"
+      DRCLOUDY_PROXY_IPV4: ${DRCLOUDY_PROXY_IPV4:-}
+      BILLING_RESOLVER_PRIMARY: ${DRCLOUDY_BILLING_RESOLVER_PRIMARY:-cloud}
+      REDIS_URL: redis://redis:6379/0
+      RATE_LIMIT_REQUIRE_REDIS: "1"
+      WEB_SESSION_SECURE: "1"
+      ERROR_TRACKING_ENVIRONMENT: drcloudy
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+        required: true
+      postgres:
+        condition: service_healthy
+        required: true
+      redis:
+        condition: service_healthy
+        required: true
+
+  mcp2:
+    profiles: !override [drcloudy-disabled]
+
+  mcp3:
+    profiles: !override [drcloudy-disabled]
+
+  grafana:
+    profiles: !override [drcloudy-disabled]
+
+  test:
+    profiles: !override [drcloudy-disabled]
+
+  availability-probe:
+    logging: *drcloudy_logging
+    profiles: !override [drcloudy]
+    image: ${MCP_IMAGE:?DrCloudy release image is required}
+    environment:
+      SITE_BASE_URL: ${SITE_BASE_URL:?DrCloudy HTTPS origin is required}
+      METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:?DrCloudy metrics token is required}
+      MCP_WORKER_SLOTS: "1"
+    depends_on: !override
+      mcp:
+        condition: service_started
+
+  prometheus:
+    logging: *drcloudy_logging
+    profiles: !override [drcloudy]
+    mem_limit: 512m
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        umask 077
+        printenv METRICS_AUTH_TOKEN > /tmp/metrics_bearer_token
+        exec /bin/prometheus \
+          --config.file=/etc/prometheus/prometheus.yml \
+          --storage.tsdb.path=/prometheus \
+          --storage.tsdb.retention.time=14d \
+          --storage.tsdb.retention.size=256MB
+    volumes:
+      - ./ops/prometheus/prometheus.drcloudy.yml:/etc/prometheus/prometheus.yml:ro
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+
+volumes:
+  drcloudy-postgres-data:

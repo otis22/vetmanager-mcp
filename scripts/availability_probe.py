@@ -51,14 +51,23 @@ def _fetch_json(url: str, timeout: float) -> tuple[int, dict] | None:
         return 200, {}
 
 
-def collect(base_url: str, token: str, authorization: str | None) -> str | None:
+def _configured_slots(count: str) -> tuple[str, ...]:
+    if count not in ("1", "3"):
+        raise ValueError("MCP_WORKER_SLOTS must be 1 or 3")
+    return SLOTS[:int(count)]
+
+
+def collect(
+    base_url: str, token: str, authorization: str | None, *, worker_slots: str = "3",
+) -> str | None:
     """Return only fixed, non-identifying metrics; None means authorization failed."""
     if not token or not hmac.compare_digest(authorization or "", "Bearer " + token):
         return None
     service_url = _service_health_url(base_url)
-    targets = [(slot, f"http://{slot}:8000/readyz") for slot in SLOTS]
+    slots = _configured_slots(worker_slots)
+    targets = [(slot, f"http://{slot}:8000/readyz") for slot in slots]
     targets.append(("service", service_url))
-    with ThreadPoolExecutor(max_workers=4) as pool:
+    with ThreadPoolExecutor(max_workers=len(targets)) as pool:
         responses = list(pool.map(lambda item: _fetch_json(item[1], TIMEOUT_SECONDS), targets))
     lines = ["# HELP vetmanager_worker_ready Worker readiness through independent probe.",
              "# TYPE vetmanager_worker_ready gauge",
@@ -67,7 +76,7 @@ def collect(base_url: str, token: str, authorization: str | None) -> str | None:
              "# HELP vetmanager_probe_unknown Probe could not classify target state.",
              "# TYPE vetmanager_probe_unknown gauge"]
     unknown = []
-    for (slot, _), result in zip(targets[:3], responses[:3]):
+    for slot, result in zip(slots, responses[:-1]):
         if result is None:
             unknown.append(slot)
             continue
@@ -75,10 +84,10 @@ def collect(base_url: str, token: str, authorization: str | None) -> str | None:
         ready = int(code == 200 and body.get("status") == "ok"
                     and body.get("probe") == "readiness")
         lines.append(f'vetmanager_worker_ready{{slot="{slot}"}} {ready}')
-    if responses[3] is None:
+    if responses[-1] is None:
         unknown.append("service")
     else:
-        code, body = responses[3]
+        code, body = responses[-1]
         route_ok = int(code == 200 and body.get("status") == "ok"
                        and body.get("probe") == "liveness")
         lines.append(f"vetmanager_service_healthz {route_ok}")
@@ -89,6 +98,8 @@ def collect(base_url: str, token: str, authorization: str | None) -> str | None:
 def main() -> None:
     base = os.environ["SITE_BASE_URL"]
     token = os.environ["METRICS_AUTH_TOKEN"]
+    worker_slots = os.environ.get("MCP_WORKER_SLOTS", "3")
+    _configured_slots(worker_slots)
     _service_health_url(base)
     if not token:
         raise RuntimeError("METRICS_AUTH_TOKEN is required")
@@ -98,7 +109,7 @@ def main() -> None:
             if self.path != "/probe-metrics":
                 self.send_error(404)
                 return
-            body = collect(base, token, self.headers.get("Authorization"))
+            body = collect(base, token, self.headers.get("Authorization"), worker_slots=worker_slots)
             if body is None:
                 self.send_error(403)
                 return

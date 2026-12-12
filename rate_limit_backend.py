@@ -262,16 +262,17 @@ class _ResilientRedisBackend:
             else _get_redis_operation_timeout_seconds()
         )
 
-    async def _safe(self, op_name: str, fn, *args, **kwargs):
+    async def _safe(self, op_name: str, fn, *args, _require_redis: bool = False, **kwargs):
+        strict = self._strict or _require_redis
         try:
             return await asyncio.wait_for(
                 fn(*args, **kwargs),
                 timeout=self._operation_timeout_seconds,
             )
         except (asyncio.TimeoutError, TimeoutError) as exc:
-            reason = "strict_failure" if self._strict else "timeout"
+            reason = "strict_failure" if strict else "timeout"
             record_rate_limit_backend_degraded(reason)
-            if self._strict:
+            if strict:
                 RUNTIME_LOGGER.error(
                     "Redis rate limit operation timed out in strict mode.",
                     extra={
@@ -291,7 +292,7 @@ class _ResilientRedisBackend:
             )
             return None
         except Exception as exc:
-            if self._strict:
+            if strict:
                 record_rate_limit_backend_degraded("strict_failure")
                 RUNTIME_LOGGER.error(
                     "Redis rate limit operation failed in strict mode.",
@@ -355,6 +356,15 @@ class _ResilientRedisBackend:
                 window_seconds=window_seconds,
             )
         return result
+
+    async def consume_redis_hit(
+        self, namespace: str, key: str, *, limit: int, window_seconds: int,
+    ) -> tuple[int, bool]:
+        """Consume a shared quota without the process-local fallback."""
+        return await self._safe(
+            "consume_hit", self._redis_backend.consume_hit, namespace, key,
+            limit=limit, window_seconds=window_seconds, _require_redis=True,
+        )
 
     async def clear(self, namespace: str, key: str) -> None:
         await self._safe("clear", self._redis_backend.clear, namespace, key)
@@ -486,6 +496,18 @@ async def get_rate_limit_backend() -> RateLimitBackend:
             extra={"event_name": "rate_limit_backend_init", "backend": "in_memory"},
         )
         return _BACKEND
+
+
+async def consume_redis_rate_limit_hit(
+    namespace: str, key: str, *, limit: int, window_seconds: int,
+) -> tuple[int, bool]:
+    """Fail closed for a caller requiring a distributed quota."""
+    backend = await get_rate_limit_backend()
+    if not isinstance(backend, _ResilientRedisBackend):
+        raise RuntimeError("Shared rate limit backend unavailable.")
+    return await backend.consume_redis_hit(
+        namespace, key, limit=limit, window_seconds=window_seconds,
+    )
 
 
 async def shutdown_rate_limit_backend() -> None:
