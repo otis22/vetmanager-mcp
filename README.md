@@ -7,7 +7,18 @@
 
 MCP-сервер для интеграции [Vetmanager REST API](https://help.vetmanager.cloud/article/3029) с любым клиентом, поддерживающим [Model Context Protocol](https://modelcontextprotocol.io/). Позволяет управлять операциями ветеринарной клиники через диалоговых AI-агентов на естественном языке.
 
-Сервер берёт на себя bearer-аутентификацию сервиса, хранение Vetmanager credentials на уровне service account, динамическое определение URL API (через `billing-api.vetmanager.cloud`) и форматирование данных. Runtime-контур теперь **bearer-only**: MCP-клиент передаёт только `Authorization: Bearer <service_token>`, а активное Vetmanager-подключение определяется через account context.
+Сервер берёт на себя bearer-аутентификацию сервиса, хранение Vetmanager credentials на уровне service account, динамическое определение URL API через биллинг и форматирование данных. Runtime-контур теперь **bearer-only**: MCP-клиент передаёт только `Authorization: Bearer <service_token>`, а активное Vetmanager-подключение определяется через account context.
+
+## Публичные сервисы
+
+Обе установки выпускаются из одного репозитория. При регистрации ориентируйтесь на веб-адрес вашего кабинета Ветменеджер.
+
+| Сервис | Пример веб-адреса кабинета | Адрес MCP | Регистрация |
+| --- | --- | --- | --- |
+| Vetmanager MCP | `moya-klinika.vetmanager2.ru` | [Подключить MCP](https://vetmanager-mcp.vromanichev.ru/mcp) | [Зарегистрироваться](https://vetmanager-mcp.vromanichev.ru/register) |
+| DrCloudy MCP | `moya-klinika.vetmanager.cloud` или `moya-klinika.drcloudy.com` | [Подключить MCP](https://drcloudy-mcp.vromanichev.online/mcp) | [Зарегистрироваться](https://drcloudy-mcp.vromanichev.online/register) |
+
+Для определения адреса API Vetmanager MCP сначала обращается к `billing-api.vetmanager.ru`, резервный адрес — `billing-api.vetmanager.cloud`. У DrCloudy порядок обратный. При сетевом сбое или ответе `5xx` основного адреса резолвер пробует резервный.
 
 Privacy / auth boundary:
 - сервис не сохраняет бизнес-данные Vetmanager для постоянного хранения;
@@ -427,12 +438,17 @@ staged workflow и сначала проверьте nginx site и rollback в �
 Если `/metrics` защищён `METRICS_AUTH_TOKEN`, smoke script автоматически
 передаёт `Authorization: Bearer $METRICS_AUTH_TOKEN`.
 
-### Автоматический production deploy
+### Production deploy
 
 `deploy-prod.yml` запускается после успешного `Tests` для `main`. Он использует
 точный проверенный SHA, staged release, maintenance cutover и закреплённый
 rollback manifest. Необходимые секреты задаются в GitHub Actions вне
 репозитория. Текущий hostname для smoke берётся из действующего nginx site.
+
+`deploy-drcloudy.yml` запускается отдельно для того же проверенного SHA из
+`main`. Workflow готовит образ DrCloudy, а оператор проверяет готовность
+установки перед публикацией. Для двух установок используется одна ветка
+исходного кода.
 
 TLS настраивается при первичной установке через `init_server.sh`; сертификат и
 Certbot-директивы в действующем nginx site сохраняются при cutover. Продление
