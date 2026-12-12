@@ -976,8 +976,8 @@
     "sha256": "4673f42ab88bb24bd8ed4ee925cd506ba009ed6d663aa161e1b5c7853f7b62f6"
   },
   "tests/test_stage385_deploy_path.py": {
-    "count": 21,
-    "sha256": "96d86db9dd91f336fa9a9999753f25d09713b35fc52c6c473543ae76ecd42cee"
+    "count": 25,
+    "sha256": "d51543c821e5e1cf3df257a587951c82ad5fc527b3b965951380abfac46c17bb"
   },
   "tests/test_stage385_execution_admission.py": {
     "count": 1,
@@ -1558,6 +1558,14 @@
   "tests/test_stage523_drcloudy_profile.py": {
     "count": 12,
     "sha256": "6de2ed0775b84592c172791c1bf34a82c460d7d49ccc633a438f924e93792a8b"
+  },
+  "tests/test_stage524_drcloudy_release.py": {
+    "count": 38,
+    "sha256": "4e0fe9ed88396ee40f72b1e02dbb0c500876fe28f0219bc1305b039cf68fcd31"
+  },
+  "tests/test_stage525_registration_hint.py": {
+    "count": 32,
+    "sha256": "8d4eb7824f6d128bf9d49c88ba6eb3e1ea74313aa055bd2d12fa2b219e15ac50"
   },
   "tests/test_stage87_post_migration.py": {
     "count": 8,

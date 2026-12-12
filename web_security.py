@@ -14,7 +14,11 @@ from starlette.responses import Response
 
 from exceptions import RateLimitError
 from observability_logging import SECURITY_LOGGER
-from rate_limit_backend import get_rate_limit_backend, reset_rate_limit_backend
+from rate_limit_backend import (
+    consume_redis_rate_limit_hit,
+    get_rate_limit_backend,
+    reset_rate_limit_backend,
+)
 from service_metrics import record_auth_failure
 from web_auth import get_web_session_cookie_settings, get_web_session_secret
 from env_utils import env_int
@@ -162,17 +166,21 @@ async def check_rate_limit(namespace: str, key: str, *, limit: int, window_secon
         )
 
 
-async def consume_rate_limit(namespace: str, key: str, *, limit: int, window_seconds: int) -> None:
-    """Atomically check the limiter and record one hit when still under limit."""
+async def consume_rate_limit(
+    namespace: str, key: str, *, limit: int, window_seconds: int, require_redis: bool = False,
+) -> None:
+    """Atomically check and consume a hit, optionally requiring shared Redis."""
     if limit <= 0:
         return
-    backend = await get_rate_limit_backend()
-    _, allowed = await backend.consume_hit(
-        namespace,
-        key,
-        limit=limit,
-        window_seconds=window_seconds,
-    )
+    if require_redis:
+        _, allowed = await consume_redis_rate_limit_hit(
+            namespace, key, limit=limit, window_seconds=window_seconds,
+        )
+    else:
+        backend = await get_rate_limit_backend()
+        _, allowed = await backend.consume_hit(
+            namespace, key, limit=limit, window_seconds=window_seconds,
+        )
     if not allowed:
         record_auth_failure(source="web_rate_limit", reason=namespace)
         SECURITY_LOGGER.warning(

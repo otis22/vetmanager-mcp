@@ -1,0 +1,10 @@
+[Unit]
+Description=Check DrCloudy MCP release state
+
+[Timer]
+OnBootSec=15s
+OnUnitInactiveSec=30s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

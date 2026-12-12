@@ -18,13 +18,14 @@ import sentry_sdk
 from sentry_sdk.integrations.logging import ignore_logger
 from sentry_sdk.integrations.starlette import StarletteIntegration
 from sentry_sdk.transport import HttpTransport
+from urllib.parse import urlsplit
 from urllib3.exceptions import (
     HTTPError as UrllibHTTPError,
     NewConnectionError,
     TimeoutError as UrllibTimeoutError,
 )
 
-from privacy_utils import scrub_report_export_path
+from privacy_utils import REGISTRATION_ADDRESS_PATH, scrub_report_export_path
 from phone_redaction import redact_phone_numbers
 from observability_logging import RUNTIME_LOGGER
 from service_metrics import record_sentry_delivery_accepted, record_sentry_delivery_lost
@@ -235,7 +236,30 @@ def _is_account_feedback_event(event: dict[str, Any]) -> bool:
     return isinstance(url, str) and url.split("?", 1)[0].endswith(_ACCOUNT_FEEDBACK_PATH)
 
 
+def _is_registration_hint_event(event: dict[str, Any]) -> bool:
+    transaction = event.get("transaction")
+    if isinstance(transaction, str) and (
+        transaction == REGISTRATION_ADDRESS_PATH
+        or transaction.rsplit(".", 1)[-1] == "register_clinic_address"
+    ):
+        return True
+    request = event.get("request")
+    url = request.get("url") if isinstance(request, dict) else None
+    if isinstance(url, str):
+        try:
+            return urlsplit(url).path == REGISTRATION_ADDRESS_PATH
+        except ValueError:
+            pass
+    return False
+
+
+def _sanitize_transaction(event: dict[str, Any], hint: dict[str, Any] | None) -> dict[str, Any] | None:
+    return None if _is_registration_hint_event(event) else event
+
+
 def _sanitize_event(event: dict[str, Any], hint: dict[str, Any] | None) -> dict[str, Any] | None:
+    if _is_registration_hint_event(event):
+        return None
     tags = event.get("tags")
     if (
         not (isinstance(tags, dict) and tags.get(_MANUAL_TOOL_FAILURE_TAG) == _MANUAL_TOOL_FAILURE_VALUE)
@@ -508,6 +532,7 @@ def configure_error_tracking() -> bool:
         traces_sample_rate=traces_sample_rate,
         integrations=[StarletteIntegration()],
         before_send=_sanitize_event,
+        before_send_transaction=_sanitize_transaction,
         transport=ObservableSentryTransport,
     )
     _configured = True

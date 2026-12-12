@@ -13,7 +13,12 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from request_context import get_current_request_context
-from privacy_utils import mask_ip_to_network, scrub_report_export_path
+from privacy_utils import (
+    allow_registration_network_log,
+    mask_ip_to_network,
+    scrub_registration_hint_path,
+    scrub_report_export_path,
+)
 
 DEFAULT_LOG_FORMAT = "text"
 SUPPORTED_LOG_FORMATS = {"json", "text"}
@@ -228,11 +233,11 @@ class ReportExportPathFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
         if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
-            replaced = scrub_report_export_path(args[2])
+            replaced = scrub_registration_hint_path(scrub_report_export_path(args[2]))
             if replaced != args[2]:
                 record.args = args[:2] + (replaced,) + args[3:]
         if isinstance(record.msg, str):
-            record.msg = scrub_report_export_path(record.msg)
+            record.msg = scrub_registration_hint_path(scrub_report_export_path(record.msg))
         return True
 
 
@@ -262,6 +267,8 @@ def configure_logging() -> None:
     root.setLevel(level)
 
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    for name in ("httpcore.connection", "httpcore.http11", "httpcore.http2"):
+        logging.getLogger(name).addFilter(allow_registration_network_log)
 
     access_logger = logging.getLogger("uvicorn.access")
     if not any(isinstance(item, ReportExportPathFilter) for item in access_logger.filters):

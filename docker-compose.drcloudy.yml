@@ -40,6 +40,13 @@ services:
     ports: !override ["127.0.0.1:8000:8000"]
     command: ["python", "-m", "scripts.drcloudy_start"]
     logging: *drcloudy_logging
+    volumes:
+      - type: bind
+        source: ${DRCLOUDY_CONTROL_DIR:-/opt/drcloudy/control}
+        target: /run/drcloudy-control
+        read_only: true
+        bind:
+          create_host_path: false
     environment:
       DATABASE_URL: *drcloudy_database_url
       SITE_BASE_URL: ${SITE_BASE_URL:?DrCloudy HTTPS origin is required}
@@ -67,6 +74,18 @@ services:
       redis:
         condition: service_healthy
         required: true
+
+  mcp2:
+    profiles: !override [drcloudy-disabled]
+
+  mcp3:
+    profiles: !override [drcloudy-disabled]
+
+  grafana:
+    profiles: !override [drcloudy-disabled]
+
+  test:
+    profiles: !override [drcloudy-disabled]
 
   availability-probe:
     logging: *drcloudy_logging

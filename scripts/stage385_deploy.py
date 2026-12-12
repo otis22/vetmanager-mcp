@@ -20,6 +20,7 @@ import urllib.request
 
 import yaml
 
+from scripts.deploy_mcp_probe import stateless_protocol_ready as _stateless_protocol_ready
 from scripts.stage385_release import IMAGE_ID, SHA, make_rollback_manifest, write_rollback_manifest
 from scripts.quiesce_mcp_slot import _drain_finished, _wait_write_fence
 from scripts.update_env_secret import update_env_secret
@@ -73,6 +74,21 @@ ACTIVE_LOCATIONS = """    location = /metrics {
     }
 """
 
+REGISTRATION_PRIVACY_LOCATION = """    location = /register/clinic-address {
+        access_log off;
+        error_log /dev/null;
+        client_max_body_size 4k;
+        add_header Cache-Control "no-store" always;
+        add_header Referrer-Policy "no-referrer" always;
+        proxy_pass http://mcp_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+"""
+
 
 def _run(*args: str, cwd: Path | None = None, env: dict | None = None,
          timeout: int = 120) -> str:
@@ -80,7 +96,7 @@ def _run(*args: str, cwd: Path | None = None, env: dict | None = None,
                           check=True, capture_output=True, text=True).stdout.strip()
 
 
-def render_nginx_site(base: str, mode: str) -> str:
+def render_nginx_site(base: str, mode: str, *, registration_privacy: bool = True) -> str:
     """Transform the observed TLS site, preserving its Certbot directives."""
     if mode not in {"maintenance", "active"}:
         raise ValueError("Unknown nginx mode")
@@ -107,6 +123,8 @@ def render_nginx_site(base: str, mode: str) -> str:
     if len(locations) != 1 or "location /" not in locations[0].group():
         raise ValueError("Unexpected base nginx locations")
     replacement = "    location / { return 503; }\n" if mode == "maintenance" else ACTIVE_LOCATIONS
+    if mode == "active" and registration_privacy:
+        replacement += REGISTRATION_PRIVACY_LOCATION
     body = body[:locations[0].start()] + "\n" + replacement + body[locations[0].end():]
     result = base[:start + 1] + body + base[end:]
     return (UPSTREAMS + result) if mode == "active" else result
@@ -190,42 +208,6 @@ def _ready(port: int, seconds: int = 90) -> None:
             pass
         time.sleep(1)
     raise TimeoutError(f"slot {port} did not become ready")
-
-
-def _stateless_protocol_ready(port: int) -> None:
-    """Prove each new slot accepts discovery with and without an old session ID."""
-    initialize = {
-        "protocolVersion": "2025-03-26", "capabilities": {},
-        "clientInfo": {"name": "deploy-preflight", "version": "1"},
-    }
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    for method, params in (("initialize", initialize), ("tools/list", {})):
-        body = json.dumps({"jsonrpc": "2.0", "id": 1,
-                           "method": method, "params": params}).encode()
-        for headers in ({}, {"Mcp-Session-Id": "previous-worker-session"}):
-            request = urllib.request.Request(
-                f"http://127.0.0.1:{port}/mcp", data=body, method="POST",
-                headers={"Content-Type": "application/json",
-                         "Accept": "application/json, text/event-stream", **headers},
-            )
-            try:
-                with opener.open(request, timeout=10) as response:
-                    raw = response.read(2_097_153).decode()
-                    session_id = response.headers.get("mcp-session-id")
-            except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError) as exc:
-                raise RuntimeError(f"slot {port} failed stateless MCP preflight") from exc
-            if len(raw) > 2_097_152:
-                raise RuntimeError(f"slot {port} MCP preflight body is too large")
-            data = next((line[6:] for line in raw.splitlines() if line.startswith("data: ")), raw)
-            try:
-                payload = json.loads(data)
-            except ValueError as exc:
-                raise RuntimeError(f"slot {port} returned invalid MCP preflight body") from exc
-            result = payload.get("result", {}) if isinstance(payload, dict) else {}
-            valid = (result.get("protocolVersion") == "2025-03-26" if method == "initialize"
-                     else isinstance(result.get("tools"), list))
-            if session_id or not valid:
-                raise RuntimeError(f"slot {port} is not stateless MCP")
 
 
 def _nginx_local_smoke(hostname: str, *, port: int = 443, seconds: int = 10) -> None:
@@ -377,7 +359,10 @@ def deploy(release: Path, live: Path, sha: str, *, site: Path = SITE, pepper: st
         slots = tuple(SLOTS)
         if state["image"] != old_image:
             raise RuntimeError("Running image disagrees with release state")
-        if site.read_text() != render_nginx_site(base, "active"):
+        registration_privacy = state.get("registration_privacy", False)
+        if type(registration_privacy) is not bool:
+            raise RuntimeError("Invalid active nginx registration privacy state")
+        if site.read_text() != render_nginx_site(base, "active", registration_privacy=registration_privacy):
             raise RuntimeError("Active nginx site disagrees with release state")
         for service in ("mcp2", "mcp3"):
             image = _run("docker", "inspect", "-f", "{{.Image}}", _container(project, service))
@@ -467,7 +452,9 @@ def deploy(release: Path, live: Path, sha: str, *, site: Path = SITE, pepper: st
             release_compose("up", "-d", "--no-build", "prometheus", "grafana", timeout=180)
         except Exception as exc:
             print(f"observability restart failed after app cutover: {exc}", file=sys.stderr)
-        state_file.write_text(json.dumps({"release": str(release), "image": new_image}, indent=2))
+        state_file.write_text(json.dumps({
+            "release": str(release), "image": new_image, "registration_privacy": True,
+        }, indent=2))
         print(f"cutover complete: {sha}; slots=3; rollback={rollback_file}")
     except Exception:
         if maintenance_entered and old_stopped:

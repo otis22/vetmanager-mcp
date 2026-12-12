@@ -2,6 +2,7 @@
 
 from ipaddress import IPv4Address, IPv4Network
 import os
+from pathlib import Path
 import sys
 
 
@@ -21,10 +22,29 @@ def proxy_ipv4(value: str) -> str:
     return str(address)
 
 
+def proxy_gateway(value: str, routes: str) -> str:
+    """Verify that the expected proxy is the container's actual default gateway."""
+    address = proxy_ipv4(value)
+    gateways = set()
+    for line in routes.splitlines()[1:]:
+        _interface, destination, gateway, flags, *_rest = line.split()
+        if destination == "00000000" and int(flags, 16) & 0x3 == 0x3:
+            gateways.add(str(IPv4Address(bytes.fromhex(gateway)[::-1])))
+    if gateways != {address}:
+        raise ValueError("DRCLOUDY_PROXY_IPV4 does not match the container default gateway.")
+    return address
+
+
 def main() -> None:
+    control = Path("/run/drcloudy-control")
+    if not control.is_dir() or not os.access(control, os.X_OK):
+        raise SystemExit("DrCloudy pilot control directory is inaccessible.")
+    if (control / "stopped").exists():
+        raise SystemExit("DrCloudy pilot is stopped.")
     try:
-        address = proxy_ipv4(os.environ.get("DRCLOUDY_PROXY_IPV4", ""))
-    except ValueError as exc:
+        address = proxy_gateway(os.environ.get("DRCLOUDY_PROXY_IPV4", ""),
+                                Path("/proc/net/route").read_text())
+    except (ValueError, OSError) as exc:
         raise SystemExit(str(exc)) from exc
     os.environ["FORWARDED_ALLOW_IPS"] = address
     os.environ["WEB_TRUSTED_PROXY_IPS"] = address

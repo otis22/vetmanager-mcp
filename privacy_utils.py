@@ -13,11 +13,39 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 import json
 from collections.abc import Mapping, Sequence
 
 from fastmcp.exceptions import ToolError
+
+
+REGISTRATION_ADDRESS_PATH = "/register/clinic-address"
+_PRIVATE_REGISTRATION_NETWORK = ContextVar("private_registration_network", default=False)
+
+
+@contextmanager
+def private_registration_network_logs():
+    """Limit transport logging only during an unauthenticated clinic lookup."""
+    token = _PRIVATE_REGISTRATION_NETWORK.set(True)
+    try:
+        yield
+    finally:
+        _PRIVATE_REGISTRATION_NETWORK.reset(token)
+
+
+def allow_registration_network_log(_record) -> bool:
+    """Preserve transport logging outside the private lookup."""
+    return not _PRIVATE_REGISTRATION_NETWORK.get()
+
+_REGISTRATION_ADDRESS_QUERY = re.compile(r'''/register/clinic-address\?[^\s"']*''')
+
+
+def scrub_registration_hint_path(text: str) -> str:
+    """Drop untrusted query arguments for the private registration hint route."""
+    return _REGISTRATION_ADDRESS_QUERY.sub(REGISTRATION_ADDRESS_PATH, text)
 
 
 REPORT_EXPORT_ROUTE_TEMPLATE = "/report-export/{owner}/{name}"
