@@ -30,7 +30,7 @@ class StorageError(RuntimeError):
 
 
 def validate_mcp_pool_budget() -> tuple[int, int]:
-    """Bound the combined PostgreSQL connections of the three MCP slots."""
+    """Bound the combined PostgreSQL connections of configured MCP slots."""
     slots = os.environ.get("MCP_WORKER_SLOTS")
     if slots is None:
         return (env_int("DB_POOL_SIZE", 10, positive_only=False),
@@ -39,9 +39,10 @@ def validate_mcp_pool_budget() -> tuple[int, int]:
         pool_size = int(os.environ["DB_POOL_SIZE"])
         max_overflow = int(os.environ["DB_MAX_OVERFLOW"])
     except (KeyError, ValueError) as exc:
-        raise StorageError("Three-slot PostgreSQL pool settings must be integers.") from exc
-    if slots != "3" or pool_size <= 0 or max_overflow < 0 or 3 * (pool_size + max_overflow) > 40:
-        raise StorageError("Three-slot PostgreSQL pool budget exceeds 40 or has invalid settings.")
+        raise StorageError("MCP PostgreSQL pool settings must be integers.") from exc
+    if (slots not in ("1", "3") or pool_size <= 0 or max_overflow < 0
+            or int(slots) * (pool_size + max_overflow) > 40):
+        raise StorageError("MCP PostgreSQL pool budget exceeds 40 or has invalid settings.")
     return pool_size, max_overflow
 
 

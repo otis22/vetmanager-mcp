@@ -22,3 +22,5 @@ data/
 *.png
 .playwright-mcp/
 .claude/scheduled_tasks.lock
+
+/.env.drcloudy

@@ -1555,6 +1555,10 @@
     "count": 50,
     "sha256": "120d0b6cd0a5df0739c0cb17d46ddb51ce30e8e94f1c2b2c00733abc7fed9236"
   },
+  "tests/test_stage523_drcloudy_profile.py": {
+    "count": 12,
+    "sha256": "6de2ed0775b84592c172791c1bf34a82c460d7d49ccc633a438f924e93792a8b"
+  },
   "tests/test_stage87_post_migration.py": {
     "count": 8,
     "sha256": "a57d9b48d50ed35aa08ce1052d8bc74eed75f38064f72945d09ccdb804e83967"
