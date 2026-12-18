@@ -15,6 +15,7 @@ import asyncio
 import json
 
 from filters import build_list_query_params, eq as _filter_eq
+from privacy_utils import redact_staff_addresses
 from resources._aggregation import gather_sections
 from runtime_auth import get_current_runtime_credentials
 from token_scopes import SCOPE_CLIENTS_READ, SCOPE_FINANCE_READ
@@ -492,4 +493,4 @@ async def fetch(pet_id: int) -> dict:
     if section_errors:
         result["partial"] = True
         result["section_errors"] = section_errors
-    return result
+    return redact_staff_addresses(result)

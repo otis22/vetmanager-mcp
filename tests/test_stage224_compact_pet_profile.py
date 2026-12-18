@@ -22,7 +22,9 @@ import httpx
 import pytest
 import respx
 
+from resources.pet_profile import fetch
 from server import mcp
+from token_scopes import SCOPE_FINANCE_READ, SUPPORTED_TOKEN_SCOPES
 from tests.runtime_factories import patch_runtime_credentials
 
 
@@ -30,7 +32,11 @@ DOMAIN = "testclinic"
 API_KEY = "test-key-mock"
 BASE = "https://testclinic.vetmanager.cloud"
 
+_OWNER_ADDRESS = "synthetic-owner-address"
+_STAFF_ADDRESS = "synthetic-staff-address"
+
 _OWNER = {
+    "address": _OWNER_ADDRESS,
     "id": 12, "first_name": "Сергей", "last_name": "Морозова",
     "cell_phone": "+79992000003", "balance": "0.0000000000", "status": "ACTIVE",
 }
@@ -45,6 +51,7 @@ _INVOICE = {
     "invoice_date": "2026-09-04 13:00:00", "paid_amount": "0.0000000000",
     "client": dict(_OWNER),
     "pet": dict(_PET),
+    "doctor": {"id": 10, "address": _STAFF_ADDRESS},
 }
 _INVOICE_DOC = {
     "id": 3750, "document_id": 2428, "good_id": 34,
@@ -61,6 +68,10 @@ _CARD = {
     "recomendation": "Связаться с клиникой", "doctor_id": 10,
     "weight": "4.07", "temperature": "38.7", "status": "active",
     "patient": dict(_PET),
+    "users": [{"id": 10, "login": "staff-login", "address": _STAFF_ADDRESS,
+               "doctor_data": {"id": 11, "address": _STAFF_ADDRESS}}],
+    "user": {"id": 12, "address": _STAFF_ADDRESS},
+    "closedUser": {"id": 13, "address": _STAFF_ADDRESS},
 }
 
 
@@ -193,3 +204,69 @@ async def test_the_answer_says_how_to_get_the_rest() -> None:
     assert "get_medical_cards_by_client_id" in rendered or "get_medical_cards" in rendered
     assert "get_invoice_documents" in rendered
     assert "10" in rendered, "в подсказке должен быть идентификатор питомца"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["resource", "regular", "depersonalized", "without_finance"])
+@respx.mock
+async def test_profile_removes_staff_address_from_structured_and_text_output(mode: str) -> None:
+    _mocks()
+
+    def invoice_documents(request: httpx.Request) -> httpx.Response:
+        filters = json.loads(request.url.params["filter"])
+        invoice_id = filters[0]["value"]
+        rows = [dict(_INVOICE_DOC)] if invoice_id == "2428" else []
+        return httpx.Response(200, json={"data": {"invoiceDocument": rows}})
+
+    invoices_route = respx.get(f"{BASE}/rest/api/invoice").mock(return_value=httpx.Response(
+        200, json={"data": {"invoice": [_INVOICE, {"id": 2000, "doctor_id": 0}]}}
+    ))
+    documents_route = respx.get(f"{BASE}/rest/api/invoiceDocument").mock(side_effect=invoice_documents)
+    scopes = SUPPORTED_TOKEN_SCOPES
+    if mode == "without_finance":
+        scopes = tuple(scope for scope in scopes if scope != SCOPE_FINANCE_READ)
+    headers, runtime = patch_runtime_credentials(
+        DOMAIN, API_KEY, bearer_token="mock-token", scopes=scopes,
+        is_depersonalized=mode in {"depersonalized", "without_finance"},
+    )
+    with headers, runtime:
+        if mode == "resource":
+            profile = await fetch(10)
+            rendered = json.dumps(profile)
+        else:
+            result = await mcp.call_tool("get_pet_profile", {"pet_id": 10})
+            profile = result.structured_content
+            rendered = "\n".join(part.text for part in result.content)
+
+    card = profile["last_medical_cards"][0]
+    staff = card["users"][0]
+    assert card["user"] == {"id": 12}
+    assert card["closedUser"] == {"id": 13}
+    assert "address" not in staff
+    assert "address" not in staff["doctor_data"]
+    assert staff["id"] == 10
+    assert staff["doctor_data"]["id"] == 11
+    if mode == "without_finance":
+        assert profile["last_invoices"] == []
+        assert not invoices_route.called
+        assert not documents_route.called
+        assert profile["section_errors"]["invoices"]["error_type"] == "missing_scope"
+    else:
+        invoice, no_doctor = profile["last_invoices"]
+        assert "address" not in invoice["doctor"]
+        assert invoice["doctor"]["id"] == invoice["doctor_id"] == 10
+        assert "doctor" not in no_doctor
+        assert no_doctor["invoice_documents"] == []
+        assert "document" not in invoice["invoice_documents"][0]
+
+    if mode in {"resource", "regular"}:
+        assert profile["owner"]["address"] == _OWNER_ADDRESS
+    else:
+        assert profile["owner"]["address"] == "[client:12:address]"
+        assert _OWNER_ADDRESS not in rendered
+    if mode == "resource":
+        assert staff["login"] == "staff-login"
+    else:
+        assert "login" not in staff
+    assert _STAFF_ADDRESS not in json.dumps(profile)
+    assert _STAFF_ADDRESS not in rendered

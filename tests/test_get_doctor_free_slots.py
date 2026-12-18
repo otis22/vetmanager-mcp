@@ -127,6 +127,7 @@ async def test_empty_timesheet_returns_no_slots():
     data = result.structured_content
     assert data["total_slots"] == 0
     assert data["slots"] == []
+    assert data["empty_reason"] == "no_working_shift"
 
 
 @pytest.mark.asyncio
@@ -140,7 +141,7 @@ async def test_no_admissions_full_timesheet_chunked():
             json={
                 "success": True,
                 "data": {
-                    "totalCount": 1,
+                    "totalCount": 2,
                     "timesheet": [
                         {
                             "id": 1,
@@ -151,7 +152,15 @@ async def test_no_admissions_full_timesheet_chunked():
                             "clinic_id": 1,
                             "all_day": 0,
                             "night": 0,
-                        }
+                        },
+                        {
+                            "id": 2,
+                            "doctor_id": 1,
+                            "ttype": {"id": 3, "is_working_hours": 0},
+                            "begin_datetime": "2026-04-10 11:00:00",
+                            "end_datetime": "2026-04-10 12:00:00",
+                            "clinic_id": 1,
+                        },
                     ],
                 },
             },
@@ -175,6 +184,9 @@ async def test_no_admissions_full_timesheet_chunked():
             },
         )
     data = result.structured_content
+    assert data["diagnostics"]["working_timesheet_rows"] == 1
+    assert data["diagnostics"]["nonworking_timesheet_rows"] == 1
+    assert data["diagnostics"]["working_intervals"] == 1
     assert data["total_slots"] == 4
     assert data["slots"][0]["start"] == "2026-04-10T09:00:00"
     assert data["slots"][0]["duration_min"] == 30
@@ -316,7 +328,8 @@ async def test_deleted_admission_ignored():
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_admission_length_zero_fallback():
+@pytest.mark.parametrize("admission_length", ["00:00:00", "00:0:5"])
+async def test_admission_length_zero_fallback(admission_length):
     """admission_length='00:00:00' falls back to slot_minutes duration."""
     billing_mock()
     respx.get(f"{BASE}/rest/api/timesheet").mock(
@@ -351,7 +364,7 @@ async def test_admission_length_zero_fallback():
                         {
                             "id": 100,
                             "admission_date": "2026-04-10 09:00:00",
-                            "admission_length": "00:00:00",
+                            "admission_length": admission_length,
                             "user_id": 1,
                             "status": "accepted",
                         }
@@ -374,6 +387,8 @@ async def test_admission_length_zero_fallback():
     data = result.structured_content
     assert data["total_slots"] == 1
     assert data["slots"][0]["start"] == "2026-04-10T09:30:00"
+    assert data["diagnostics"]["admission_duration_fallbacks"] == 1
+    assert "текущ" in data["calculation_basis"]
 
 
 @pytest.mark.asyncio
@@ -452,7 +467,7 @@ async def test_long_admission_started_before_window_blocks_slot():
             },
         )
     )
-    respx.get(f"{BASE}/rest/api/admission").mock(
+    admission_route = respx.get(f"{BASE}/rest/api/admission").mock(
         return_value=httpx.Response(
             200,
             json={
@@ -486,6 +501,12 @@ async def test_long_admission_started_before_window_blocks_slot():
     data = result.structured_content
     assert data["total_slots"] == 3
     assert data["slots"][0]["start"] == "2026-04-11T01:30:00"
+    query = parse_qs(urlparse(str(admission_route.calls.last.request.url)).query)
+    filters = json.loads(query["filter"][0])
+    assert {item["operator"]: item["value"] for item in filters if item["property"] == "admission_date"} == {
+        ">=": "2026-04-10 00:00:00",
+        "<": "2026-04-12 00:00:00",
+    }
 
 
 @pytest.mark.asyncio
@@ -526,6 +547,7 @@ async def test_admission_ended_before_window_ignored():
                             "id": 100,
                             "admission_date": "2026-04-10 22:00:00",
                             "admission_length": "00:30:00",
+                            "clinic_id": "1_0",
                             "user_id": 1,
                             "status": "accepted",
                         }
@@ -547,6 +569,7 @@ async def test_admission_ended_before_window_ignored():
         )
     data = result.structured_content
     assert data["total_slots"] == 2
+    assert data["diagnostics"]["skipped_admissions"] == 0
 
 
 @pytest.mark.asyncio
@@ -626,8 +649,12 @@ async def test_filter_contains_doctor_id_and_date_range():
     filters = json.loads(q["filter"][0])
     props = {(f["property"], f["operator"]) for f in filters}
     assert ("doctor_id", "=") in props
-    assert any(f["property"] == "begin_datetime" for f in filters)
-    assert any(f["property"] == "end_datetime" for f in filters)
+    assert ("begin_datetime", "<") in props
+    assert ("end_datetime", ">") in props
+    assert {f["property"]: f["value"] for f in filters if f["property"] != "doctor_id"} == {
+        "begin_datetime": "2026-04-13 00:00:00",
+        "end_datetime": "2026-04-10 00:00:00",
+    }
 
 
 @pytest.mark.asyncio
@@ -740,3 +767,87 @@ async def test_schedule_fetches_timesheet_and_admission_in_parallel(monkeypatch)
     assert elapsed < 0.09, f"expected parallel fetch, got serial latency {elapsed:.3f}s"
     data = result.structured_content
     assert data["total_slots"] == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [
+        ("booked", "fully_booked"),
+        ("boundary", "gaps_too_short"),
+        ("bad_admission", "insufficient_data"),
+        ("bad_timesheet", "insufficient_data"),
+        ("bad_admission_clinic", "insufficient_data"),
+        ("bad_timesheet_clinic", "insufficient_data"),
+        ("shared_unknown", "fully_booked"),
+    ],
+)
+async def test_empty_slots_diagnostics(monkeypatch, case, reason):
+    import tools.schedule as schedule_module
+
+    timesheet = {
+        "ttype": {"is_working_hours": 1},
+        "begin_datetime": "2026-04-10 09:00:00",
+        "end_datetime": "2026-04-10 10:00:00",
+        "clinic_id": 1,
+    }
+    admission = {
+        "status": "accepted",
+        "admission_date": "2026-04-10 09:00:00",
+        "admission_length": "01:00:00",
+    }
+    if case == "boundary":
+        timesheet.update(
+            begin_datetime="2026-04-09 23:40:00",
+            end_datetime="2026-04-10 00:20:00",
+        )
+    elif case == "bad_admission":
+        admission["admission_date"] = None
+    elif case == "bad_timesheet":
+        timesheet["end_datetime"] = None
+    elif case == "bad_timesheet_clinic":
+        timesheet["clinic_id"] = "1_0"
+    elif case == "bad_admission_clinic":
+        admission["clinic_id"] = "1_0"
+
+    async def fake_paginate_all(endpoint, **kwargs):
+        clinic_filters = [item.to_dict() for item in kwargs["filters"] if item.property == "clinic_id"]
+        assert clinic_filters == [{"property": "clinic_id", "operator": "IN", "value": [0, 1]}]
+        if endpoint.endswith("/timesheet"):
+            if case == "bad_timesheet_clinic":
+                nonworking = {**timesheet, "ttype": {"is_working_hours": 0}}
+                valid = {**timesheet, "clinic_id": 1}
+                return [valid, timesheet, nonworking], 3
+            if case == "booked":
+                shared_work = {**timesheet, "clinic_id": 0}
+                shared_off = {**shared_work, "ttype": {"is_working_hours": 0}}
+                return [timesheet, shared_work, shared_off], 3
+            if case == "shared_unknown":
+                work = {**timesheet, "ttype": None, "title": "Рабочее время"}
+                block = {**timesheet, "ttype": None, "clinic_id": None}
+                return [work, block], 2
+            return [timesheet], 1
+        if case in {"booked", "bad_admission", "bad_admission_clinic"}:
+            other_branch = {**admission, "clinic_id": 2, "admission_date": None}
+            return [admission, other_branch], 2
+        return [], 0
+
+    monkeypatch.setattr(schedule_module, "paginate_all", fake_paginate_all)
+    headers_patch, runtime_patch = bearer_runtime_patch()
+    with headers_patch, runtime_patch:
+        result = await mcp.call_tool(
+            "get_doctor_free_slots",
+            {
+                "doctor_id": 1, "date_from": "2026-04-10", "date_to": "2026-04-10",
+                "clinic_id": 1, "work_title": "Рабочее время",
+            },
+        )
+    data = result.structured_content
+    assert data["slots"] == []
+    assert data["total_slots"] == 0
+    assert data["empty_reason"] == reason
+    assert data["diagnostics"]["skipped_admissions"] == (case in {"bad_admission", "bad_admission_clinic"})
+    assert data["diagnostics"]["skipped_timesheets"] == (case in {"bad_timesheet", "bad_timesheet_clinic"})
+    if case in {"booked", "bad_timesheet_clinic"}:
+        assert data["diagnostics"]["working_timesheet_rows"] == 2
+        assert data["diagnostics"]["nonworking_timesheet_rows"] == 1

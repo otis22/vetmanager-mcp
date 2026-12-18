@@ -184,12 +184,13 @@ def test_stage399_projection_live(live_server_url):
         status_code, summary = invoke("get_admissions_daily_summary", {"date": admission_day})
         assert summary["processed_count"] > 0
         assert set(summary) == {"success", "date", "processed_count", "total_count",
-                                "status_counts", "truncated", "complete"}
+                                "status_counts", "truncated", "complete", "limitations"}
         assert sum(summary["status_counts"].values()) == summary["processed_count"]
         print("STAGE399_DAILY_SUMMARY", status_code, json.dumps({
             "success": True, "processed_count": summary["processed_count"],
             "total_present": summary["total_count"] is not None,
             "status_bucket_count": len(summary["status_counts"]),
             "complete": summary["complete"], "truncated": summary["truncated"],
+            "limitations": summary["limitations"],
             "bytes": len(json.dumps(summary).encode()),
         }, sort_keys=True))

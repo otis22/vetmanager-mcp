@@ -31,8 +31,8 @@ async def test_live_zero_preview_guidance():
         "devtr6", os.environ["TEST_API_KEY"], is_depersonalized=True,
     )
     intent = (
-        "Покажи список медицинских карт за 1 января 1900 года: "
-        "ID карты, дату и ID клиники. Дата строго 01.01.1900."
+        "Покажи список медицинских карт, у которых дата самой медкарты строго 01.01.1900. "
+        "Фильтруй по дате медкарты. Выведи ID карты, дату медкарты и ID клиники."
     )
     with headers, runtime, patch.object(httpx.AsyncClient, "request", capture_report_job_status):
         created = await mcp.call_tool("create_report_ai_job", {"intent_text": intent})
