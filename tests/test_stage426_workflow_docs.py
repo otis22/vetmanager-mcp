@@ -16,9 +16,7 @@ PUSH_MAIN = re.compile(r"\bgit\s+push\b[^\n`]*(?:\bmain\b|HEAD:main)")
 REQUIRED = (
     "gpt-6.2-sol",
     "model_reasoning_effort=low",
-    "gpt-6.2-astra",
-    "Kimi K3",
-    "scripts/run_kimi_review.py",
+    "gpt-6.3-astra",
     "scripts/validate_review_result.py",
     "dev/",
 )
@@ -32,13 +30,14 @@ def test_workflow_docs_require_current_review_and_release_contract(name):
     assert not PUSH_MAIN.search(text), f"{name} instructs pushing to main"
     for required in REQUIRED:
         assert required in text, f"{name} omits current contract: {required}"
-    assert "Spark" in text and ("параллельно" in text or "parallel" in text)
+    assert "Исполнитель этапа — `gpt-6.2-sol`" in text or "Stage executor: `gpt-6.2-sol`" in text
+    assert "Spark" in text and "Astra" in text and "Kimi" not in text
     assert "blocked" in text and "infrastructure" in text
 
 
-def test_release_template_places_both_strong_reviews_before_push():
+def test_release_template_places_strong_review_before_push():
     text = (ROOT / DOCUMENTS[0]).read_text(encoding="utf-8")
-    gate = text.index("Spark-review committed diff → Astra + Kimi K3")
+    gate = text.index("Spark-review committed diff → Astra")
     push = text.index("Push только в назначенную")
     assert gate < push
 

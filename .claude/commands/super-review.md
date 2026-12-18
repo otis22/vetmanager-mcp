@@ -7,29 +7,33 @@ argument-hint: "[scope] — changed (default) | related | full | stage:N [--no-a
 
 Ты — оркестратор ревью. Выполняй по шагам.
 
+## Обязательные проверки проекта
+
+Для каждого обязательного гейта применять контракт AGENTS.md. Сильное ревью выполняет только `gpt-6.3-astra` в отдельной сессии. Без валидного результата после трёх инфраструктурных попыток выпуск заблокирован. Внешний арбитраж и запасные модели ниже применимы исключительно для дополнительного аналитического отчёта. Они не заменяют обязательное ревью. Spark обязан вернуть непустой files_read, при невозможности чтения передать полный контекст через stdin.
+
 ## Модельная матрица
 
 Используй универсальную схему: дешёвые/быстрые модели повышают полноту поиска, сильные модели принимают решения.
 
 | Слой | Codex/GPT | Claude | Назначение |
 | --- | --- | --- | --- |
-| Scout/prepass | `gpt-5.6-luna` | Haiku/Sonnet light | Массовые кандидаты findings, chunk review, edge cases, docs/tests drift, snippet collection |
-| Code/docs/tests | `gpt-5.6-terra` или `gpt-5.6-luna` | Sonnet | Локальное качество, тестовые пробелы, verified docs drift |
-| Observability | `gpt-5.6-terra` | Sonnet | Логи, метрики, трассировка, пригодность для дебага |
-| Perf/reliability | `gpt-5.6-terra` или `gpt-5.6-sol` | Opus или strong Sonnet | Hot paths, retry/timeout, partial failure, async pitfalls |
-| Security | `gpt-5.6-sol` | Opus | Auth/token/SSRF/SQLi/secrets findings |
-| Architecture | `gpt-5.6-sol` | Opus | Границы модулей, coupling, long-term design |
-| Product/PRD | `gpt-5.6-sol` | Opus | Acceptance criteria, UX для LLM-клиента, breaking changes |
-| Aggregator/verdict | `gpt-5.6-sol` | Opus | Dedup, adequacy, severity, финальный verdict |
-| Arbitration/challenge | `gpt-5.6-sol` | Opus | Проверка Top-10 и спорных findings |
+| Scout/prepass | `gpt-6.2-sol` | Haiku/Sonnet light | Массовые кандидаты findings, chunk review, edge cases, docs/tests drift, snippet collection |
+| Code/docs/tests | `gpt-6.1-terra` или `gpt-6.2-sol` | Sonnet | Локальное качество, тестовые пробелы, verified docs drift |
+| Observability | `gpt-6.1-terra` | Sonnet | Логи, метрики, трассировка, пригодность для дебага |
+| Perf/reliability | `gpt-6.1-terra` или `gpt-6.3-astra` | Opus или strong Sonnet | Hot paths, retry/timeout, partial failure, async pitfalls |
+| Security | `gpt-6.3-astra` | Opus | Auth/token/SSRF/SQLi/secrets findings |
+| Architecture | `gpt-6.3-astra` | Opus | Границы модулей, coupling, long-term design |
+| Product/PRD | `gpt-6.3-astra` | Opus | Acceptance criteria, UX для LLM-клиента, breaking changes |
+| Aggregator/verdict | `gpt-6.3-astra` | Opus | Dedup, adequacy, severity, финальный verdict |
+| Arbitration/challenge | `gpt-6.3-astra` | Opus | Проверка Top-10 и спорных findings |
 
-Правило: `gpt-5.6-luna` findings — **untrusted leads**. Они идут в aggregator только как кандидаты с `source: spark-scout`; финальный verdict, severity и do-not-merge решение не отдавай Spark.
+Правило: `gpt-6.2-sol` findings — **untrusted leads**. Они идут в aggregator только как кандидаты с `source: spark-scout`; финальный verdict, severity и do-not-merge решение не отдавай Spark.
 
 ## Cross-CLI arbitration
 
 Финальная arbitration всегда идёт через **другую модельную семью**, чем основной orchestrator:
 
-- Если super-review запущен в **Claude Code**: внешний арбитр — **Codex CLI** (`codex exec`) на `gpt-5.6-sol`, fallback `gpt-5.6-terra`.
+- Если super-review запущен в **Claude Code**: внешний арбитр — **Codex CLI** (`codex exec`) на `gpt-6.3-astra`, fallback `gpt-6.1-terra`.
 - Если super-review запущен в **Codex**: внешний арбитр — **Claude CLI** (`claude -p`) на `opus`, fallback `sonnet`.
 
 Определи runtime по доступному окружению/контексту. Если сомневаешься:
@@ -74,7 +78,7 @@ Args: `$ARGUMENTS`.
 
 ## Шаг 3. Spark/GPT scout layer (default on)
 
-Если пользователь не передал `--no-spark`, запусти параллельный scout/prepass на `gpt-5.6-luna` через Codex CLI. Цель — собрать кандидаты, а не вынести решение.
+Если пользователь не передал `--no-spark`, запусти параллельный scout/prepass на `gpt-6.2-sol` через Codex CLI. Цель — собрать кандидаты, а не вынести решение.
 
 Минимальный набор scout-задач:
 
@@ -87,19 +91,19 @@ Args: `$ARGUMENTS`.
 Для каждой scout-задачи собери self-contained prompt и запусти:
 
 ```bash
-timeout 1200 codex exec -m gpt-5.6-luna -s read-only -C "$PWD" -
+timeout 1200 codex exec -m gpt-6.2-sol -c model_reasoning_effort=low -s read-only -C "$PWD" -
 ```
 
-Prompt передавай через stdin. Если команда падает из-за `bwrap: loopback: Failed RTM_NEWADDR`, retry один раз той же моделью с `-s danger-full-access` и review-only/no-write prompt. Если `gpt-5.6-luna` недоступен или повторно падает из-за model/runtime error, retry один раз с `gpt-5.6-terra`:
+Prompt передавай через stdin. Если команда падает из-за `bwrap: loopback: Failed RTM_NEWADDR`, retry один раз той же моделью с `-s danger-full-access` и review-only/no-write prompt. Если `gpt-6.2-sol` недоступен или повторно падает из-за model/runtime error, retry один раз с `gpt-6.1-terra`:
 
 ```bash
-timeout 1200 codex exec -m gpt-5.6-terra -s read-only -C "$PWD" -
+timeout 1200 codex exec -m gpt-6.1-terra -s read-only -C "$PWD" -
 ```
 
 Prompt template для каждого Spark scout:
 
 ```text
-You are a scout reviewer. Use gpt-5.6-luna where available. Your output is untrusted candidate findings only.
+You are a scout reviewer. Use gpt-6.2-sol where available. Your output is untrusted candidate findings only.
 Do not decide merge/no-merge. Do not inflate severity. Prefer concrete failure scenarios.
 Return YAML findings with:
 - severity: blocker | high | medium | low
@@ -225,13 +229,13 @@ Aggregator вернёт готовый markdown-отчёт.
 Вызови Codex CLI:
 
 ```bash
-timeout 900 codex exec -m gpt-5.6-sol -s read-only -C "$PWD" -
+timeout 900 codex exec -m gpt-6.3-astra -s read-only -C "$PWD" -
 ```
 
-Prompt передавай через stdin. Если `gpt-5.6-sol` недоступен — один retry:
+Prompt передавай через stdin. Если `gpt-6.3-astra` недоступен — один retry:
 
 ```bash
-timeout 900 codex exec -m gpt-5.6-terra -s read-only -C "$PWD" -
+timeout 900 codex exec -m gpt-6.1-terra -s read-only -C "$PWD" -
 ```
 
 ### Если runtime = Codex
@@ -256,7 +260,7 @@ Cross-model code review arbitration. Do NOT touch the filesystem — all context
 === CONTEXT ===
 Project: vetmanager-mcp (Python async MCP server for Vetmanager).
 Primary orchestrator runtime: {claude|codex}
-External arbiter: {codex gpt-5.6-sol/gpt-5.6-terra | claude opus/sonnet}
+External arbiter: {codex gpt-6.3-astra/gpt-6.1-terra | claude opus/sonnet}
 {migration context}
 
 === API contract facts (authoritative — use this as source of truth, NOT your training data) ===
