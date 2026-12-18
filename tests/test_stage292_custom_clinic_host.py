@@ -164,6 +164,7 @@ def test_no_clinic_address_is_hardcoded_into_the_allowlist() -> None:
 _REAL_TLDS = "ru|by|com|net|org|kz|ua|cloud|io|dev"
 _LOOKS_LIKE_A_HOST = re.compile(rf"\b(?:[a-z0-9-]+\.)+(?:{_REAL_TLDS})\b")
 _OURS = ("vetmanager.ru", "vetmanager.cloud", "vetmanager2.ru")
+_PUBLIC_ZONE_NAMES = {"drcloudy.com"}
 
 _KNOWN_PUBLIC = (
     "vromanichev.ru",
@@ -222,6 +223,8 @@ def test_no_real_clinic_address_leaks_into_the_repository() -> None:
     leaks: list[str] = []
     for name, text in _stage_texts().items():
         for candidate in _LOOKS_LIKE_A_HOST.findall(text.lower()):
+            if candidate in _PUBLIC_ZONE_NAMES:
+                continue
             if any(candidate == ours or candidate.endswith(f".{ours}") for ours in _OURS):
                 continue
             if any(

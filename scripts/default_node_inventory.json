@@ -1539,6 +1539,10 @@
     "count": 15,
     "sha256": "939eed1641e7f125d170d8437bf5033a21172afc1c4ece2660b975e034f4716f"
   },
+  "tests/test_stage503_report_ai_http_codes.py": {
+    "count": 12,
+    "sha256": "8dd64f5facb127eaac01ac74d8313c81bd5880537e2b18b22992be8fde767761"
+  },
   "tests/test_stage504_medical_card_attachments.py": {
     "count": 11,
     "sha256": "c09aecb05471224378efa908e3d37f880cce2e87c69fbf7cba319befb33914cf"
