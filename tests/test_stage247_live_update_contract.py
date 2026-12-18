@@ -20,6 +20,7 @@ import os
 import pytest
 
 from host_resolver import resolve_vetmanager_host
+from tests.test_stage225_live_diagnosis_contract import select_marked_card
 
 TEST_DOMAIN = os.environ.get("TEST_DOMAIN", "")
 TEST_API_KEY = os.environ.get("TEST_API_KEY", "")
@@ -43,47 +44,13 @@ async def test_update_response_contract_still_differs_from_the_read() -> None:
     host = await resolve_vetmanager_host(TEST_DOMAIN)
     headers = {"X-REST-API-KEY": TEST_API_KEY, "X-USE-XALLHEADER": "true"}
     async with httpx.AsyncClient(base_url=host, headers=headers, timeout=30) as client:
-        listing = (await client.get(_CARD_PATH, params={"limit": 20, "offset": 0})).json()
-        records = listing.get("data", {}).get("medicalCards") or []
-        usable = [r for r in records if all(r.get(f) for f in _CONTEXT)]
-        if not usable:
-            pytest.skip("No medical card with patient/doctor/clinic context on this contour.")
+        async def get_json(path: str, **kwargs) -> dict:
+            response = await client.get(path, **kwargs)
+            response.raise_for_status()
+            return response.json()
 
-        stored = None
-        card_id = None
-        for candidate in reversed(usable[1:]):
-            candidate_id = int(candidate["id"])
-            response = await client.get(f"{_CARD_PATH}/{candidate_id}")
-            if response.status_code != 200:
-                continue
-            record = response.json().get("data", {}).get("medicalCards")
-            record = record[0] if isinstance(record, list) else record
-            if not isinstance(record, dict):
-                continue
-            if not all(record.get(field) for field in _CONTEXT):
-                continue
-            if "recomendation" not in record:
-                continue
-            probe = {field: record[field] for field in _CONTEXT}
-            if (await client.put(f"{_CARD_PATH}/{candidate_id}", json=probe)).status_code >= 400:
-                continue
-            stored, card_id = record, candidate_id
-            break
-
-        if stored is None:
-            first = usable[0]
-            response = await client.get(f"{_CARD_PATH}/{int(first['id'])}")
-            record = response.json().get("data", {}).get("medicalCards") if response.status_code == 200 else None
-            record = record[0] if isinstance(record, list) else record
-            if (
-                isinstance(record, dict)
-                and all(record.get(field) for field in _CONTEXT)
-                and "recomendation" in record
-            ):
-                stored, card_id = record, int(first["id"])
-
-        if stored is None:
-            pytest.skip("No readable, writable medical card on this contour.")
+        stored = await select_marked_card(get_json, require_recommendation=True)
+        card_id = int(stored["id"])
         original = str(stored.get("recomendation") or "")
 
         body = {field: stored[field] for field in _CONTEXT}

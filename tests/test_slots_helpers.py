@@ -228,6 +228,7 @@ class TestParseAdmissionLength:
 
     def test_malformed_fallback(self):
         assert parse_admission_length("abc", 20) == timedelta(minutes=20)
+        assert parse_admission_length("00:0_5:00", 20) == timedelta(minutes=20)
 
     def test_with_hours(self):
         assert parse_admission_length("01:30:00", 15) == timedelta(hours=1, minutes=30)

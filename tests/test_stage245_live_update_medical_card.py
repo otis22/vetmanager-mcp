@@ -26,6 +26,8 @@ from tests.runtime_factories import (
     patch_runtime_credentials,
 )
 
+from tests.test_stage225_live_diagnosis_contract import select_marked_card
+
 TEST_DOMAIN = os.environ.get("TEST_DOMAIN", "")
 TEST_API_KEY = os.environ.get("TEST_API_KEY", "")
 
@@ -56,33 +58,18 @@ def _unwrap(response: dict) -> dict:
     return record
 
 
-async def _pick_card() -> dict:
-    """First card that carries the context the write path needs."""
-    listing = await _client().get(_MC_ENDPOINT, params={"limit": 20, "offset": 0})
-    data = listing.get("data", {})
-    records = data.get("medicalCards") or data.get("medicalcards") or []
-    for record in records:
-        if all(record.get(field) for field in _REQUIRED_CONTEXT):
-            return record
-    pytest.skip("No medical card with patient/doctor/clinic context on this contour.")
-
-
 async def _read(card_id: int) -> dict:
     return _unwrap(await _client().get(f"{_MC_ENDPOINT}/{card_id}"))
 
 
-async def _baseline(card_id: int) -> tuple[dict, str]:
+async def _baseline() -> tuple[dict, str]:
     """Single-record read is the only safe restore baseline.
 
     The listing projection may omit or truncate `recomendation`; restoring from
     it would overwrite real text with an empty string and the final equality
     check would still pass, hiding the loss.
     """
-    stored = await _read(card_id)
-    if not all(stored.get(field) for field in _REQUIRED_CONTEXT):
-        pytest.skip("Stored card lacks patient/doctor/clinic context.")
-    if "recomendation" not in stored:
-        pytest.skip("Stored card read does not expose `recomendation`; refusing to write.")
+    stored = await select_marked_card(_client().get, require_recommendation=True)
     return stored, str(stored.get("recomendation") or "")
 
 
@@ -97,8 +84,8 @@ async def _restore(card: dict, original: str) -> None:
 @pytest.mark.real_api
 @pytest.mark.asyncio
 async def test_real_update_medical_card_writes_single_field_and_restores() -> None:
-    card_id = int((await _pick_card())["id"])
-    stored, original = await _baseline(card_id)
+    stored, original = await _baseline()
+    card_id = int(stored["id"])
 
     headers_patch, runtime_patch = patch_runtime_credentials(TEST_DOMAIN, TEST_API_KEY)
     try:
@@ -127,8 +114,8 @@ async def test_real_partial_medical_card_put_is_still_rejected_upstream() -> Non
     is also the one that mutates the card, so it restores before failing: a
     partial body may not only write the marker but drop the omitted links.
     """
-    card_id = int((await _pick_card())["id"])
-    stored, original = await _baseline(card_id)
+    stored, original = await _baseline()
+    card_id = int(stored["id"])
 
     rejected = False
     try:

@@ -7,7 +7,10 @@ from depersonalization import build_addressed_placeholder
 from filters import OptionalFilterList
 from filters import FILTER_FIELDS_BY_ENTITY, eq as _filter_eq, gte as _filter_gte, in_ as _filter_in, lt as _filter_lt
 from resources.admission_status import ACTIVE_ADMISSION_STATUSES  # noqa: F401
-from tools.crud_helpers import crud_list, crud_get_by_id, crud_create, crud_update, unwrap_single_record
+from tools.crud_helpers import (
+    crud_list, crud_get_by_id, crud_create, crud_update, total_order_sort,
+    unwrap_single_record,
+)
 from validators import (
     LimitParam,
     VETMANAGER_MAX_OFFSET,
@@ -89,7 +92,9 @@ def register(mcp: FastMCP) -> None:
                 save, directed, accepted, deleted, delayed, not_approved,
                 in_treatment, not_confirmed.
             sort: Sort specification, e.g. [{"property": "admission_date",
-                "direction": "ASC"}].
+                "direction": "ASC"}]. Adds id ASC unless id is already present.
+                With named date filters the default is admission_date ASC,
+                then id ASC. Otherwise the default is id ASC.
             filter/sort: Additional raw clauses; allowed properties for both are admission_date, admission_length, client_id, clinic_id, confirmation, create_date, creator_id, description, direct_direction, escorter_id, id, invoices_sum, is_auto_create, patient_id, reception_write_channel, status, type_id, user_id.
                 Allowed properties: admission_date, admission_length, client_id,
                 clinic_id, confirmation, create_date, creator_id, description,
@@ -131,7 +136,8 @@ def register(mcp: FastMCP) -> None:
 
         return await crud_list(
             "/rest/api/admission", limit=limit, offset=offset,
-            sort=sort, filters=combined_filters if combined_filters else None,
+            sort=total_order_sort(sort, FILTER_FIELDS_BY_ENTITY["admission"]),
+            filters=combined_filters or None,
             allowed_filter_properties=FILTER_FIELDS_BY_ENTITY["admission"],
         )
 
@@ -141,10 +147,14 @@ def register(mcp: FastMCP) -> None:
     ) -> dict:
         """Count admissions and statuses for one day without returning records.
 
-        Reads at most 500 admissions. If `complete` is false, the counts cover
-        only `processed_count` records; `truncated` is true. Relative dates use
-        the selected clinic's timezone when clinic_id is positive, otherwise
-        the process-local date. No client, pet, or free-text data is returned.
+        Reads at most 500 admissions. `complete` means the observed end of
+        pagination was reached. Otherwise `truncated` is true and `limitations`
+        includes `page_limit`. Counts cover the records read (`processed_count`).
+        `no_consistent_snapshot` in `limitations` means the counts combine
+        separate page responses and may reflect changes during pagination,
+        even when `complete` is true. Relative dates use the selected clinic's
+        timezone when clinic_id is positive, otherwise the process-local date.
+        No client, pet, or free-text data is returned.
 
         Domain synonyms: сводка приёмов за день, сколько приёмов сегодня,
         приёмы по статусам, daily brief, daily admissions summary.
@@ -175,6 +185,7 @@ def register(mcp: FastMCP) -> None:
         page_shape: tuple[type, str] | None = None
         processed = 0
         complete = False
+        previous_page_has_more = False
         for page in range(5):
             response = await crud_list(
                 "/rest/api/admission", limit=100, offset=page * 100,
@@ -214,7 +225,9 @@ def register(mcp: FastMCP) -> None:
                 if known_total is not None and known_total != total:
                     raise reportable_error("Daily summary total changed during pagination.")
                 known_total = total
-            if not rows and known_total is not None and processed < known_total:
+            if not rows and (
+                previous_page_has_more or (known_total is not None and processed < known_total)
+            ):
                 raise reportable_error("Daily summary pagination stalled.")
             for row in rows:
                 if not isinstance(row, dict):
@@ -240,12 +253,18 @@ def register(mcp: FastMCP) -> None:
             if more_flag and (len(rows) < 100 or known_total == processed):
                 raise reportable_error("Daily summary completeness flags conflict.")
             if known_total == processed or len(rows) < 100:
-                complete = page == 0
+                complete = True
                 break
+            previous_page_has_more = more_flag
+        limitations = []
+        if not complete:
+            limitations.append("page_limit")
+        if page > 0:
+            limitations.append("no_consistent_snapshot")
         return {
             "success": True, "date": resolved, "processed_count": processed,
             "total_count": known_total, "status_counts": counts,
-            "truncated": not complete, "complete": complete,
+            "truncated": not complete, "complete": complete, "limitations": limitations,
         }
 
     def _validate_admission_status(status: str) -> None:

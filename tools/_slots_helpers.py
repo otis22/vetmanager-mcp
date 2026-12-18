@@ -126,16 +126,26 @@ def parse_admission_length(raw: str | None, fallback_minutes: int) -> timedelta:
     Returns `fallback_minutes` as timedelta if raw is None, empty, or the
     sentinel "00:00:00" (meaning the clinic did not set a specific length).
     """
-    if not raw or raw == "00:00:00":
-        return timedelta(minutes=fallback_minutes)
+    return admission_duration(raw) or timedelta(minutes=fallback_minutes)
+
+
+def admission_duration(raw: object) -> timedelta | None:
+    """Return a positive HH:MM:SS duration when the upstream value is valid."""
+    if not isinstance(raw, str):
+        return None
+    parts = raw.split(":")
+    if len(parts) != 3 or any(len(part) != 2 for part in parts[1:]):
+        return None
+    if not all(part.isascii() and part.isdecimal() for part in parts):
+        return None
     try:
-        h, m, s = raw.split(":")
-        td = timedelta(hours=int(h), minutes=int(m), seconds=int(s))
-    except (ValueError, AttributeError):
-        return timedelta(minutes=fallback_minutes)
-    if td.total_seconds() <= 0:
-        return timedelta(minutes=fallback_minutes)
-    return td
+        h, m, s = map(int, parts)
+        if h < 0 or not 0 <= m < 60 or not 0 <= s < 60:
+            return None
+        duration = timedelta(hours=h, minutes=m, seconds=s)
+    except (ValueError, OverflowError):
+        return None
+    return duration if duration else None
 
 
 def parse_vm_datetime(raw: str) -> datetime:

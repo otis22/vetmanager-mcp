@@ -66,38 +66,48 @@ _STAFF_SENSITIVE_OUTPUT_FIELDS = frozenset({"login", "user_inn", "calc_percents"
 _STAFF_CONTAINER_FIELDS = frozenset({"user", "users", "doctor", "doctor_data", "closedUser"})
 
 
-def redact_sensitive_output_fields(value, *, _staff_record: bool = False):
+def redact_sensitive_output_fields(value):
     """Redact confirmed output fields from JSON-like and Pydantic values.
 
     ``passport_series``, ``passwd`` and ``last_change_pwd_date`` are globally
     unambiguous. The generic names ``login``, ``user_inn`` and ``calc_percents``
     are removed only from staff containers confirmed by the OpenAPI contract.
     """
+    return _redact_output_fields(
+        value, _GLOBAL_SENSITIVE_OUTPUT_FIELDS, _STAFF_SENSITIVE_OUTPUT_FIELDS,
+    )
+
+
+def redact_staff_addresses(value):
+    """Remove address fields from confirmed staff records in a profile."""
+    return _redact_output_fields(value, frozenset(), frozenset({"address"}))
+
+
+def _redact_output_fields(value, global_fields, staff_fields, *, staff_record: bool = False):
     model_dump = getattr(value, "model_dump", None)
     if callable(model_dump):
         try:
-            return redact_sensitive_output_fields(
-                model_dump(mode="json"), _staff_record=_staff_record,
+            return _redact_output_fields(
+                model_dump(mode="json"), global_fields, staff_fields, staff_record=staff_record,
             )
         except Exception:
             return value
     if isinstance(value, Mapping):
         return {
-            key: redact_sensitive_output_fields(
-                item, _staff_record=key in _STAFF_CONTAINER_FIELDS,
+            key: _redact_output_fields(
+                item, global_fields, staff_fields, staff_record=key in _STAFF_CONTAINER_FIELDS,
             )
             for key, item in value.items()
-            if key not in _GLOBAL_SENSITIVE_OUTPUT_FIELDS
-            and not (_staff_record and key in _STAFF_SENSITIVE_OUTPUT_FIELDS)
+            if key not in global_fields and not (staff_record and key in staff_fields)
         }
     if isinstance(value, tuple):
         return tuple(
-            redact_sensitive_output_fields(item, _staff_record=_staff_record)
+            _redact_output_fields(item, global_fields, staff_fields, staff_record=staff_record)
             for item in value
         )
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
         return [
-            redact_sensitive_output_fields(item, _staff_record=_staff_record)
+            _redact_output_fields(item, global_fields, staff_fields, staff_record=staff_record)
             for item in value
         ]
     return value

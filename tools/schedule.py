@@ -12,11 +12,19 @@ from datetime import date, datetime, timedelta
 from fastmcp import FastMCP
 
 from exceptions import ToolInputError, reportable_error
-from filters import eq as _filter_eq, gt as _filter_gt, gte as _filter_gte, lt as _filter_lt
+from filters import (
+    eq as _filter_eq,
+    gt as _filter_gt,
+    gte as _filter_gte,
+    in_ as _filter_in,
+    lt as _filter_lt,
+)
 from tools._slots_helpers import (
-    compute_free_slots,
-    parse_admission_length,
+    admission_duration,
+    chunk_into_slots,
+    merge_intervals,
     parse_vm_datetime,
+    subtract_intervals,
 )
 from tools.admission import ACTIVE_ADMISSION_STATUSES
 from tools.crud_helpers import paginate_all
@@ -53,6 +61,19 @@ def _unknown_timesheet_summary(rows: list[dict]) -> str:
     if len(groups) > 8:
         details += f"; ещё {len(groups) - 8} групп"
     return details
+
+
+def _clinic_id(raw: object) -> int:
+    if raw is None or raw == "":
+        return 0
+    if isinstance(raw, bool) or not isinstance(raw, (int, str)):
+        raise ValueError
+    if isinstance(raw, str) and not (raw.isascii() and raw.isdecimal()):
+        raise ValueError
+    clinic_id = int(raw)
+    if clinic_id < 0:
+        raise ValueError
+    return clinic_id
 
 
 def register(mcp: FastMCP) -> None:
@@ -102,7 +123,10 @@ def register(mcp: FastMCP) -> None:
         Returns:
             {success, doctor_id, date_from, date_to, slot_minutes,
              total_slots, slots: [{start, end, duration_min, clinic_id}, ...]}
-            When fallback is used, warning explains possible overestimation.
+            Diagnostics are aggregate counts. An empty list includes empty_reason:
+            no_working_shift, fully_booked, gaps_too_short, or insufficient_data.
+            The calculation uses current statuses. Duration and title fallbacks
+            make availability approximate.
         """
         if doctor_id <= 0:
             raise ToolInputError(
@@ -146,8 +170,6 @@ def register(mcp: FastMCP) -> None:
             _filter_lt("begin_datetime", fetch_end_str),
             _filter_gt("end_datetime", fetch_start_str),
         ]
-        if clinic_id:
-            ts_filters.append(_filter_eq("clinic_id", clinic_id))
 
         adm_fetch_lower = window_start - _ADMISSION_BACK_SLACK
         adm_fetch_lower_str = adm_fetch_lower.strftime("%Y-%m-%d %H:%M:%S")
@@ -157,8 +179,10 @@ def register(mcp: FastMCP) -> None:
             _filter_gte("admission_date", adm_fetch_lower_str),
             _filter_lt("admission_date", fetch_end_str),
         ]
+
         if clinic_id:
-            adm_filters.append(_filter_eq("clinic_id", clinic_id))
+            ts_filters.append(_filter_in("clinic_id", [0, clinic_id]))
+            adm_filters.append(_filter_in("clinic_id", [0, clinic_id]))
 
         timesheet_result, admission_result = await asyncio.gather(
             paginate_all(
@@ -184,6 +208,12 @@ def register(mcp: FastMCP) -> None:
         timesheet_rows, _ = timesheet_result
         admission_rows, _ = admission_result
 
+        diagnostics = dict.fromkeys((
+            "working_timesheet_rows", "nonworking_timesheet_rows",
+            "unknown_timesheet_rows", "working_intervals", "skipped_timesheets",
+            "excluded_admissions_by_status",
+            "skipped_admissions", "admission_duration_fallbacks",
+        ), 0)
         clinics_seen: dict[int, list[tuple[datetime, datetime]]] = {}
         unknown_rows: list[dict] = []
         unknown_busy_by_clinic: dict[int, list[tuple[datetime, datetime]]] = {}
@@ -196,31 +226,51 @@ def register(mcp: FastMCP) -> None:
                 if isinstance(timesheet_type, dict) else None
             )
             unknown = is_working_hours not in (0, 1, "0", "1", False, True)
+            try:
+                cid = _clinic_id(row.get("clinic_id"))
+            except (TypeError, ValueError):
+                cid = None
+            if clinic_id and cid is not None and cid not in (0, clinic_id):
+                continue
             if unknown:
                 unknown_rows.append(row)
-                selected_work = work_title is not None and row.get("title") == work_title
-                fallback_used = fallback_used or selected_work
-            elif str(int(is_working_hours)) != "1":
+                selected_work = (
+                    (not clinic_id or cid == clinic_id)
+                    and work_title is not None and row.get("title") == work_title
+                )
+            elif int(is_working_hours) != 1:
+                diagnostics["nonworking_timesheet_rows"] += 1
+                continue
+            else:
+                diagnostics["working_timesheet_rows"] += 1
+            if cid is None:
+                diagnostics["skipped_timesheets"] += 1
+                continue
+            if clinic_id and cid == 0 and not unknown:
                 continue
             try:
                 begin = parse_vm_datetime(row["begin_datetime"])
                 end = parse_vm_datetime(row["end_datetime"])
-            except (KeyError, ValueError):
+                if end <= begin:
+                    raise ValueError
+            except (KeyError, TypeError, ValueError):
+                diagnostics["skipped_timesheets"] += 1
                 continue
-            if end <= begin:
+            if begin >= window_end or end <= window_start:
                 continue
-            cid = int(row.get("clinic_id") or 0)
             if unknown and not selected_work:
                 if cid:
                     unknown_busy_by_clinic.setdefault(cid, []).append((begin, end))
                 else:
                     unknown_shared_busy.append((begin, end))
             else:
+                fallback_used = fallback_used or unknown
                 clinics_seen.setdefault(cid, []).append((begin, end))
 
+        diagnostics["unknown_timesheet_rows"] = len(unknown_rows)
         if unknown_rows and not fallback_used:
             raise reportable_error(
-                f"У {len(unknown_rows)} из {len(timesheet_rows)} строк расписания нет "
+                f"У {len(unknown_rows)} строк расписания нет "
                 "достоверного working-hours discriminator: "
                 f"{_unknown_timesheet_summary(unknown_rows)}. "
                 "Соответствующий type отсутствует в присоединённом справочнике "
@@ -233,48 +283,66 @@ def register(mcp: FastMCP) -> None:
         shared_busy: list[tuple[datetime, datetime]] = []
         for row in admission_rows:
             status = row.get("status")
-            if status not in ACTIVE_ADMISSION_STATUSES:
+            try:
+                cid = _clinic_id(row.get("clinic_id"))
+            except (TypeError, ValueError):
+                cid = None
+            if clinic_id and cid is not None and cid not in (0, clinic_id):
+                continue
+            if status in ("deleted", "not_approved"):
+                if cid is not None:
+                    diagnostics["excluded_admissions_by_status"] += 1
                 continue
             try:
                 adm_start = parse_vm_datetime(row["admission_date"])
-            except (KeyError, ValueError):
+                length = admission_duration(row.get("admission_length"))
+                adm_end = adm_start + (length or timedelta(minutes=slot_minutes))
+            except (KeyError, TypeError, ValueError, OverflowError):
+                diagnostics["skipped_admissions"] += 1
                 continue
-            length = parse_admission_length(
-                row.get("admission_length"), fallback_minutes=slot_minutes
-            )
-            adm_end = adm_start + length
             if adm_end <= window_start or adm_start >= window_end:
                 continue
-            cid = int(row.get("clinic_id") or 0)
+            if cid is None or status not in ACTIVE_ADMISSION_STATUSES:
+                diagnostics["skipped_admissions"] += 1
+                continue
+            if length is None:
+                diagnostics["admission_duration_fallbacks"] += 1
             if cid:
                 busy_by_clinic.setdefault(cid, []).append((adm_start, adm_end))
             else:
                 shared_busy.append((adm_start, adm_end))
 
         all_slots: list[dict] = []
+        has_free_gap = False
+        min_duration = timedelta(minutes=min_slot_minutes)
         for cid, work in sorted(clinics_seen.items()):
-            free = compute_free_slots(
-                work,
+            merged_work = merge_intervals(work)
+            diagnostics["working_intervals"] += len(merged_work)
+            gaps = subtract_intervals(
+                merged_work,
                 busy_by_clinic.get(cid, []) + shared_busy
                 + unknown_busy_by_clinic.get(cid, []) + unknown_shared_busy,
-                slot_minutes=slot_minutes,
-                min_slot_minutes=min_slot_minutes,
             )
-            for slot_start, slot_end in free:
-                clipped_start = max(slot_start, window_start)
-                clipped_end = min(slot_end, window_end)
-                if clipped_end - clipped_start < timedelta(minutes=min_slot_minutes):
+            for gap in gaps:
+                if not (gap[0] < window_end and gap[1] > window_start):
                     continue
-                duration = (clipped_end - clipped_start).total_seconds() / 60
-                all_slots.append(
-                    {
+                has_free_gap = True
+                for slot_start, slot_end in chunk_into_slots(gap, slot_minutes, min_slot_minutes):
+                    clipped_start = max(slot_start, window_start)
+                    clipped_end = min(slot_end, window_end)
+                    if clipped_end - clipped_start < min_duration:
+                        continue
+                    duration = (clipped_end - clipped_start).total_seconds() / 60
+                    all_slots.append({
                         "start": clipped_start.isoformat(),
                         "end": clipped_end.isoformat(),
                         "duration_min": int(duration),
                         "clinic_id": cid,
-                    }
-                )
+                    })
 
+        insufficient_data = diagnostics["skipped_timesheets"] or diagnostics["skipped_admissions"]
+        if insufficient_data:
+            all_slots.clear()
         all_slots.sort(key=lambda s: s["start"])
 
         result = {
@@ -285,7 +353,28 @@ def register(mcp: FastMCP) -> None:
             "slot_minutes": slot_minutes,
             "total_slots": len(all_slots),
             "slots": all_slots,
+            "diagnostics": diagnostics,
+            "calculation_basis": (
+                "Расчёт использует записи, возвращённые API за выбранный период, "
+                "и текущие статусы приёмов. Начало приёма учитывается также "
+                "за 24 часа до начала периода. "
+                "Историческая доступность по этим данным не восстанавливается."
+            ),
         }
+        if not all_slots:
+            if insufficient_data:
+                result["empty_reason"] = "insufficient_data"
+            elif not diagnostics["working_intervals"]:
+                result["empty_reason"] = "no_working_shift"
+            elif has_free_gap:
+                result["empty_reason"] = "gaps_too_short"
+            else:
+                result["empty_reason"] = "fully_booked"
+        if diagnostics["admission_duration_fallbacks"]:
+            result["duration_warning"] = (
+                f"Для приёмов без корректной длительности принято {slot_minutes} мин. "
+                "Расчётные окна могут отличаться от фактических."
+            )
         if fallback_used:
             result["warning"] = (
                 "Запасной режим work_title: выбранные строки считаются рабочими "

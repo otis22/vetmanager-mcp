@@ -41,6 +41,7 @@ async def call(rows, **kwargs):
 @respx.mock
 async def test_unknown_types_refusal_names_count_type_title_and_remedy():
     rows = [row(1, 0, "Рабочее время"), row(2, 0, "Рабочее время")]
+    rows[1]["begin_datetime"] = None
     with pytest.raises(Exception) as exc:
         await call(rows)
     message = str(exc.value)

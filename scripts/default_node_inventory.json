@@ -96,8 +96,8 @@
     "sha256": "55e1147b3cb124f372e85eae41e434ccd202dace679dd6f0f84c9a6b7bc70e1d"
   },
   "tests/test_get_doctor_free_slots.py": {
-    "count": 16,
-    "sha256": "74d88df908683f9038fe60161f488c2fc597061d71c619a1331b67f77ea499c0"
+    "count": 24,
+    "sha256": "948de70d74e1098eae1e8cc1504be705dbadbdd45f12abf9d613f4f397611299"
   },
   "tests/test_host_resolver.py": {
     "count": 13,
@@ -432,8 +432,8 @@
     "sha256": "a2fb93b8234a480e7bbf93095c72b37bf90a6c8e251ed4b4c7016cdb8445f54d"
   },
   "tests/test_stage224_compact_pet_profile.py": {
-    "count": 7,
-    "sha256": "dfe475be3008c9686d3625816abaedc07351381ba28486d665d1274750a9daf6"
+    "count": 11,
+    "sha256": "c7737ce967851f72a72b9aa83c8c7245af064e5f9dded55750f2565031c46da0"
   },
   "tests/test_stage225_diagnosis_contract.py": {
     "count": 37,
@@ -828,8 +828,8 @@
     "sha256": "9ee1cca88fcee23d23e3e93737728a6c13cdc38b1f0261501d059ce6c153bcb8"
   },
   "tests/test_stage343_model_instructions.py": {
-    "count": 96,
-    "sha256": "030a6140706f390ef63fcf5afb90af46b0ca95ac0542703c8abaa9803f0dba5f"
+    "count": 87,
+    "sha256": "7f5fb78345c4962dd564bf9a35e0b8edfa799230870396cb1a4a6bbec757a906"
   },
   "tests/test_stage345_account_copy.py": {
     "count": 10,
@@ -1084,8 +1084,8 @@
     "sha256": "e466896da493deed3fcddffdf3bff7867a62a2ecb926928f1d2e65d1fe1a5bad"
   },
   "tests/test_stage399_daily_summary.py": {
-    "count": 11,
-    "sha256": "46c60d49de660b8f1568f2cd676687b2f8cb29f7650afa339cd05b530f771391"
+    "count": 32,
+    "sha256": "4749d7edfab9bf904dc1a58e1efd374c46e2f1f34d1a8982912687caf4165baa"
   },
   "tests/test_stage399_list_projection.py": {
     "count": 43,
@@ -1173,7 +1173,7 @@
   },
   "tests/test_stage426_workflow_docs.py": {
     "count": 6,
-    "sha256": "783912c721ebcf0368a4c65dedd64eb7e4eac0c0930cd8b992155acd91081b5d"
+    "sha256": "4692abb12754e27fad8dc1e55453debf1d69ffd6b40df6b7355e43a4b9265497"
   },
   "tests/test_stage427_prompt_routes.py": {
     "count": 3,

@@ -25,36 +25,36 @@ VISUAL_REQUIRED = (
 def check_visual_contract(text: str) -> list[str]:
     block = text.split(VISUAL_START, 1)[1].split(VISUAL_END, 1)[0] if VISUAL_START in text and VISUAL_END in text else ""
     return [part for part in VISUAL_REQUIRED if part not in block]
+
+
 EXECUTOR_ROLE = "исполнитель этапа Codex `gpt-6.2-sol`"
 SPARK_ROLE = "Spark/scout `gpt-6.2-sol` с `model_reasoning_effort=low` (candidate-only)"
 REQUIRED = (
     EXECUTOR_ROLE,
     SPARK_ROLE,
-    "gpt-6.2-astra",
-    "одновременно",
-    "дождаться обоих",
-    "если он исчерпан, повтор сильной пары допускается с записанным rationale без четвёртого Spark",
-    "У Astra и Kimi отдельные бюджеты: 2 валидных запуска на каждый гейт у каждого и не более 3 infrastructure attempts у каждого.",
+    "Astra в независимой сессии",
+    "сильное ревью — `gpt-6.3-astra`",
+    "codex exec -m gpt-6.3-astra ",
+    "если он исчерпан, повтор сильного ревью допускается с записанным rationale без четвёртого Spark",
+    "У Astra 2 валидных запуска на каждый гейт и не более 3 infrastructure attempts.",
     "Architecture Critique делит PRD-бюджет, визуальный гейт имеет отдельный бюджет.",
-    "Если любая сторона не дала валидного ответа после трёх неуспешных попыток, гейт blocked и push запрещён.",
+    "Если Astra не дала валидного ответа после трёх неуспешных попыток, гейт blocked и push запрещён.",
     "astra-<gate>-attempt-N-of-3.result.json",
     "validate_review_result.py --plain",
     "этот режим принимает severity `critical`/`high`/`medium`",
     "Astra получает скриншоты флагом `-i` и даёт решающее визуальное ревью.",
-    "Kimi получает пиксели скриншотов только через проверенный image-capable transport; текстовый `-p` не передаёт PNG.",
-    "Kimi `[]` засчитывается только если metadata содержит подтверждённую передачу изображений с совпадающими путями, размерами и SHA-256.",
     "Перед передачей PNG удалить PII, токены, идентификаторы сессий и данные клиник; подтверждение очистки включить в metadata.",
     "Без валидного визуального вердикта Astra гейт blocked.",
     "Codex CLI ≥ 0.155",
     "Если после исчерпания бюджетов сильного ревью в код внесена любая правка, проверить её Spark (`gpt-6.2-sol` с `model_reasoning_effort=low` как отдельный scout) и тестами",
-    "push разрешён при закрытых critical/high и валидных verdict обоих ревьюеров. Это не замена неуспешному сильному гейту без валидного verdict.",
+    "push разрешён при закрытых critical/high и валидном verdict Astra. Это не замена неуспешному сильному гейту без валидного verdict.",
 )
 
 
 def check_contract(text: str) -> list[str]:
     block = text.split(START, 1)[1].split(END, 1)[0] if START in text and END in text else ""
     missing = [part for part in REQUIRED if part not in block]
-    if re.search(r"gpt-5\.6(?:-[a-z]+)?|\bgpt-6-(?:luna|astra)\b", text):
+    if "Kimi" in text or "gpt-6.2-astra" in text or re.search(r"gpt-5\.6(?:-[a-z]+)?|\bgpt-6-(?:luna|astra)\b", text):
         missing.append("устаревший идентификатор Codex")
     return missing
 
@@ -96,7 +96,7 @@ def test_contract_guard_detects_each_missing_rule(path: Path, broken_part: str) 
 @pytest.mark.parametrize("path", FILES)
 def test_contract_guard_detects_old_slug(path: Path) -> None:
     text = path.read_text(encoding="utf-8")
-    for old_slug in ("gpt-5.6-sol", "gpt-6-luna", "gpt-6-astra"):
+    for old_slug in ("gpt-5.6-sol", "gpt-6.2-astra", "gpt-6-luna", "gpt-6-astra"):
         assert "устаревший идентификатор Codex" in check_contract(f"{text}\n{old_slug}\n")
 
 
@@ -104,13 +104,12 @@ def test_contract_guard_detects_old_slug(path: Path) -> None:
 @pytest.mark.parametrize(
     ("old", "replacement"),
     [
-        (EXECUTOR_ROLE, EXECUTOR_ROLE.replace("gpt-6.2-sol", "gpt-6.2-astra")),
+        (EXECUTOR_ROLE, EXECUTOR_ROLE.replace("gpt-6.2-sol", "gpt-6.3-astra")),
         (SPARK_ROLE, SPARK_ROLE.replace("=low", "=high")),
-        ("У Astra и Kimi отдельные бюджеты: 2 валидных запуска на каждый гейт у каждого и не более 3 infrastructure attempts у каждого.", "У Astra и Kimi общий бюджет: 2 валидных запуска и 3 infrastructure attempts."),
-        ("Если любая сторона не дала валидного ответа после трёх неуспешных попыток, гейт blocked и push запрещён.", "Если любая сторона не дала ответа, push разрешён после записи rationale."),
+        ("У Astra 2 валидных запуска на каждый гейт и не более 3 infrastructure attempts.", "У Astra общий бюджет: 2 валидных запуска и 3 infrastructure attempts."),
+        ("Если Astra не дала валидного ответа после трёх неуспешных попыток, гейт blocked и push запрещён.", "Если Astra не дала ответа, push разрешён после записи rationale."),
         ("Перед передачей PNG удалить PII, токены, идентификаторы сессий и данные клиник; подтверждение очистки включить в metadata.", "Снимки можно передавать без очистки."),
-        ("Без валидного визуального вердикта Astra гейт blocked.", "Без валидного визуального вердикта Astra можно принять текстовый verdict Kimi."),
-        ("Kimi `[]` засчитывается только если metadata содержит подтверждённую передачу изображений с совпадающими путями, размерами и SHA-256.", "Kimi `[]` засчитывается без изображений."),
+        ("Без валидного визуального вердикта Astra гейт blocked.", "Без валидного визуального вердикта Astra можно принять текстовый."),
     ],
 )
 def test_contract_guard_rejects_semantic_regression(path: Path, old: str, replacement: str) -> None:
