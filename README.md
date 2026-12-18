@@ -16,7 +16,7 @@ MCP-сервер для интеграции [Vetmanager REST API](https://help.
 | Сервис | Пример веб-адреса кабинета | Адрес MCP | Регистрация |
 | --- | --- | --- | --- |
 | Vetmanager MCP | `moya-klinika.vetmanager2.ru` | [Подключить MCP](https://vetmanager-mcp.vromanichev.ru/mcp) | [Зарегистрироваться](https://vetmanager-mcp.vromanichev.ru/register) |
-| DrCloudy MCP | `moya-klinika.vetmanager.cloud` или `moya-klinika.drcloudy.com` | [Подключить MCP](https://drcloudy-mcp.vromanichev.online/mcp) | [Зарегистрироваться](https://drcloudy-mcp.vromanichev.online/register) |
+| DrCloudy MCP | `moya-klinika.vetmanager.cloud` или адрес кабинета в зоне `drcloudy.com` | [Подключить MCP](https://drcloudy-mcp.vromanichev.online/mcp) | [Зарегистрироваться](https://drcloudy-mcp.vromanichev.online/register) |
 
 Для определения адреса API Vetmanager MCP сначала обращается к `billing-api.vetmanager.ru`, резервный адрес — `billing-api.vetmanager.cloud`. У DrCloudy порядок обратный. При сетевом сбое или ответе `5xx` основного адреса резолвер пробует резервный.
 
