@@ -9,6 +9,9 @@ import pytest
 from tests.test_stage400_live import _call, _issue_bearer, _mcp_client
 
 
+from tests.test_stage420_live import _read_ready_preview
+
+
 pytestmark = pytest.mark.real_api
 
 
@@ -19,7 +22,8 @@ def test_stage409_live_reminder_before_and_after_rating(live_server_url):
         token, _ = _issue_bearer(web, "reminder")
     with _mcp_client(live_server_url, token) as client:
         intent = (
-            "Количество приёмов по месяцам за последние три месяца, без персональных данных. "
+            "Количество приёмов по месяцам за три полных календарных месяца непосредственно перед текущим. "
+            "Текущий месяц не включай. Без персональных данных. "
             f"Метка проверки {uuid4().hex[:8]} не является фильтром данных."
         )
         code, created = _call(client, "create_report_ai_job", {
@@ -40,10 +44,12 @@ def test_stage409_live_reminder_before_and_after_rating(live_server_url):
             _, polled = _call(client, "get_report_ai_job", {
                 "job_id": job_id, "wait_seconds": 30}, request_id)
             assert polled.get("isError") is not True
-            status = polled["structuredContent"]["data"]["job"].get("status")
+            job = polled["structuredContent"]["data"]["job"]
+            status = job.get("status")
             request_id += 1
         assert status in {"ready_to_save", "saved", "existing_report_matched"}, status
         if status == "ready_to_save":
+            request_id = _read_ready_preview(client, job, request_id)
             _, saved = _call(client, "save_report_ai_job_as_report", {
                 "job_id": job_id, "title": f"MCP rating reminder verification {job_id}",
             }, request_id)

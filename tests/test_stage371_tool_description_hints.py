@@ -47,10 +47,10 @@ def _assert_combination(text):
 
 
 def _assert_rows(text):
-    assert "10000 rows; limited=true means" in text
+    assert "10000 rows for finalized results; limited=true means" in text
     assert "Exactly 1000 rows with limited=false is not evidence of truncation" in text
     assert "narrow" in text and "supported export" in text
-    assert "save" in text and "confirm" in text
+    assert "saved and existing_report_matched" in text
     assert "Exactly 1000 rows is evidence of truncation" not in text
 
 

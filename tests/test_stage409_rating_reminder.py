@@ -47,7 +47,7 @@ def _payload(result):
 async def test_reminder_lifecycle_on_both_read_tools(rating_db):
     billing_mock()
     status = {"success": True, "data": {"job": {"id": 409, "status": "saved"}}}
-    rows = {"success": True, "data": {"columns": ["count"], "rows": [{"count": "2"}], "total": 1, "limited": False}}
+    rows = {"success": True, "data": {"columns": ["count"], "rows": [{"count": "2"}], "total": 1, "limited": False, "is_preview": False}}
     respx.get(f"{BASE}/rest/api/report-ai-job/409").mock(return_value=httpx.Response(200, json=status))
     respx.get(f"{BASE}/rest/api/report-ai-job/409/data").mock(return_value=httpx.Response(200, json=rows))
     await record_created_job(account_id=1, connection_id=1, domain="testclinic",
@@ -110,7 +110,7 @@ async def test_data_failure_is_closed_and_lookup_timeout_keeps_data(rating_db, m
     headers, runtime = bearer_runtime_patch()
     with headers, runtime, pytest.raises(ToolError, match="Report AI data is unavailable"):
         await mcp.call_tool("get_report_ai_job_data", {"job_id": 409})
-    data_route.mock(return_value=httpx.Response(200, json={"success": True, "data": {"rows": []}}))
+    data_route.mock(return_value=httpx.Response(200, json={"success": True, "data": {"rows": [], "is_preview": False}}))
 
     async def stalled_lookup(**_):
         import asyncio

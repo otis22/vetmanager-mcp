@@ -1093,7 +1093,7 @@
   },
   "tests/test_stage400_rating.py": {
     "count": 15,
-    "sha256": "af261bd5a0f0996af5976c2b7f4d8ff0c07369c8a11ae231971cdefc3473d912"
+    "sha256": "f7919e52b5d5b4b2e451b2e14affc0ecaab1028cf06e10acd4e7c079751bc248"
   },
   "tests/test_stage401_session_recovery.py": {
     "count": 5,
@@ -1136,8 +1136,8 @@
     "sha256": "d5c44584a94557908f8a4269afeb31290242003da3aba6bac99ae44eee6c3a77"
   },
   "tests/test_stage413_report_ai_helper.py": {
-    "count": 8,
-    "sha256": "14fce81001d5dee26617470c16ac04ff253c4f2c685b6bfa8a234b3e555a7b71"
+    "count": 9,
+    "sha256": "fba9cde6150a7a8f21d4e82c5d7cea13aae5781ce7b3b0ded448bee038e52552"
   },
   "tests/test_stage414_dev_push_ci.py": {
     "count": 2,
@@ -1152,8 +1152,8 @@
     "sha256": "be4ce0d23aea8709e764f047fc78c97d396b139c860b6d4e4beab2cd6658fed7"
   },
   "tests/test_stage420_report_ai_next_action.py": {
-    "count": 27,
-    "sha256": "26ba9ea012540e1e826454031324d9e736e1ed4129a16a619b6dea5e7440a6aa"
+    "count": 62,
+    "sha256": "a814564f8ad36d7695bd11b0b6b9cd86b2d0393cd35031f5964918fd475f48ee"
   },
   "tests/test_stage422_privacy_boundaries.py": {
     "count": 18,
@@ -1237,7 +1237,7 @@
   },
   "tests/test_stage441_semantics.py": {
     "count": 41,
-    "sha256": "ad68f16887f5913f4376e98e3e52bcc00ec3636840da5e0c3caa072739dd07cc"
+    "sha256": "df2dcae7f520ccea5161b12311813200109f4900df21ab8bbf214380a436eaed"
   },
   "tests/test_stage442_list_errors_report_ai_403.py": {
     "count": 17,
@@ -1300,8 +1300,8 @@
     "sha256": "e3b7da851a8822d4c7b1dc4d1c3bba260dd0e3ad159caf340b1f1feea1733202"
   },
   "tests/test_stage456_report_nomenclature.py": {
-    "count": 9,
-    "sha256": "93728e31d229cd185feedbf501296d452b442458107ffabcd60bdbc5a2d7cb13"
+    "count": 17,
+    "sha256": "dbee2dee9b17d552cc6578be076f7c0add1d2713d28a6525af670349edde0f01"
   },
   "tests/test_stage459_anyio_cancel_cleanup.py": {
     "count": 1,
@@ -1420,8 +1420,8 @@
     "sha256": "fe2fc4544638c27539f2c2634da1dcf3bfe4ad87aecc629e272848299b153f10"
   },
   "tests/test_stage461_preview_other.py": {
-    "count": 11,
-    "sha256": "4515e5feae6400112ab7db28aa01cfa8d94f3897b92eaed79343e80926e2667a"
+    "count": 31,
+    "sha256": "8282e6551dd3fcd7667fcf2efb39f78a322c5dadcff5eb645203882839316095"
   },
   "tests/test_stage462_client_scalar_projection.py": {
     "count": 13,

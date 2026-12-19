@@ -59,6 +59,7 @@ _PHONE_KEYS = frozenset({
     "номертелефона",
 })
 _REPORT_QUANTITY_KEYS = frozenset({"количество", "count", "qty"})
+_REPORT_QUANTITY_ALIASES = frozenset({"кол-во", "продано, шт."})
 _REPORT_QUANTITY_AMBIGUOUS_WORDS = frozenset({
     "контакт", "контактов", "contact", "contacts", "идентификатор",
     "идентификаторов", "identifier", "identifiers", "карта", "карте",
@@ -617,7 +618,13 @@ def _safe_report_money_decimal(value: str) -> bool:
     )
 
 
+def _is_report_quantity_alias(column: str | None) -> bool:
+    return column is not None and column.strip().casefold() in _REPORT_QUANTITY_ALIASES
+
+
 def _safe_report_decimal_cell(column: str, value: str) -> bool:
+    if _is_report_quantity_alias(column):
+        return not value.startswith(("+", "-")) and _safe_report_money_decimal(value)
     if _is_extended_quantity_heading(column) and column not in report_money_columns([column]):
         return not value.startswith(("+", "-")) and bool(_REPORT_MONEY_DECIMAL_RE.fullmatch(value))
     return _safe_report_money_decimal(value)
@@ -635,8 +642,9 @@ def _is_extended_quantity_heading(column: str) -> bool:
 def _report_decimal_columns(columns: Any) -> set[str]:
     """Vetted money and fixed-scale quantity headings."""
     return report_money_columns(columns) | {
-        name for name in report_numeric_columns(columns)
-        if name.strip().casefold() in _REPORT_QUANTITY_KEYS or _is_extended_quantity_heading(name)
+        name for name in report_numeric_columns(columns, inferred_titles=_REPORT_QUANTITY_ALIASES)
+        if (name.strip().casefold() in _REPORT_QUANTITY_KEYS
+            or _is_report_quantity_alias(name) or _is_extended_quantity_heading(name))
     }
 
 
@@ -716,10 +724,11 @@ def _sanitize_value(
             )
         return cleaned
     if isinstance(value, (list, tuple)):
+        item_path = None if quantity_path == "row_cell" and _is_report_quantity_alias(key) else quantity_path
         cleaned = [
             _sanitize_value(
                 item, key=key, report_mode=report_mode, address=address, record=record,
-                quantity_path=quantity_path,
+                quantity_path=item_path,
                 quantity_cell=quantity_cell or quantity_path == "rows",
                 numeric_columns=numeric_columns,
                 trusted_titles=trusted_titles,

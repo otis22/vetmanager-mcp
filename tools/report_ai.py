@@ -251,11 +251,32 @@ def _is_reject_pending(job: dict) -> bool:
     return True
 
 
+def _is_preview_access_denied(job: dict) -> bool:
+    return (
+        job.get("status") == "failed"
+        and job.get("error_code") == "PREVIEW_FAILED"
+        and job.get("error_subtype") == "ACCESS_DENIED"
+    )
+
+
 def _annotate_report_ai_next_action(job: dict) -> None:
-    job_id = _rating_job_id(job.get("id"))
-    if job_id is None:
-        return
     status = job.get("status")
+    job_id = _rating_job_id(job.get("id"))
+    access_denied = _is_preview_access_denied(job)
+    if access_denied or job_id is None or status == "ready_to_save":
+        for key in ("mcp_rating_guidance", "mcp_rating_reminder", "mcp_rating_unavailable"):
+            job.pop(key, None)
+    if access_denied:
+        job["next_action"] = {
+            "type": "stop_access_denied",
+            "guidance": "Explain the limit of the current connection and stop. "
+                        "Do not rate the job, retry, create another job or seek broader access "
+                        "to bypass the refusal.",
+        }
+        return
+    if job_id is None:
+        job.pop("next_action", None)
+        return
     if status in _REPORT_AI_WAIT_ACTIVE_STATUSES:
         queue = job.get("mcp_queue_diagnostics") or {}
         wait = job.get("mcp_wait_diagnostics") or {}
@@ -307,17 +328,7 @@ def _annotate_report_ai_next_action(job: dict) -> None:
             "guidance": "Compare candidates with the person. Get approval before confirming one report_id; otherwise reject once.",
         }
     elif status == "ready_to_save":
-        if not _has_report_ai_scope(SCOPE_REPORT_AI_WRITE):
-            job["next_action"] = _report_ai_access_action(SCOPE_REPORT_AI_WRITE)
-            return
-        job["next_action"] = {
-            "type": "save_report",
-            "call": {"tool": "save_report_ai_job_as_report",
-                     "arguments": {"job_id": job_id, "title": _REPORT_AI_TITLE_TEMPLATE}},
-            "title_requires_choice": True,
-            "required_args": ["job_id", "title"],
-            "guidance": "Ask explicit consent to save this specific report. Replace the title template with purpose and period; then read real rows.",
-        }
+        job["next_action"] = _report_ai_data_action(job_id, preview=True)
     elif status in {"saved", "existing_report_matched"}:
         job["next_action"] = _report_ai_data_action(job_id)
     elif status == "failed" and job.get("error_code") == REPORT_AI_NEEDS_CLARIFICATION:
@@ -353,6 +364,9 @@ async def _finish_failed_report_ai_rating_action(payload: dict) -> None:
     job = _extract_job(payload)
     if payload.get("success") is not True or job.get("status") != "failed":
         return
+    job_id = _rating_job_id(job.get("id"))
+    if job_id is None or _is_preview_access_denied(job):
+        return
     if job.get("error_code") == REPORT_AI_NEEDS_CLARIFICATION:
         job.pop("mcp_rating_unavailable", None)
         return
@@ -363,7 +377,7 @@ async def _finish_failed_report_ai_rating_action(payload: dict) -> None:
     try:
         rated = await asyncio.wait_for(has_rated_job(
             account_id=credentials.account_id, connection_id=credentials.connection_id,
-            domain=credentials.domain, job_id=_rating_job_id(job.get("id")),
+            domain=credentials.domain, job_id=job_id,
         ), timeout=REPORT_AI_RATING_REMINDER_TIMEOUT_SECONDS)
     except Exception as exc:
         RUNTIME_LOGGER.warning("report_ai_failed_rating_state_lookup_failed", extra={
@@ -387,13 +401,19 @@ def _report_ai_access_action(scope: str) -> dict:
             "guidance": f"Request {scope} access before continuing this job."}
 
 
-def _report_ai_data_action(job_id: int) -> dict:
+def _report_ai_data_action(job_id: int, *, preview: bool = False) -> dict:
     if not _has_report_ai_scope(SCOPE_ANALYTICS_READ):
         return _report_ai_access_action(SCOPE_ANALYTICS_READ)
-    return {"type": "read_data", "call": {"tool": "get_report_ai_job_data",
-            "arguments": {"job_id": job_id}}, "required_args": ["job_id"],
-            "guidance": "Read real rows before rating usefulness."}
-
+    return {
+        "type": "read_preview" if preview else "read_data",
+        "call": {"tool": "get_report_ai_job_data", "arguments": {"job_id": job_id}},
+        "required_args": ["job_id"],
+        "guidance": (
+            "Read the preliminary rows and verify the metric, period and filters. "
+            "Save only with separate explicit consent and report_ai.write."
+            if preview else "Read real rows before rating usefulness."
+        ),
+    }
 
 def _monotonic_seconds() -> float:
     return time.monotonic()
@@ -1193,15 +1213,80 @@ def _report_ai_clarification_workaround(has_questions: bool) -> dict:
     }
 
 
+_STRUCTURED_PREVIEW_FAILURES = {
+    "UNKNOWN_COLUMN": (
+        "The report preview references a column unavailable in the selected source.",
+        "Clarify the required field and its meaning in the authorized source.",
+    ),
+    "UNKNOWN_TABLE": (
+        "The source table required by the report preview was not found.",
+        "Clarify the available source for the metric and its reporting period.",
+    ),
+    "SYNTAX": (
+        "Vetmanager could not prepare the preview for this report structure.",
+        "Clarify the metric, date field and grouping with the person.",
+    ),
+    "ACCESS_DENIED": (
+        "Vetmanager denied preview data access with the current connection.",
+        "Explain the access limit and stop this job workflow.",
+    ),
+}
+
+
+def _structured_preview_workaround(subtype: str) -> dict:
+    summary, step = _STRUCTURED_PREVIEW_FAILURES[subtype]
+    do_not_do = [
+        "Do not retry or create another job automatically.",
+        "Do not disclose raw upstream diagnostics or SQL.",
+    ]
+    if subtype == "ACCESS_DENIED":
+        do_not_do.append("Do not switch credentials or seek broader access to bypass the refusal.")
+    return {
+        "code": f"report_ai_upstream_preview_{subtype.lower()}",
+        "failure_class": "upstream_preview_subtype",
+        "summary": summary,
+        "steps": [step],
+        "do_not_do": do_not_do,
+        "safe_to_retry": False,
+    }
+
+
+def _discard_untrusted_preview_workaround(job: dict, subtype: str | None) -> None:
+    if "mcp_workaround" not in job:
+        return
+    allowed = (_report_ai_combination_sql_workaround(), _report_ai_upstream_preview_other_workaround())
+    if subtype != "OTHER":
+        allowed += (_report_ai_provider_unreachable_workaround(), _report_ai_goods_good_id_workaround())
+    incoming = job.pop("mcp_workaround")
+    for canonical in allowed:
+        if incoming == canonical:
+            job["mcp_workaround"] = canonical
+            break
+
+
 def _annotate_report_ai_workarounds(payload: dict) -> dict:
     data = payload.get("data")
     job = data.get("job") if isinstance(data, dict) else payload.get("job")
     if not isinstance(job, dict):
         return payload
     code = job.get("error_code")
+    preview_failed = job.get("status") == "failed" and code == "PREVIEW_FAILED"
+    subtype = job.get("error_subtype")
+    if subtype is not None and (
+        not isinstance(subtype, str) or (subtype not in _STRUCTURED_PREVIEW_FAILURES and subtype != "OTHER")
+    ):
+        job.pop("error_subtype", None)
+        job.pop("mcp_workaround", None)
+        subtype = None
+    if preview_failed:
+        _discard_untrusted_preview_workaround(job, subtype)
+    else:
+        job.pop("mcp_workaround", None)
     if "clarification_questions" in job:
         job["clarification_questions"] = _bounded_clarification_questions(job["clarification_questions"])
-    if job.get("status") == "failed" and code == "QUEUE_TIMEOUT":
+    if preview_failed and subtype in _STRUCTURED_PREVIEW_FAILURES:
+        job["mcp_workaround"] = _structured_preview_workaround(subtype)
+    elif job.get("status") == "failed" and code == "QUEUE_TIMEOUT":
         job.setdefault("mcp_workaround", {
             "code": "QUEUE_TIMEOUT", "safe_to_retry": True,
             "summary": "Vetmanager did not start this job within one hour.",
@@ -1226,9 +1311,11 @@ def _annotate_report_ai_workarounds(payload: dict) -> dict:
         job.setdefault("mcp_workaround",
                        _report_ai_clarification_workaround(bool(job.get("clarification_questions"))))
     elif _looks_like_combination_sql_preview_failure(job):
-        job.setdefault("mcp_workaround", _report_ai_combination_sql_workaround())
-    elif (job.get("status") == "failed" and code == "PREVIEW_FAILED"
-          and job.get("error_subtype") == "OTHER"):
+        if subtype == "OTHER":
+            job["mcp_workaround"] = _report_ai_combination_sql_workaround()
+        else:
+            job.setdefault("mcp_workaround", _report_ai_combination_sql_workaround())
+    elif preview_failed and subtype == "OTHER":
         job.setdefault("mcp_workaround", _report_ai_upstream_preview_other_workaround())
     elif _looks_like_report_ai_provider_failure(job):
         job.setdefault("mcp_workaround", _report_ai_provider_unreachable_workaround())
@@ -1269,7 +1356,7 @@ def _annotate_report_ai_preview_guidance(job: dict) -> None:
                 "До сохранения сверьте наличие исходных записей прямым чтением, например get_medical_cards_by_date для медкарт, с тем же периодом и клиникой.",
                 "Не называйте отчёт рабочим по одному статусу ready_to_save: нулевое превью может не совпадать с исходными данными.",
                 "Частый виновник пустого превью — лишний фильтр по названию клиники или клиента; это не доказывает причину данного нуля. Если исходные записи есть, предложите человеку создать новое задание с минимальным фильтром (только период), затем сужать фильтры по одному и проверять результат. Не повторяйте POST автоматически.",
-                "Сводка превью — не живые данные; она лишь повод запустить полноценную проверку отчётом. Не отвечайте пользователю по превью: реальные строки доступны через get_report_ai_job_data после необходимого сохранения или подтверждения.",
+                "Сводка и пример превью не содержат живые строки. Проверьте предварительные строки через get_report_ai_job_data до сохранения, если сервер поддерживает чтение.",
                 "Не сохраняйте пустой отчёт без согласия человека; если прямое чтение нашло записи, объясните расхождение.",
             ],
         })
@@ -1588,14 +1675,15 @@ def _classify_report_ai_data_failure(exc: VetmanagerError) -> None:
     )
     exc.args = (
         "Report AI data read failed (INTERNAL_ERROR, HTTP 500). "
-        "mcp_workaround: safe_to_retry=true; the successful save is not undone "
-        "and the saved report data is not known to be lost. "
-        "Read the same job with get_report_ai_job and try get_report_ai_job_data "
-        "again later, or inspect its preview; do not repeat save automatically.",
+        "mcp_workaround: safe_to_retry=true. Read the same job with get_report_ai_job "
+        "and try get_report_ai_job_data later. This read failure does not establish "
+        "whether the report was saved. Do not save or recreate the job automatically.",
     )
 
 
-def _tool_error_from_vm(exc: VetmanagerError, *, create_not_sent: bool = False) -> ToolError:
+def _tool_error_from_vm(
+    exc: VetmanagerError, *, create_not_sent: bool = False, data_read: bool = False,
+) -> ToolError:
     """Keep machine codes, but never pass arbitrary upstream messages or SQL."""
     if isinstance(exc, AuthError) and exc.error_code == SCOPE_DENIED_ERROR_CODE:
         return reportable_error(str(exc))
@@ -1603,6 +1691,18 @@ def _tool_error_from_vm(exc: VetmanagerError, *, create_not_sent: bool = False) 
         return reportable_error(
             "Report AI creation was not sent to Vetmanager. "
             "Check access or connectivity before starting a new job."
+        )
+    if data_read and exc.error_code == "INVALID_TRANSITION":
+        return ToolInputError(
+            "Report AI data read failed (INVALID_TRANSITION). This server may not "
+            "support preliminary rows. Check the same job status. Do not save, "
+            "recreate the job or seek broader access to bypass this refusal."
+        )
+    if data_read and exc.status_code in (403, 404):
+        code = "FORBIDDEN" if exc.status_code == 403 else "NOT_FOUND"
+        return ToolInputError(
+            f"Report AI data read failed ({code}). The job cannot be read with "
+            "the current connection. Do not save, recreate the job or seek broader access."
         )
     if (isinstance(exc, AuthError) and exc.status_code == 403
             and exc.error_code in (None, "FORBIDDEN")
@@ -1975,6 +2075,7 @@ async def _call_vm(
     retry: bool = True,
     on_vm_error: Callable[[VetmanagerError], None] | None = None,
     preserve_data_internal_error: bool = False,
+    fresh: bool = False,
 ) -> dict:
     client = VetmanagerClient()
     is_create = method == "POST" and path == "/rest/api/report-ai-job"
@@ -1983,6 +2084,8 @@ async def _call_vm(
 
     async def request() -> dict:
         if method == "GET":
+            if fresh:
+                return await client.get(path, params=params, retry=retry, fresh=True)
             return await client.get(path, params=params, retry=retry)
         if method == "POST":
             return await client.post(path, json=json)
@@ -2051,7 +2154,8 @@ async def _call_vm(
                 and exc.status_code == 500 and exc.error_code == "INTERNAL_ERROR"):
             raise
         raise _tool_error_from_vm(
-            exc, create_not_sent=is_create and not client.last_outbound_correlation_id
+            exc, create_not_sent=is_create and not client.last_outbound_correlation_id,
+            data_read=tool_name == "get_report_ai_job_data",
         ) from None
     except ValueError:
         if is_create and client.last_outbound_correlation_id:
@@ -2331,7 +2435,8 @@ def register(mcp: FastMCP) -> None:
             response = await _annotate_report_ai_job_payload(payload)
         _extract_job(response)["mcp_rating_guidance"] = REPORT_AI_RATING_GUIDANCE
         job = _extract_job(response)
-        if response.get("success") is True and job.get("status") in REPORT_AI_RATING_TERMINAL_STATUSES:
+        if (response.get("success") is True and job.get("status") in REPORT_AI_RATING_TERMINAL_STATUSES
+                and _rating_job_id(job.get("id")) is not None and not _is_preview_access_denied(job)):
             await _attach_rating_reminder(job_id=job_id, target=job,
                                           deadline=deadline if waiting else None)
         _finish_report_ai_job_action(response)
@@ -2401,34 +2506,12 @@ def register(mcp: FastMCP) -> None:
             await asyncio.to_thread(_annotate_report_ai_next_action, job)
         return payload
 
-    @mcp.tool
-    async def get_report_ai_job_data(job_id: int) -> dict:
-        """Get rows for a saved or existing-matched Report AI job.
-
-        Review real rows, then finish with rate_report_ai_job(job_id, score,
-        intent_text); comment is optional.
-
-        If csv_export_url is present, it is a relative upstream path, not a
-        directly usable link. For an export use get_report_ai_job_export for a
-        saved or matched job, or start_report_export with a known report_id;
-        then call get_report_export_download with report_file_id for an absolute
-        download_url. For a Report AI export, also pass ai_export_proof from
-        get_report_ai_job_export when present so approved catalog titles keep
-        the same masking decision in CSV.
-
-        Args:
-            job_id: Report AI job ID. Data is available only for saved or
-                existing_report_matched jobs. ready_to_save has preview summary
-                only; call save_report_ai_job_as_report first when rows are
-                needed. Vetmanager returns up to 10000 rows; `limited=true`
-                means the response was truncated. Narrow the report or use
-                CSV export for large results.
-        """
+    async def _read_job_data(job_id: int, *, fresh: bool = False) -> dict:
         try:
             payload = await _call_vm(
                 "GET", f"/rest/api/report-ai-job/{job_id}/data", tool_name="get_report_ai_job_data",
                 metric_endpoint="/rest/api/report-ai-job/{id}/data",
-                preserve_data_internal_error=True,
+                preserve_data_internal_error=True, retry=not fresh, fresh=fresh,
             )
         except VetmanagerError as exc:
             _classify_report_ai_data_failure(exc)
@@ -2463,6 +2546,70 @@ def register(mcp: FastMCP) -> None:
             raise reportable_error(
                 "Report AI data is unavailable; re-check the same job later."
             )
+        return payload
+
+    async def _legacy_job_data(job_id: int, payload: dict) -> dict:
+        status_payload = await _call_vm(
+            "GET", f"/rest/api/report-ai-job/{job_id}", tool_name="get_report_ai_job_data",
+            metric_endpoint="/rest/api/report-ai-job/{id}", retry=False,
+        )
+        job = _extract_job(status_payload) if isinstance(status_payload, dict) else {}
+        if str(job.get("id")) == str(job_id) and status_payload.get("success") is True:
+            status = job.get("status")
+            if status == "ready_to_save":
+                payload["data"]["is_preview"] = True
+                return payload
+            if status in ("saved", "existing_report_matched"):
+                fresh_payload = await _read_job_data(job_id, fresh=True)
+                fresh_data = fresh_payload["data"]
+                preview = fresh_data.setdefault("is_preview", False)
+                if preview is not True and preview is not False:
+                    raise ToolInputError(
+                        "Report AI data mode could not be verified. Check the same job status. "
+                        "Do not save or recreate the job automatically."
+                    )
+                return fresh_payload
+        raise ToolInputError(
+            "Report AI job status could not be verified. Check the same job status. "
+            "Do not save or recreate the job automatically."
+        )
+
+    @mcp.tool
+    async def get_report_ai_job_data(job_id: int) -> dict:
+        """Read preliminary or finalized rows from the same authorized Report AI job.
+
+        Use after ready_to_save to verify the metric before deciding on save.
+        is_preview=true means preliminary clinic rows, even with limited=false.
+        limited=true means the returned data was truncated within its own mode.
+        The number of returned rows is no proof of the requested period total.
+        An older server may refuse preliminary reads. Check the same job status,
+        and only save with explicit consent and report_ai.write.
+
+        For saved or matched reports, get_report_ai_job_export can prepare an
+        export. Use get_report_export_download with report_file_id and optional
+        ai_export_proof for the downloadable result. Review finalized rows
+        before rating with rate_report_ai_job(job_id, score, intent_text).
+        """
+        payload = await _read_job_data(job_id)
+        preview = payload["data"].get("is_preview")
+        if preview is not True and preview is not False:
+            payload = await _legacy_job_data(job_id, payload)
+        data = payload["data"]
+        if data.get("is_preview") is True:
+            for key in ("csv_export_url", "mcp_large_result_guidance",
+                        "mcp_rating_reminder", "mcp_rating_guidance", "mcp_rating_unavailable"):
+                data.pop(key, None)
+            guidance = (
+                "These are preliminary clinic rows. Verify the metric, filters and period "
+                "with the person before suggesting an optional save. The row count "
+                "does not establish the period total."
+            )
+            if data.get("limited") is True:
+                guidance += " This preliminary response is truncated."
+            if not data["rows"]:
+                guidance += " Check the source records for the same period with an authorized read."
+            data["next_action"] = {"type": "review_preview", "guidance": guidance}
+            return payload
         payload = _annotate_report_ai_data_payload(payload)
         if payload.get("success") is True and isinstance(payload.get("data"), dict):
             data = payload["data"]

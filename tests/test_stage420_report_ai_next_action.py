@@ -65,10 +65,10 @@ def test_choice_save_and_terminal_keep_contract():
         "reject_report_ai_job_candidate": ["job_id"]}
     assert choose["required_args"] == ["job_id"]
     assert "approval" in choose["guidance"].lower()
-    save = _action({"id": 420, "status": "ready_to_save"})
-    assert save["call"]["tool"] == "save_report_ai_job_as_report"
-    assert save["required_args"] == ["job_id", "title"]
-    assert "consent" in save["guidance"].lower()
+    preview = _action({"id": 420, "status": "ready_to_save"})
+    assert preview["call"]["tool"] == "get_report_ai_job_data"
+    assert preview["required_args"] == ["job_id"]
+    assert "consent" in preview["guidance"].lower()
     failed = _action({"id": 420, "status": "failed"})
     assert failed["call"] == {"tool": "rate_report_ai_job", "arguments": {"job_id": 420, "score": 1}}
     assert failed["required_args"] == ["job_id", "score", "intent_text"]
@@ -111,7 +111,7 @@ async def test_create_and_status_public_payloads(monkeypatch):
 @respx.mock
 async def test_data_rating_then_complete_preserves_rows_and_reminder(rating_db):
     billing_mock()
-    rows = {"success": True, "data": {"columns": ["count"], "rows": [{"count": "2"}], "total": 1, "limited": False}}
+    rows = {"success": True, "data": {"columns": ["count"], "rows": [{"count": "2"}], "is_preview": False, "total": 1, "limited": False}}
     respx.get(f"{BASE}/rest/api/report-ai-job/420/data").mock(return_value=httpx.Response(200, json=rows))
     await record_created_job(account_id=1, connection_id=1, domain="testclinic", job_id=420,
                              intent_text="Счёт приёмов")
@@ -174,7 +174,7 @@ async def test_successful_save_and_confirm_return_data_action():
 async def test_truncated_and_read_only_data_prioritize_export(rating_db):
     from token_scopes import SCOPE_ANALYTICS_READ
     billing_mock()
-    rows = {"success": True, "data": {"columns": ["count"], "rows": [{"count": "2"}],
+    rows = {"success": True, "data": {"columns": ["count"], "rows": [{"count": "2"}], "is_preview": False,
                                       "total": 10001, "limited": True}}
     respx.get(f"{BASE}/rest/api/report-ai-job/420/data").mock(return_value=httpx.Response(200, json=rows))
     headers, runtime = bearer_runtime_patch()
@@ -205,7 +205,7 @@ async def test_truncated_and_read_only_data_prioritize_export(rating_db):
 async def test_unregistered_data_can_rate_but_read_only_cannot(rating_db):
     from token_scopes import SCOPE_ANALYTICS_READ
     billing_mock()
-    rows = {"success": True, "data": {"columns": ["count"], "rows": [], "total": 0, "limited": False}}
+    rows = {"success": True, "data": {"columns": ["count"], "rows": [], "total": 0, "limited": False, "is_preview": False}}
     respx.get(f"{BASE}/rest/api/report-ai-job/420/data").mock(return_value=httpx.Response(200, json=rows))
     headers, runtime = bearer_runtime_patch()
     with headers, runtime:
@@ -240,7 +240,8 @@ async def test_read_only_status_does_not_advertise_save():
     with headers, runtime:
         status = (await mcp.call_tool("get_report_ai_job", {"job_id": 420})).structured_content
     action = status["data"]["job"]["next_action"]
-    assert action["required_scope"] == "report_ai.write" and "call" not in action
+    assert action["call"] == {"tool": "get_report_ai_job_data", "arguments": {"job_id": 420}}
+    assert "required_scope" not in action
 
 
 def test_failed_payload_never_advertises_next_action():
@@ -329,3 +330,215 @@ async def test_incomplete_success_data_has_no_rating_action(rating_db, data, mon
     with headers, runtime, pytest.raises(ToolError, match="Report AI data is unavailable"):
         await mcp.call_tool("get_report_ai_job_data", {"job_id": 420})
     reminder.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid_id", [None, False, "unexpected"])
+@respx.mock
+async def test_ready_to_save_without_valid_id_has_no_stale_actions(invalid_id):
+    billing_mock()
+    payload = _job("ready_to_save", id=invalid_id,
+                   next_action={"call": {"tool": "save_report_ai_job_as_report"}},
+                   mcp_rating_guidance="stale rating guidance",
+                   mcp_rating_reminder="stale rating reminder",
+                   mcp_rating_unavailable="stale rating unavailable")
+    route = respx.get(f"{BASE}/rest/api/report-ai-job/420").mock(
+        return_value=httpx.Response(200, json=payload),
+    )
+    headers, runtime = bearer_runtime_patch()
+    with headers, runtime:
+        response = await mcp.call_tool("get_report_ai_job", {"job_id": 420})
+    job = response.structured_content["data"]["job"]
+    assert job["status"] == "ready_to_save"
+    assert not ({"next_action", "mcp_rating_guidance", "mcp_rating_reminder",
+                 "mcp_rating_unavailable"} & job.keys())
+    assert route.call_count == 1
+    assert {call.request.method for call in respx.calls} == {"GET"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("private", [False, True])
+@pytest.mark.parametrize(("limited", "empty"), [(True, False), (False, False), (False, True)])
+@respx.mock
+async def test_ready_to_save_reads_preview_without_write_actions(monkeypatch, private, limited, empty):
+    from token_scopes import SCOPE_ANALYTICS_READ
+
+    monkeypatch.setattr("tools.load_report_catalog_titles", AsyncMock(return_value=frozenset()))
+    reminder = AsyncMock(return_value=None)
+    monkeypatch.setattr(report_ai, "_attach_rating_reminder", reminder)
+    billing_mock()
+    status_route = respx.get(f"{BASE}/rest/api/report-ai-job/420").mock(
+        return_value=httpx.Response(200, json=_job("ready_to_save")),
+    )
+    phone = "+7 999 123-45-67"
+    link = "/rest/api/report/startReport?report_id=84"
+    rows = [] if empty else [{"Телефон": phone, "Количество": "1.000"}]
+    data_route = respx.get(f"{BASE}/rest/api/report-ai-job/420/data").mock(
+        return_value=httpx.Response(200, json={
+            "success": True,
+            "data": {"rows": rows, "total": len(rows), "limited": limited,
+                     "is_preview": True, "csv_export_url": link,
+                     "mcp_large_result_guidance": {"export_available": True},
+                     "mcp_rating_reminder": "stale rating reminder"},
+        }),
+    )
+    headers, runtime = bearer_runtime_patch(
+        scopes=(SCOPE_ANALYTICS_READ,), is_depersonalized=private,
+    )
+    with headers, runtime:
+        status = (await mcp.call_tool("get_report_ai_job", {"job_id": 420})).structured_content
+        data = (await mcp.call_tool("get_report_ai_job_data", {"job_id": 420})).structured_content["data"]
+    assert status_route.call_count == data_route.call_count == 1
+    assert {call.request.method for call in respx.calls} == {"GET"}
+    job = status["data"]["job"]
+    assert job["next_action"]["call"] == {"tool": "get_report_ai_job_data", "arguments": {"job_id": 420}}
+    assert "mcp_rating_guidance" not in job
+    assert data["is_preview"] is True and data["limited"] is limited
+    assert len(data["rows"]) == len(rows)
+    assert data["next_action"]["type"] == "review_preview"
+    assert "call" not in data["next_action"]
+    assert "period" in data["next_action"]["guidance"]
+    assert "mcp_large_result_guidance" not in data
+    assert "mcp_rating_reminder" not in data
+    assert "csv_export_url" not in data and link not in str(data)
+    if rows:
+        assert data["rows"][0]["Количество"] == "1.000"
+        assert (phone in str(data["rows"])) == (not private)
+    reminder.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("private", [False, True])
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        ("saved", "export_data"),
+        ("existing_report_matched", "export_data"),
+        ("saved_fresh_preview", "review_preview"),
+        ("saved_fresh_final", "export_data"),
+        ("saved_fresh_invalid_string", None),
+        ("saved_fresh_invalid_null", None),
+        ("saved_fresh_invalid_number", None),
+        ("malformed_status", None),
+        ("ready_to_save", "review_preview"),
+        ("unknown", None),
+        ("forbidden", None),
+        ("wrong_id", None),
+    ],
+)
+@respx.mock
+async def test_legacy_rows_verify_status_before_continuation(monkeypatch, status, expected, private):
+    monkeypatch.setattr("tools.load_report_catalog_titles", AsyncMock(return_value=frozenset()))
+    reminder = AsyncMock(return_value=None)
+    monkeypatch.setattr(report_ai, "_attach_rating_reminder", reminder)
+    from request_cache import REQUEST_CACHE
+
+    monkeypatch.delenv("MCP_WORKER_SLOTS", raising=False)
+    billing_mock()
+    phone = "+7 999 123-45-67"
+    read_cached_response = REQUEST_CACHE.get
+
+    async def read_cache_with_stale_status(key, **kwargs):
+        if "/rest/api/report-ai-job/420|" in key:
+            return _job("ready_to_save")
+        return await read_cached_response(key, **kwargs)
+
+    cache_get = AsyncMock(side_effect=read_cache_with_stale_status)
+    monkeypatch.setattr(REQUEST_CACHE, "get", cache_get)
+
+    def page(count, *, preview=False):
+        data = {
+            "rows": [{"Количество": count, "Телефон": phone}], "total": 1,
+            "limited": status not in {"ready_to_save", "saved_fresh_preview"},
+            "csv_export_url": "/rest/api/report/startReport?report_id=84",
+        }
+        if preview:
+            data["is_preview"] = True
+        elif count == 2:
+            fresh_flags = {
+                "saved_fresh_final": False,
+                "saved_fresh_invalid_string": "true",
+                "saved_fresh_invalid_null": None,
+                "saved_fresh_invalid_number": 0,
+            }
+            if status in fresh_flags:
+                data["is_preview"] = fresh_flags[status]
+        return httpx.Response(200, json={"success": True, "data": data})
+
+    data_route = respx.get(f"{BASE}/rest/api/report-ai-job/420/data").mock(
+        side_effect=[page(1), page(2, preview=status == "saved_fresh_preview")],
+    )
+    status_route = respx.get(f"{BASE}/rest/api/report-ai-job/420").mock(
+        return_value=(
+            httpx.Response(403, json={"success": False, "data": {"error_code": "FORBIDDEN"}})
+            if status == "forbidden" else httpx.Response(
+                200, json=(
+                    _job("saved", id=421) if status == "wrong_id" else
+                    _job([] if status == "malformed_status" else
+                         "saved" if status.startswith("saved_fresh_") else status)
+                ),
+            )
+        ),
+    )
+    headers, runtime = bearer_runtime_patch(is_depersonalized=private)
+    with headers, runtime:
+        if expected is None:
+            with pytest.raises(ToolError, match="(?i)status|forbidden|mode") as raised:
+                await mcp.call_tool("get_report_ai_job_data", {"job_id": 420})
+            assert phone not in str(raised.value) and "/rest/api/" not in str(raised.value)
+            assert status_route.call_count == 1
+            assert data_route.call_count == (2 if status.startswith("saved_fresh_invalid_") else 1)
+            assert {call.request.method for call in respx.calls} == {"GET"}
+            reminder.assert_not_awaited()
+            return
+        data = (await mcp.call_tool("get_report_ai_job_data", {"job_id": 420})).structured_content["data"]
+    assert status_route.call_count == 1
+    if data_route.call_count == 2:
+        assert [call.request.url.path for call in respx.calls
+                if call.request.url.path.startswith("/rest/api/report-ai-job/")] == [
+                    "/rest/api/report-ai-job/420/data",
+                    "/rest/api/report-ai-job/420",
+                    "/rest/api/report-ai-job/420/data",
+                ]
+    assert not any("/rest/api/report-ai-job/420|" in call.args[0]
+                   for call in cache_get.await_args_list)
+    assert data["next_action"]["type"] == expected
+    assert (phone in str(data["rows"])) == (not private)
+    assert {call.request.method for call in respx.calls} == {"GET"}
+    if expected == "export_data":
+        assert data_route.call_count == 2
+        assert data["is_preview"] is False
+        assert data["rows"][0]["Количество"] == 2
+        assert data["next_action"]["call"]["tool"] == "get_report_ai_job_export"
+        assert data["csv_export_url"]
+    else:
+        assert data_route.call_count == (2 if status == "saved_fresh_preview" else 1)
+        assert data["is_preview"] is True and data["limited"] is False
+        assert "call" not in data["next_action"]
+        assert "csv_export_url" not in data
+        reminder.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", ["FORBIDDEN", "INVALID_TRANSITION"])
+@respx.mock
+async def test_preview_read_refusal_never_suggests_write_or_elevation(code):
+    from token_scopes import SCOPE_ANALYTICS_READ
+
+    billing_mock()
+    route = respx.get(f"{BASE}/rest/api/report-ai-job/420/data").mock(
+        return_value=httpx.Response(
+            403 if code == "FORBIDDEN" else 409,
+            json={"success": False, "data": {"error_code": code},
+                  "message": "private-fixture /rest/api/report/startReport?report_id=84"},
+        ),
+    )
+    headers, runtime = bearer_runtime_patch(scopes=(SCOPE_ANALYTICS_READ,))
+    with headers, runtime, pytest.raises(ToolError) as raised:
+        await mcp.call_tool("get_report_ai_job_data", {"job_id": 420})
+    message = str(raised.value)
+    assert code in message
+    assert "do not save" in message.lower()
+    assert "private-fixture" not in message and "/rest/api/" not in message
+    assert route.call_count == 1
+    assert {call.request.method for call in respx.calls} == {"GET"}

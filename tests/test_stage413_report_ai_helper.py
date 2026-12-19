@@ -37,6 +37,15 @@ def test_canonical_route_and_failed_job_branch(helper_text):
     assert "только подготовленный" not in helper_text.lower()
 
 
+def test_access_denied_stops_before_failed_rating(helper_text):
+    for heading in ("## Короткий маршрут", "## Report AI journey"):
+        section = helper_text.split(heading, 1)[1].split("\n## ", 1)[0]
+        stop, rating = section.split("rate_report_ai_job(job_id, score, intent_text)", 1)
+        assert "PREVIEW_FAILED" in stop and "ACCESS_DENIED" in stop
+        assert "не вызывайте `rate_report_ai_job`" in stop.split("stop_access_denied", 1)[1]
+        assert "NEEDS_CLARIFICATION" in rating
+
+
 def test_rating_scale_and_argument_contract(helper_text):
     for fragment in (
         "rate_report_ai_job(job_id, score, intent_text)",
@@ -67,6 +76,7 @@ def test_preview_is_only_a_decision_sample(helper_text):
     assert "preview_summary" in helper_text and "preview_example_row" in helper_text
     assert "не живые данные клиники" in helper_text
     assert "Нельзя отвечать пользователю по превью" in helper_text
+    assert "If rows are needed from `ready_to_save`" not in helper_text
     assert "намеренно" in helper_text and "выдуманные правдоподобные значения" in helper_text
 
 

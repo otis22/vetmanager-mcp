@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from tests.test_stage400_live import _call, _mcp_client
-from tests.test_e2e_real import _post_with_csrf_sync
+from tests.test_e2e_real import _assert_report_ai_preview, _post_with_csrf_sync
 
 pytestmark = pytest.mark.real_api
 
@@ -61,6 +61,13 @@ def _assert_distinct_recognized_report(seed: object, repeated: object) -> None:
         "recognized structure incomplete; cannot excuse missing dedup")
     assert seed_shape != repeated_shape, (
         "dedup failed: equal recognized structures produced a new report")
+
+
+def _read_ready_preview(client, job, request_id):
+    _assert_report_ai_preview(job, _call(
+        client, "get_report_ai_job_data", {"job_id": int(job["id"])}, request_id,
+    )[1])
+    return request_id + 1
 
 
 def _seed_matched_report(client, *, year: int, request_id: int) -> tuple[int, str, int, dict]:
@@ -120,6 +127,7 @@ def _seed_matched_report(client, *, year: int, request_id: int) -> tuple[int, st
                     f"last status={job['status']} job_id={seed_job_id}")
     assert exact_dedup_checked, "no active seed for exact repeated intent dedup"
     seed_recognized = job.get("recognized")
+    request_id = _read_ready_preview(client, job, request_id)
     _, saved = _call(client, "save_report_ai_job_as_report", {
         "job_id": seed_job_id, "title": f"MCP candidate fixture {seed_job_id}"}, request_id)
     assert saved.get("isError") is not True
@@ -165,7 +173,7 @@ def _check_repeated_intent_dedup(client, *, seed_report_id: int, seed_intent: st
     if outcome == "ready_to_save":
         _assert_distinct_recognized_report(seed_recognized, job.get("recognized"))
         assert not job.get("candidates") and not job.get("report_id"), (job_id, statuses)
-        assert job["next_action"]["call"]["tool"] == "save_report_ai_job_as_report"
+        _read_ready_preview(client, job, request_id)
         print(f"{label}_DISTINCT HTTP {code} body={{'status': {outcome!r}, "
               "'recognized_structure_differs': True, 'new_report_action': True}}")
         return
@@ -244,7 +252,7 @@ def test_stage420_live_create_poll_save_data_rate(live_server_url):
             print(f"STAGE420_POLL HTTP {code} body={{'success': True, 'status': {job['status']!r}, 'next_action': {job.get('next_action')!r}}}")
         assert job["status"] in {"ready_to_save", "saved", "existing_report_matched"}, job["status"]
         if job["status"] == "ready_to_save":
-            assert job["next_action"]["call"]["tool"] == "save_report_ai_job_as_report"
+            request_id = _read_ready_preview(client, job, request_id)
             code, response = _call(client, "save_report_ai_job_as_report", {
                 "job_id": job_id, "title": f"MCP next action verification {job_id}"}, request_id)
             request_id += 1

@@ -89,6 +89,51 @@ def vc() -> VetmanagerClient:
     return make_client_with_resolved_runtime(TEST_DOMAIN, TEST_API_KEY)
 
 
+def _assert_report_ai_preview(job, result):
+    if isinstance(result, dict):
+        call_ok = result.get("isError") is not True
+        payload = result.get("structuredContent")
+    else:
+        call_ok = getattr(result, "is_error", None) is False
+        payload = getattr(result, "structured_content", None)
+    try:
+        job_id = int(job.get("id")) if isinstance(job, dict) else None
+    except (TypeError, ValueError, OverflowError):
+        job_id = None
+    action = job.get("next_action") if isinstance(job, dict) else None
+    action = action if isinstance(action, dict) else {}
+    data = payload.get("data") if isinstance(payload, dict) else None
+    data = data if isinstance(data, dict) else {}
+    rows = data.get("rows")
+    next_action = data.get("next_action")
+    next_action = next_action if isinstance(next_action, dict) else {}
+    checks = {
+        "tool_call_ok": call_ok,
+        "read_preview": action.get("type") == "read_preview",
+        "same_job_call": job_id is not None and action.get("call") == {
+            "tool": "get_report_ai_job_data", "arguments": {"job_id": job_id},
+        },
+        "required_job_id": action.get("required_args") == ["job_id"],
+        "success": isinstance(payload, dict) and payload.get("success") is True,
+        "is_preview": data.get("is_preview") is True,
+        "rows_are_objects": isinstance(rows, list) and all(isinstance(row, dict) for row in rows),
+        "review_preview": next_action.get("type") == "review_preview",
+        "no_followup_call": "call" not in next_action,
+        "no_csv_url": "csv_export_url" not in data,
+        "no_rating_reminder": "mcp_rating_reminder" not in data,
+    }
+    del job, result, payload, job_id, action, data, rows, next_action
+    failed_checks = [name for name, passed in checks.items() if not passed]
+    assert not failed_checks
+
+
+async def _get_report_ai_preview(job_id):
+    try:
+        return await mcp.call_tool("get_report_ai_job_data", {"job_id": job_id})
+    except ToolError:
+        return None
+
+
 def _tool_payload(result) -> dict:
     payload = getattr(result, "structured_content", None)
     assert isinstance(payload, dict)
@@ -376,6 +421,7 @@ async def test_real_report_ai_create_and_bounded_poll_non_polluting():
         title = "MCP smoke report ai count May 2026 2026-06-15"
         headers_patch, runtime_patch = patch_runtime_credentials(TEST_DOMAIN, TEST_API_KEY)
         with headers_patch, runtime_patch:
+            _assert_report_ai_preview(current, await _get_report_ai_preview(job_id))
             saved = _tool_payload(await call(mcp.call_tool(
                 "save_report_ai_job_as_report",
                 {"job_id": job_id, "title": title},

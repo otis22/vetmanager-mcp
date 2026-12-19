@@ -59,7 +59,7 @@ def test_any_agent_allowed_to_create_report_ai_job_can_rate_it():
 
 
 @pytest.mark.parametrize("status, action", [
-    ("ready_to_save", "save_report_ai_job_as_report"),
+    ("ready_to_save", "get_report_ai_job_data"),
     ("needs_confirmation", "reject_report_ai_job_candidate"),
 ])
 def test_numeric_string_job_id_keeps_next_action(status, action):
