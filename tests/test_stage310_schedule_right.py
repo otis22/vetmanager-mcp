@@ -24,6 +24,8 @@ from tool_access_registry import (
 )
 from tool_scope_security import ScopeDeniedToolError, _ensure_tool_scopes_allowed
 from token_scopes import (
+    FRONTDESK_SCOPE_BUNDLE,
+    FULL_ACCESS_SCOPES,
     REQUEST_NOT_MAPPED,
     SCOPE_ANALYTICS_WRITE,
     SCOPE_RECORDS_DELETE,
@@ -148,9 +150,7 @@ def test_the_types_reference_is_a_reference():
 def test_a_front_desk_key_issued_before_this_stage_gains_the_schedule():
     """A key carries the manifest stored when it was issued, so adding a right
     to the preset does not reach keys already in clinics' hands."""
-    issued_before = [
-        scope for scope in TOKEN_PRESET_SCOPES[PRESET_FRONTDESK] if scope != SCOPE_SCHEDULE_WRITE
-    ]
+    issued_before = [scope for scope in FRONTDESK_SCOPE_BUNDLE if scope != SCOPE_SCHEDULE_WRITE]
 
     restored = deserialize_token_scopes(json.dumps(issued_before))
 
@@ -167,7 +167,7 @@ def test_a_full_access_key_issued_before_this_stage_gains_the_schedule():
     guards. This assertion names the composition that must be recognised, and
     fails when the snapshot for it is gone.
     """
-    issued_before = [scope for scope in SUPPORTED_TOKEN_SCOPES if scope != SCOPE_SCHEDULE_WRITE]
+    issued_before = [scope for scope in FULL_ACCESS_SCOPES if scope != SCOPE_SCHEDULE_WRITE]
 
     restored = deserialize_token_scopes(json.dumps(issued_before))
 
@@ -178,9 +178,7 @@ def test_a_hand_edited_key_is_left_alone():
     """Top-up recognises one exact old composition. A key whose rights were
     trimmed by hand is not that composition, and must not quietly grow."""
     trimmed = [
-        scope
-        for scope in TOKEN_PRESET_SCOPES[PRESET_FRONTDESK]
-        if scope not in (SCOPE_SCHEDULE_WRITE, SCOPE_RECORDS_DELETE)
+        scope for scope in FRONTDESK_SCOPE_BUNDLE if scope != SCOPE_SCHEDULE_WRITE
     ][:-1]
 
     restored = deserialize_token_scopes(json.dumps(trimmed))

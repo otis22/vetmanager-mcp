@@ -507,13 +507,15 @@ async def test_catalogue_version_is_computed_after_scopes_filtering(monkeypatch)
     from fastmcp.server import dependencies
     from starlette.requests import Request
     import tool_scope_security
+    from runtime_auth import RuntimeToolAccess
+    from vetmanager_auth import VETMANAGER_AUTH_MODE_DOMAIN_API_KEY
 
-    async def peek_scopes():
-        return ("clients.read",)
+    async def peek_access():
+        return RuntimeToolAccess(("clients.read",), VETMANAGER_AUTH_MODE_DOMAIN_API_KEY)
 
     request = Request({"type": "http", "headers": []})
     monkeypatch.setattr(dependencies, "get_http_request", lambda: request)
-    monkeypatch.setattr(tool_scope_security, "peek_runtime_scopes", peek_scopes)
+    monkeypatch.setattr(tool_scope_security, "peek_runtime_tool_access", peek_access)
     invoice = next(tool for tool in mcp._local_provider._components.values()
                    if tool.name == "get_invoice_documents_by_period")
     async with Client(mcp) as client:

@@ -830,8 +830,8 @@ class VetmanagerClient:
             "GET", path, params=params, retry=retry, fresh=fresh, cache=cache
         )
 
-    async def post(self, path: str, json: Any = None) -> Any:
-        return await self._request("POST", path, json=json)
+    async def post(self, path: str, json: Any = None, *, retry: bool = True) -> Any:
+        return await self._request("POST", path, json=json, retry=retry)
 
     async def put(self, path: str, json: Any = None) -> Any:
         return await self._request("PUT", path, json=json)

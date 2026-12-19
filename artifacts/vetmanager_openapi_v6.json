@@ -8708,6 +8708,103 @@
             "additionalProperties": true
           }
         }
+      },
+      "taskCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "dt",
+          "pet_id",
+          "creator_id"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "task"
+            ],
+            "description": "Тип записи. Для этого метода создаётся задача."
+          },
+          "dt": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "description": "Срок выполнения: календарная дата YYYY-MM-DD, без времени. Невозможные даты и даты за пределами поддерживаемого диапазона отклоняются с HTTP 406.",
+            "example": "2028-02-29"
+          },
+          "pet_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "ID существующего питомца."
+          },
+          "creator_id": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "ID существующего сотрудника — автора. Обязателен: API-ключ не определяет пользователя-автора."
+          },
+          "user_id": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ID существующего исполнителя. Ровно одно из user_id и position_id положительно; второе отсутствует или равно 0."
+          },
+          "position_id": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "ID существующей должности/группы. Передаётся вместо user_id."
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 250,
+            "description": "Обязательность непустого описания зависит от настройки клиники. Если пустое описание разрешено, сервер сохраняет пустую строку. Текст сохраняется буквально. Невалидный UTF-8 и четырёхбайтовые Unicode-символы не поддерживаются и возвращают HTTP 406."
+          },
+          "clinic_id": {
+            "type": "integer",
+            "minimum": 0,
+            "default": 0,
+            "description": "0 или отсутствие — без привязки к филиалу. Положительное значение — ID существующей клиники."
+          }
+        },
+        "oneOf": [
+          {
+            "title": "Задача сотруднику",
+            "description": "Передайте положительный user_id. position_id можно не указывать или передать как 0.",
+            "required": [
+              "user_id"
+            ],
+            "properties": {
+              "user_id": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "position_id": {
+                "type": "integer",
+                "enum": [
+                  0
+                ]
+              }
+            }
+          },
+          {
+            "title": "Задача группе",
+            "description": "Передайте положительный position_id. user_id можно не указывать или передать как 0.",
+            "required": [
+              "position_id"
+            ],
+            "properties": {
+              "position_id": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "user_id": {
+                "type": "integer",
+                "enum": [
+                  0
+                ]
+              }
+            }
+          }
+        ]
       }
     }
   },
@@ -24698,31 +24795,41 @@
         }
       }
     },
-    "/rest/api/userCalls": {
+    "/rest/api/task": {
       "post": {
         "tags": [
-          "UserCalls"
+          "Task"
         ],
-        "operationId": "createUserCall",
-        "summary": "Создать задачу или запланировать звонок",
-        "description": "При type=task создаёт задачу, при type=call добавляет запись о запланированном звонке.",
+        "operationId": "createTask",
+        "summary": "Создать задачу",
+        "description": "Создаёт задачу по указанной дате, питомцу, автору и одному исполнителю. Укажите ровно одно положительное значение\nuser_id или position_id. Неизвестные поля и системные поля отклоняются с HTTP 406. Статус и время создания задаёт\nсервер.",
         "requestBody": {
-          "required": false,
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/userCalls"
+                "$ref": "#/components/schemas/taskCreate"
               },
               "example": {
-                "note": "Позвонить клиенту"
+                "type": "task",
+                "dt": "2028-02-29",
+                "pet_id": 1,
+                "creator_id": 1,
+                "user_id": 1,
+                "note": "Проверить результаты обследования"
               }
             },
             "application/x-www-form-urlencoded": {
               "schema": {
-                "$ref": "#/components/schemas/userCalls"
+                "$ref": "#/components/schemas/taskCreate"
               },
               "example": {
-                "note": "Позвонить клиенту"
+                "type": "task",
+                "dt": "2028-02-29",
+                "pet_id": 1,
+                "creator_id": 1,
+                "position_id": 1,
+                "note": "Связаться с владельцем"
               }
             }
           }
@@ -24764,43 +24871,96 @@
                               "type": {
                                 "type": "string",
                                 "enum": [
-                                  "call",
                                   "task"
                                 ],
-                                "description": "Тип записи: звонок или задача."
+                                "description": "Тип созданной записи: задача."
                               },
                               "dt": {
                                 "type": "string",
-                                "example": "2028-02-29 00:00:00",
-                                "description": "Срок возвращается в формате YYYY-MM-DD HH:MM:SS; время равно 00:00:00 и не является поддержкой срока с точным временем."
+                                "example": "2028-02-29 02:00:00",
+                                "description": "Срок возвращается в формате YYYY-MM-DD HH:MM:SS; при создании задаётся календарная дата. Представление времени зависит от сервера и не задаёт точный срок."
                               },
                               "pet_id": {
-                                "type": "string",
+                                "oneOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  {
+                                    "type": "string",
+                                    "pattern": "^[0-9]+$"
+                                  }
+                                ],
                                 "description": "Числовое значение в формате стандартного REST-ответа."
                               },
                               "creator_id": {
-                                "type": "string",
+                                "oneOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  {
+                                    "type": "string",
+                                    "pattern": "^[0-9]+$"
+                                  }
+                                ],
                                 "description": "Числовое значение в формате стандартного REST-ответа."
                               },
                               "user_id": {
-                                "type": "string",
+                                "oneOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  {
+                                    "type": "string",
+                                    "pattern": "^[0-9]+$"
+                                  }
+                                ],
                                 "description": "Числовое значение в формате стандартного REST-ответа."
                               },
                               "position_id": {
-                                "type": "string",
+                                "oneOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  {
+                                    "type": "string",
+                                    "pattern": "^[0-9]+$"
+                                  }
+                                ],
                                 "description": "Числовое значение в формате стандартного REST-ответа."
                               },
                               "note": {
                                 "type": "string",
                                 "maxLength": 250,
-                                "description": "Обязательно и не состоит из пробелов, если ticket_add_required_description включён в клинике API-ключа (по умолчанию включён). При выключенной настройке может отсутствовать; сохраняется пустая строка."
+                                "description": "Обязательность непустого описания зависит от настройки клиники. Если пустое описание разрешено, сервер сохраняет пустую строку."
                               },
                               "clinic_id": {
-                                "type": "string",
+                                "oneOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  {
+                                    "type": "string",
+                                    "pattern": "^[0-9]+$"
+                                  }
+                                ],
                                 "description": "Числовое значение в формате стандартного REST-ответа."
                               },
                               "id": {
-                                "type": "string"
+                                "oneOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 0
+                                  },
+                                  {
+                                    "type": "string",
+                                    "pattern": "^[0-9]+$"
+                                  }
+                                ]
                               },
                               "status": {
                                 "type": "string",

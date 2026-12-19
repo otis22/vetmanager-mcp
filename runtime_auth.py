@@ -153,8 +153,14 @@ def _connection_credentials_resolve(connection) -> bool:
     return True
 
 
-async def peek_runtime_scopes() -> tuple[str, ...] | None:
-    """Rights of the current token, read without journalling the request.
+@dataclass(frozen=True, slots=True)
+class RuntimeToolAccess:
+    scopes: tuple[str, ...]
+    auth_mode: str
+
+
+async def peek_runtime_tool_access() -> RuntimeToolAccess | None:
+    """Rights and connection mode, read without journalling the request.
 
     Stage 271: `tools/list` is a catalogue question, not work on clinic data.
     Resolving credentials the normal way would spend the rate-limit budget and
@@ -175,7 +181,7 @@ async def peek_runtime_scopes() -> tuple[str, ...] | None:
     """
     cached = get_current_runtime_credentials()
     if cached is not None:
-        return tuple(cached.scopes or ())
+        return RuntimeToolAccess(tuple(cached.scopes or ()), cached.vetmanager_auth.auth_mode)
 
     raw_token = get_bearer_token()
     now = datetime.now(timezone.utc)
@@ -205,12 +211,8 @@ async def peek_runtime_scopes() -> tuple[str, ...] | None:
                 return None
             if not _connection_credentials_resolve(connection):
                 return None
-            return tuple(
-                get_effective_oauth_tool_scopes_for_preset(
-                    grant.access_preset,
-                    access_token.scope,
-                )
-            )
+            scopes = tuple(get_effective_oauth_tool_scopes_for_preset(grant.access_preset, access_token.scope))
+            return RuntimeToolAccess(scopes, connection.auth_mode)
 
         token = await session.scalar(
             select(ServiceBearerToken).where(
@@ -239,7 +241,13 @@ async def peek_runtime_scopes() -> tuple[str, ...] | None:
             return None
         if not _connection_credentials_resolve(connection):
             return None
-        return scopes
+        return RuntimeToolAccess(scopes, connection.auth_mode)
+
+
+async def peek_runtime_scopes() -> tuple[str, ...] | None:
+    """Read the current token's scopes without recording an activation."""
+    access = await peek_runtime_tool_access()
+    return access.scopes if access is not None else None
 
 
 async def _resolve_oauth_runtime_credentials(raw_token: str) -> RuntimeCredentials:

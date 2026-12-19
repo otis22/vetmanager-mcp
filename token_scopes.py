@@ -30,10 +30,12 @@ SCOPE_ANALYTICS_READ = "analytics.read"
 SCOPE_ANALYTICS_WRITE = "analytics.write"
 SCOPE_REPORT_AI_WRITE = "report_ai.write"
 SCOPE_SCHEDULE_WRITE = "schedule.write"
+SCOPE_TASKS_READ = "tasks.read"
+SCOPE_TASKS_WRITE = "tasks.write"
 
 REQUEST_NOT_MAPPED = "__request_not_mapped__"
 
-SUPPORTED_TOKEN_SCOPES = (
+FULL_ACCESS_SCOPES = (
     SCOPE_ADMISSIONS_READ,
     SCOPE_ADMISSIONS_WRITE,
     SCOPE_ANALYTICS_READ,
@@ -57,6 +59,9 @@ SUPPORTED_TOKEN_SCOPES = (
     SCOPE_USERS_READ,
     SCOPE_USERS_WRITE,
 )
+
+TASK_SCOPES = (SCOPE_TASKS_READ, SCOPE_TASKS_WRITE)
+SUPPORTED_TOKEN_SCOPES = (*FULL_ACCESS_SCOPES, *TASK_SCOPES)
 
 LEGACY_FULL_ACCESS_SCOPE_SNAPSHOTS = (
     (
@@ -242,7 +247,7 @@ _WRITE_SCOPE_BY_ENTITY = {
 def normalize_token_scopes(scopes: Iterable[str] | None) -> list[str]:
     """Return stable validated scopes list for storage and comparisons."""
     if scopes is None:
-        scopes = SUPPORTED_TOKEN_SCOPES
+        scopes = FULL_ACCESS_SCOPES
 
     normalized: list[str] = []
     unknown: list[str] = []
@@ -302,6 +307,16 @@ def required_scope_for_request(method: str, path: str) -> str | None:
         return None if normalized_method == "GET" else REQUEST_NOT_MAPPED
 
     entity = parts[2]
+    if entity == "task":
+        return SCOPE_TASKS_WRITE if normalized_method == "POST" and len(parts) == 3 else REQUEST_NOT_MAPPED
+    if entity == "usercalls":
+        if normalized_method == "GET" and (
+            len(parts) == 3 or len(parts) == 4 and parts[3].isascii() and parts[3].isdecimal()
+        ):
+            return SCOPE_TASKS_READ
+        return REQUEST_NOT_MAPPED
+    if parts == ["rest", "api", "user", "currentid"]:
+        return SCOPE_TASKS_WRITE if normalized_method == "GET" else REQUEST_NOT_MAPPED
     if entity == "report-ai-job":
         if normalized_method == "GET":
             return SCOPE_ANALYTICS_READ

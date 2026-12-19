@@ -22,7 +22,7 @@ import runtime_auth
 from bearer_auth import resolve_bearer_auth_context
 from bearer_token_manager import generate_bearer_token
 from exceptions import AuthError, RateLimitError
-from runtime_auth import peek_runtime_scopes
+from runtime_auth import RuntimeToolAccess, peek_runtime_scopes, peek_runtime_tool_access
 from storage_models import (
     TOKEN_STATUS_DISABLED,
     Account,
@@ -127,6 +127,7 @@ async def test_a_working_token_gets_its_rights(session_factory, monkeypatch):
     _use_factory(monkeypatch, session_factory, raw_token)
 
     assert await peek_runtime_scopes() == ("clients.read",)
+    assert await peek_runtime_tool_access() == RuntimeToolAccess(("clients.read",), "domain_api_key")
 
 
 @pytest.mark.asyncio

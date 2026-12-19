@@ -1,6 +1,7 @@
 """Unit tests for stage 22.2 bearer token lookup."""
 
 import asyncio
+import json
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,7 +16,12 @@ from bearer_token_manager import generate_bearer_token
 from exceptions import AuthError, RateLimitError
 from storage_models import Account, ServiceBearerToken, TokenUsageLog, TokenUsageStat, VetmanagerConnection
 from storage_models import TOKEN_STATUS_DISABLED
-from token_scopes import SUPPORTED_TOKEN_SCOPES
+from token_scopes import (
+    FULL_ACCESS_SCOPES,
+    LEGACY_FULL_ACCESS_SCOPE_SNAPSHOTS,
+    SCOPE_TASKS_READ,
+    SCOPE_TASKS_WRITE,
+)
 from vetmanager_auth import VETMANAGER_AUTH_MODE_USER_TOKEN
 
 
@@ -28,7 +34,22 @@ async def session_factory(tmp_path: Path, sqlite_session_factory_builder):
 
 
 @pytest.mark.asyncio
-async def test_resolve_bearer_auth_context_returns_active_account_and_connection(session_factory):
+@pytest.mark.parametrize(
+    ("scopes_json", "expected_scopes"),
+    [
+        pytest.param(None, FULL_ACCESS_SCOPES, id="null"),
+        pytest.param(json.dumps(FULL_ACCESS_SCOPES), FULL_ACCESS_SCOPES, id="before-task"),
+        pytest.param(json.dumps(LEGACY_FULL_ACCESS_SCOPE_SNAPSHOTS[0]), FULL_ACCESS_SCOPES, id="historical"),
+        pytest.param(
+            json.dumps([*FULL_ACCESS_SCOPES, SCOPE_TASKS_READ, SCOPE_TASKS_WRITE]),
+            tuple(sorted((*FULL_ACCESS_SCOPES, SCOPE_TASKS_READ, SCOPE_TASKS_WRITE))),
+            id="new-full",
+        ),
+    ],
+)
+async def test_resolve_bearer_auth_context_returns_active_account_and_connection(
+    session_factory, scopes_json, expected_scopes
+):
     """Lookup should resolve token -> account -> active Vetmanager connection."""
     raw_token = generate_bearer_token()
 
@@ -47,7 +68,7 @@ async def test_resolve_bearer_auth_context_returns_active_account_and_connection
             {"domain": "clinic-a", "api_key": "secret-key"},
             encryption_key=TEST_ENCRYPTION_KEY,
         )
-        token = ServiceBearerToken(account_id=account.id, name="Cursor token")
+        token = ServiceBearerToken(account_id=account.id, name="Cursor token", scopes_json=scopes_json)
         token.set_raw_token(raw_token)
         session.add_all([connection, token])
         await session.commit()
@@ -65,7 +86,9 @@ async def test_resolve_bearer_auth_context_returns_active_account_and_connection
     assert context.auth_mode == "domain_api_key"
     assert context.domain == "clinic-a"
     assert context.api_key == "secret-key"
-    assert context.scopes == tuple(SUPPORTED_TOKEN_SCOPES)
+    assert context.scopes == expected_scopes
+    if scopes_json is None:
+        assert token.scopes_json is None
     assert context.is_depersonalized is False
 
 

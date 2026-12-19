@@ -11,6 +11,8 @@ from tool_access_registry import (
     PRESET_INVENTORY,
     PRESET_READ_ONLY,
     PRESET_REPORT_AI,
+    PRESET_TASKS_MANAGE,
+    PRESET_TASKS_READ,
     TOKEN_PRESET_SCOPES,
     tools_for_preset,
     TOOL_REQUIRED_SCOPES,
@@ -18,6 +20,7 @@ from tool_access_registry import (
     normalize_token_preset,
 )
 from token_scopes import (
+    FULL_ACCESS_SCOPES,
     SCOPE_ADMISSIONS_READ,
     SCOPE_ADMISSIONS_WRITE,
     SCOPE_ANALYTICS_READ,
@@ -37,6 +40,8 @@ from token_scopes import (
     SCOPE_REPORT_AI_WRITE,
     SCOPE_USERS_READ,
     SCOPE_USERS_WRITE,
+    SCOPE_TASKS_READ,
+    SCOPE_TASKS_WRITE,
     SUPPORTED_TOKEN_SCOPES,
     required_scope_for_request,
 )
@@ -59,6 +64,7 @@ async def test_every_registered_tool_has_explicit_access_mapping():
 
 def test_full_access_preset_matches_supported_scopes_snapshot():
     assert TOKEN_PRESET_SCOPES[PRESET_FULL_ACCESS] == tuple(sorted(SUPPORTED_TOKEN_SCOPES))
+    assert set(SUPPORTED_TOKEN_SCOPES) - set(FULL_ACCESS_SCOPES) == {SCOPE_TASKS_READ, SCOPE_TASKS_WRITE}
 
 
 @pytest.mark.parametrize(
@@ -92,6 +98,7 @@ def test_full_access_preset_matches_supported_scopes_snapshot():
                 SCOPE_PETS_WRITE,
                 SCOPE_REFERENCE_READ,
                 SCOPE_SCHEDULE_WRITE,
+                SCOPE_TASKS_READ,
                 SCOPE_USERS_READ,
             ),
         ),
@@ -104,6 +111,7 @@ def test_full_access_preset_matches_supported_scopes_snapshot():
                 SCOPE_MEDICAL_CARDS_WRITE,
                 SCOPE_PETS_READ,
                 SCOPE_REFERENCE_READ,
+                SCOPE_TASKS_READ,
                 SCOPE_USERS_READ,
             ),
         ),
@@ -136,9 +144,12 @@ def test_full_access_preset_matches_supported_scopes_snapshot():
                 SCOPE_PETS_READ,
                 SCOPE_REFERENCE_READ,
                 SCOPE_REPORT_AI_WRITE,
+                SCOPE_TASKS_READ,
                 SCOPE_USERS_READ,
             ),
         ),
+        (PRESET_TASKS_READ, (SCOPE_TASKS_READ,)),
+        (PRESET_TASKS_MANAGE, (SCOPE_TASKS_READ, SCOPE_TASKS_WRITE)),
     ],
 )
 def test_presets_expose_expected_scope_bundles(preset, expected_scopes):
@@ -161,7 +172,7 @@ def test_full_access_preset_covers_every_registered_tool_scope():
         assert set(required_scopes).issubset(full_access_scopes), tool_name
 
 
-def test_read_only_preset_covers_every_read_scope_tool():
+def test_read_only_excludes_only_tools_requiring_explicit_task_read_access():
     read_only_scopes = set(TOKEN_PRESET_SCOPES[PRESET_READ_ONLY])
     missing: list[str] = []
     for tool_name, required_scopes in TOOL_REQUIRED_SCOPES.items():
@@ -171,16 +182,15 @@ def test_read_only_preset_covers_every_read_scope_tool():
             if not set(required_scopes).issubset(read_only_scopes):
                 missing.append(tool_name)
 
-    assert not missing, f"Read only preset misses read-only tools: {missing}"
+    assert set(missing) == {"get_task_by_id", "get_tasks"}
 
 
-def test_analytics_preset_is_read_only_plus_report_tools():
+def test_analytics_preset_adds_report_creation_and_task_reading_to_read_only():
     read_only_scopes = set(TOKEN_PRESET_SCOPES[PRESET_READ_ONLY])
     analytics_scopes = set(TOKEN_PRESET_SCOPES[PRESET_REPORT_AI])
 
     assert read_only_scopes.issubset(analytics_scopes)
-    assert SCOPE_REPORT_AI_WRITE in analytics_scopes
-    assert analytics_scopes - read_only_scopes == {SCOPE_REPORT_AI_WRITE}
+    assert analytics_scopes - read_only_scopes == {SCOPE_REPORT_AI_WRITE, SCOPE_TASKS_READ}
 
 
 def test_frontdesk_accepts_analytics_read_blast_radius_explicitly():

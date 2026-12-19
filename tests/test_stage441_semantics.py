@@ -154,6 +154,7 @@ def _assert_by_id_inventory(exported):
         "clinic": ("clinic_id", "clinic"),
         "timesheet": ("timesheet_id", "timesheet entry"),
         "diagnosis_catalog": ("diagnosis_id", "diagnosis"),
+        "task": ("task_id", "task"),
     }
     actual = {name.removeprefix("get_").removesuffix("_by_id")
               for name in exported if name.endswith("_by_id") and name != "get_medical_card_by_id"}
