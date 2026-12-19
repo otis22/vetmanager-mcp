@@ -210,7 +210,10 @@ def publication_compiler_paths(repo, base, flag):
 def publication_markdown_network_path(repo, base):
     git(repo, "switch", "--detach", base)
     name = "synthetic-links.md"
-    public_links = b"[Relative guide](./guide.md)\n[Public guide](//example.com/docs)\n"
+    public_links = (
+        b"[Relative guide](./guide.md)\n[Public guide](//example.com/docs)\n"
+        b"[Relative reference]:./guide.md\n[Public reference]://example.com/docs\n"
+    )
     clean = add_publication_fixture(repo, name, public_links, "add public Markdown links")
     publication_scan(repo, 0, base, clean, "public Markdown links", hidden=(name,))
 
@@ -218,7 +221,39 @@ def publication_markdown_network_path(repo, base):
     private_link = f"[Synthetic guide]({network_path})\n".encode()
     added = add_publication_fixture(repo, name, public_links + private_link, "add synthetic Markdown network path")
     publication_scan(repo, 1, clean, added, "private Markdown network path", hidden=(name, network_path),
-                     finding=(added, "content"), positions=("1:3",), rule="private-dns-url")
+                     finding=(added, "content"), positions=("1:5",), rule="private-dns-url")
+
+    private_reference = f"[Synthetic reference]:{network_path}\n".encode()
+    referenced = add_publication_fixture(
+        repo, name, public_links + private_link + private_reference, "add synthetic Markdown reference",
+    )
+    publication_scan(repo, 1, added, referenced, "private Markdown reference definition", hidden=(name, network_path),
+                     finding=(referenced, "content"), positions=("1:6",), rule="private-dns-url")
+
+
+def publication_markdown_reference_forms(repo, base):
+    git(repo, "switch", "--detach", base)
+    name = "synthetic-reference-forms.md"
+    network_path = "/" + "/" + PRIVATE_HOST + "/draft"
+    public_links = (
+        "[Public reference]://example.com/docs\n\n"
+        "[Relative reference]:./guide.md\n\n"
+        f"[Public DNS suffix control]://{PRIVATE_HOST}.example.com/docs\n\n"
+        f"[Relative double slash control]:docs{network_path}\n"
+    )
+    clean = add_publication_fixture(repo, name, public_links.encode(), "add public reference controls")
+    publication_scan(repo, 0, base, clean, "public and relative Markdown references", hidden=(name, network_path))
+
+    private_links = (
+        f"\n> [Quoted reference]:{network_path}\n\n"
+        f"- [Listed reference]:{network_path}\n\n"
+        f"[Multiline reference\ncontinued]:{network_path}\n"
+    )
+    added = add_publication_fixture(
+        repo, name, (public_links + private_links).encode(), "add synthetic Markdown reference forms",
+    )
+    publication_scan(repo, 1, clean, added, "private Markdown reference forms", hidden=(name, network_path),
+                     finding=(added, "content"), positions=("1:9", "1:11", "1:14"), rule="private-dns-url")
 
 
 def publication_positions(repo, base):
@@ -366,6 +401,7 @@ def publication(workdir):
     for flag in ("-I", "-L"):
         publication_compiler_paths(repo, base, flag)
     publication_markdown_network_path(repo, base)
+    publication_markdown_reference_forms(repo, base)
     publication_positions(repo, base)
     publication_long_line(repo, base)
     bad = publication_files(repo, base)
