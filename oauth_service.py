@@ -28,12 +28,20 @@ from storage_models import (
     OAuthGrant,
     OAuthRefreshToken,
 )
-from token_scopes import LEGACY_FULL_ACCESS_SCOPE_SNAPSHOTS, SUPPORTED_TOKEN_SCOPES, normalize_token_scopes
+from token_scopes import (
+    LEGACY_FULL_ACCESS_SCOPE_SNAPSHOTS,
+    SUPPORTED_TOKEN_SCOPES,
+    TASK_SCOPES,
+    normalize_token_scopes,
+)
 from tool_access_registry import (
+    PRESET_DOCTOR,
     PRESET_FRONTDESK,
     PRESET_FULL_ACCESS,
     PRESET_READ_ONLY,
     PRESET_REPORT_AI,
+    PRESET_TASKS_READ,
+    PRESET_TASKS_MANAGE,
     TOKEN_PRESET_SCOPES,
     infer_token_preset,
 )
@@ -57,11 +65,17 @@ OAUTH_REFRESH_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30
 OAUTH_DCR_GRANT_TYPES = ("authorization_code", "refresh_token")
 OAUTH_DCR_RESPONSE_TYPES = ("code",)
 OAUTH_DCR_TOKEN_ENDPOINT_AUTH_METHOD = "none"
-CHATGPT_OAUTH_ACCESS_PRESETS = (
+_OAUTH_PRESETS_WITH_LEGACY_SCOPE_EXPANSION = (
     PRESET_REPORT_AI,
     PRESET_READ_ONLY,
     PRESET_FRONTDESK,
     PRESET_FULL_ACCESS,
+)
+CHATGPT_OAUTH_ACCESS_PRESETS = (
+    *_OAUTH_PRESETS_WITH_LEGACY_SCOPE_EXPANSION,
+    PRESET_DOCTOR,
+    PRESET_TASKS_READ,
+    PRESET_TASKS_MANAGE,
 )
 OAUTH_PRIVACY_MODE_DEPERSONALIZED = "depersonalized"
 OAUTH_PRIVACY_MODE_PERSONAL_DATA = "personal_data"
@@ -165,17 +179,18 @@ def get_effective_oauth_scope_for_preset(
     """Return the OAuth scope that should be effective for a stored grant.
 
     Older ChatGPT grants can have `access_preset=report_ai` while their access
-    and refresh tokens still store the pre-stage-202 intersection scope. The
-    owner consented to the preset, so runtime and refresh must honor the preset.
+    and refresh tokens still store the pre-stage-202 intersection scope. Keep
+    the existing preset expansion while requiring Task scopes in the stored
+    credential, where new consent records them explicitly.
     """
-    if access_preset not in CHATGPT_OAUTH_ACCESS_PRESETS:
-        return _oauth_scope_string(stored_scope.split())
-    return _oauth_scope_string(
-        [
-            *TOKEN_PRESET_SCOPES[access_preset],
-            *_protocol_scopes_from_oauth_scope(stored_scope),
-        ]
-    )
+    stored_scopes = stored_scope.split()
+    if access_preset not in _OAUTH_PRESETS_WITH_LEGACY_SCOPE_EXPANSION:
+        return _oauth_scope_string(stored_scopes)
+    effective_scopes = [
+        scope for scope in TOKEN_PRESET_SCOPES[access_preset]
+        if scope not in TASK_SCOPES or scope in stored_scopes
+    ]
+    return _oauth_scope_string([*effective_scopes, *_protocol_scopes_from_oauth_scope(stored_scope)])
 
 
 def get_effective_oauth_tool_scopes_for_preset(

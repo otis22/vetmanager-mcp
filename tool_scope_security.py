@@ -9,7 +9,8 @@ from fastmcp.server import dependencies as _fastmcp_dependencies
 from fastmcp.server.middleware import Middleware
 
 from exceptions import AuthError
-from runtime_auth import peek_runtime_scopes
+from runtime_auth import peek_runtime_tool_access
+from vetmanager_auth import VETMANAGER_AUTH_MODE_USER_TOKEN
 from tool_access_registry import (
     BASELINE_ALLOWED_TOOLS,
     TOOL_REQUIRED_SCOPES,
@@ -123,7 +124,7 @@ def _ensure_tool_scopes_allowed(tool_name: str, credentials) -> None:
 RUNTIME_LOGGER = logging.getLogger("vetmanager_mcp.runtime")
 
 
-def visible_tools_for_scopes(tools, token_scopes):
+def visible_tools_for_scopes(tools, token_scopes, *, auth_mode: str | None = None):
     """The subset of `tools` this token may actually call.
 
     Deliberately the same rule as `_ensure_tool_scopes_allowed`, expressed once:
@@ -139,6 +140,8 @@ def visible_tools_for_scopes(tools, token_scopes):
 
     visible = []
     for tool in tools:
+        if tool.name == "create_task" and auth_mode not in (None, VETMANAGER_AUTH_MODE_USER_TOKEN):
+            continue
         if tool.name in BASELINE_ALLOWED_TOOLS:
             visible.append(tool)
             continue
@@ -167,7 +170,7 @@ class ToolVisibilityMiddleware(Middleware):
             return tools
 
         try:
-            token_scopes = await peek_runtime_scopes()
+            access = await peek_runtime_tool_access()
         except AuthError:
             return tools
         except Exception:
@@ -178,6 +181,6 @@ class ToolVisibilityMiddleware(Middleware):
             )
             return tools
 
-        if token_scopes is None:
+        if access is None:
             return tools
-        return visible_tools_for_scopes(tools, token_scopes)
+        return visible_tools_for_scopes(tools, access.scopes, auth_mode=access.auth_mode)

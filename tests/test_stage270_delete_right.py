@@ -20,11 +20,11 @@ from tool_access_registry import (
 )
 from tool_scope_security import ScopeDeniedToolError, _ensure_tool_scopes_allowed
 from token_scopes import (
+    FULL_ACCESS_SCOPES,
     LEGACY_FULL_ACCESS_SCOPE_SNAPSHOTS,
     SCOPE_CLIENTS_WRITE,
     SCOPE_PETS_WRITE,
     SCOPE_RECORDS_DELETE,
-    SUPPORTED_TOKEN_SCOPES,
     deserialize_token_scopes,
     required_scope_for_request,
 )
@@ -107,5 +107,5 @@ def test_a_full_access_key_issued_before_this_stage_still_deletes(snapshot):
     """
     restored = deserialize_token_scopes(json.dumps(list(snapshot)))
 
-    assert restored == list(SUPPORTED_TOKEN_SCOPES)
+    assert restored == list(FULL_ACCESS_SCOPES)
     assert SCOPE_RECORDS_DELETE in restored

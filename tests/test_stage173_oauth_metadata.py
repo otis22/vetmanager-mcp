@@ -6,6 +6,7 @@ import asyncio
 import json
 import httpx
 import pytest
+import pytest_asyncio
 import base64
 import hashlib
 import re
@@ -37,16 +38,28 @@ from storage_models import (
     VetmanagerConnection,
 )
 from tests.runtime_factories import make_runtime_credentials
-from token_scopes import LEGACY_FULL_ACCESS_SCOPE_SNAPSHOTS, SUPPORTED_TOKEN_SCOPES
+from token_scopes import (
+    FRONTDESK_SCOPE_BUNDLE,
+    FULL_ACCESS_SCOPES,
+    LEGACY_FULL_ACCESS_SCOPE_SNAPSHOTS,
+    REPORT_AI_ANALYTICS_SCOPE_BUNDLE,
+    SCOPE_TASKS_READ,
+    SCOPE_TASKS_WRITE,
+    SUPPORTED_TOKEN_SCOPES,
+)
 from tool_access_registry import (
+    PRESET_DOCTOR,
     PRESET_FRONTDESK,
     PRESET_FULL_ACCESS,
     PRESET_READ_ONLY,
     PRESET_REPORT_AI,
+    PRESET_TASKS_MANAGE,
+    PRESET_TASKS_READ,
     TOKEN_PRESET_SCOPES,
 )
 from tool_oauth_security import OAuthChallengeMiddleware, _challenge_result
 from tool_scope_security import ScopeDeniedToolError
+from vetmanager_auth import VETMANAGER_AUTH_MODE_DOMAIN_API_KEY, VETMANAGER_AUTH_MODE_USER_TOKEN
 from web_auth import (
     SESSION_COOKIE_NAME,
     create_account_session_token,
@@ -119,7 +132,19 @@ async def _prepare_oauth_db(tmp_path, monkeypatch):
     return engine
 
 
-async def _register_account_with_connection(email: str = "oauth-owner@example.com") -> int:
+@pytest_asyncio.fixture
+async def oauth_db(tmp_path, monkeypatch):
+    engine = await _prepare_oauth_db(tmp_path, monkeypatch)
+    try:
+        yield
+    finally:
+        await storage.shutdown_storage()
+        await engine.dispose()
+
+
+async def _register_account_with_connection(
+    email: str = "oauth-owner@example.com", *, auth_mode: str = VETMANAGER_AUTH_MODE_DOMAIN_API_KEY
+) -> int:
     async with storage.get_session_factory()() as session:
         account = await register_account(
             session,
@@ -128,12 +153,13 @@ async def _register_account_with_connection(email: str = "oauth-owner@example.co
         )
         connection = VetmanagerConnection(
             account_id=account.id,
-            auth_mode="domain_api_key",
+            auth_mode=auth_mode,
             status="active",
             domain="clinic",
         )
+        credential_field = "user_token" if auth_mode == VETMANAGER_AUTH_MODE_USER_TOKEN else "api_key"
         connection.set_credentials(
-            {"domain": "clinic", "api_key": "secret-key"},
+            {"domain": "clinic", credential_field: "secret-key"},
             encryption_key=TEST_ENCRYPTION_KEY,
         )
         session.add(connection)
@@ -838,7 +864,7 @@ async def test_oauth_authorize_consent_creates_code_bound_to_connection(
     assert "report_ai.write" in consent_response.text
     assert "font-size: 0.72rem" in consent_response.text
     assert "Аналитик" in consent_response.text
-    assert "всё чтение + работа с отчётами" in consent_response.text
+    assert "чтение по сводке и работа с отчётами" in consent_response.text
     assert "Только чтение" in consent_response.text
     assert "можно смотреть данные, нельзя менять" in consent_response.text
     assert "Что означают уровни доступа" in consent_response.text
@@ -875,12 +901,26 @@ async def test_oauth_authorize_consent_creates_code_bound_to_connection(
 
 
 @pytest.mark.asyncio
-async def test_oauth_consent_narrows_full_request_to_read_only_preset(tmp_path, monkeypatch):
-    engine = await _prepare_oauth_db(tmp_path, monkeypatch)
+@pytest.mark.parametrize(
+    ("preset", "task_scopes"),
+    [
+        (PRESET_READ_ONLY, set()),
+        (PRESET_REPORT_AI, {SCOPE_TASKS_READ}),
+        (PRESET_FRONTDESK, {SCOPE_TASKS_READ}),
+        (PRESET_DOCTOR, {SCOPE_TASKS_READ}),
+        (PRESET_FULL_ACCESS, {SCOPE_TASKS_READ, SCOPE_TASKS_WRITE}),
+        (PRESET_TASKS_READ, {SCOPE_TASKS_READ}),
+        (PRESET_TASKS_MANAGE, {SCOPE_TASKS_READ, SCOPE_TASKS_WRITE}),
+    ],
+)
+async def test_oauth_consent_and_refresh_use_selected_preset(oauth_db, monkeypatch, preset, task_scopes):
     monkeypatch.setenv("SITE_BASE_URL", "https://test.example.com")
-    account_id = await _register_account_with_connection(email="oauth-readonly@example.com")
+    auth_mode = (
+        VETMANAGER_AUTH_MODE_USER_TOKEN if preset == PRESET_TASKS_MANAGE else VETMANAGER_AUTH_MODE_DOMAIN_API_KEY
+    )
+    account_id = await _register_account_with_connection(email="oauth-readonly@example.com", auth_mode=auth_mode)
     verifier = "Verifier-1234567890-abcdefghijklmnopqrstuvwxyz"
-    full_scope = " ".join(SUPPORTED_TOKEN_SCOPES)
+    full_scope = " ".join((*SUPPORTED_TOKEN_SCOPES, OAUTH_SCOPE_OFFLINE_ACCESS))
     app = mcp.http_app(path="/mcp", transport="streamable-http")
     transport = httpx.ASGITransport(app=app)
 
@@ -900,7 +940,8 @@ async def test_oauth_consent_narrows_full_request_to_read_only_preset(tmp_path, 
             client_id=client_id,
             scope=full_scope,
             code_challenge=_pkce_challenge(verifier),
-            access_preset=PRESET_READ_ONLY,
+            access_preset=preset,
+            confirm_full_access=preset == PRESET_FULL_ACCESS,
         )
         token_response = await client.post(
             "/oauth/token",
@@ -914,17 +955,46 @@ async def test_oauth_consent_narrows_full_request_to_read_only_preset(tmp_path, 
             },
         )
 
-    assert token_response.status_code == 200
-    assert token_response.json()["scope"] == " ".join(TOKEN_PRESET_SCOPES[PRESET_READ_ONLY])
+        assert token_response.status_code == 200
+        effective_scope = [*TOKEN_PRESET_SCOPES[preset], OAUTH_SCOPE_OFFLINE_ACCESS]
+        refreshed = await client.post(
+            "/oauth/token",
+            data={
+                "grant_type": "refresh_token",
+                "refresh_token": token_response.json()["refresh_token"],
+                "client_id": client_id,
+                "resource": "https://test.example.com/mcp",
+            },
+        )
+        assert refreshed.status_code == 200
+        assert refreshed.json()["scope"] == " ".join(effective_scope)
+
+    assert token_response.json()["scope"] == " ".join(effective_scope)
+    assert set(effective_scope) & {SCOPE_TASKS_READ, SCOPE_TASKS_WRITE} == task_scopes
+    if preset in (PRESET_TASKS_READ, PRESET_TASKS_MANAGE):
+        from fastmcp.exceptions import ToolError
+        from tests.test_stage271_tool_list_visibility import _list_through_middleware
+
+        for response in (token_response, refreshed):
+            headers = {"authorization": f"Bearer {response.json()['access_token']}"}
+            with monkeypatch.context() as scoped:
+                scoped.setattr(auth_request, "_get_request_headers", lambda: headers)
+                credentials = await resolve_runtime_credentials()
+                assert set(credentials.scopes) == task_scopes
+                if preset == PRESET_TASKS_READ:
+                    with pytest.raises(ToolError, match="tasks.write"):
+                        await mcp.call_tool(
+                            "create_task", {"pet_id": 1, "dt": "2028-02-29", "note": "Fixture", "user_id": 2}
+                        )
+                names = {tool.name for tool in await _list_through_middleware(scoped, http=True)}
+                assert {"get_tasks", "get_task_by_id"} <= names
+                assert ("create_task" in names) == (preset == PRESET_TASKS_MANAGE)
     async with storage.get_session_factory()() as session:
         grant = await session.scalar(select(OAuthGrant))
 
     assert grant is not None
-    assert grant.access_preset == PRESET_READ_ONLY
+    assert grant.access_preset == preset
     assert grant.is_depersonalized is True
-
-    await engine.dispose()
-    storage.reset_storage_state()
 
 
 @pytest.mark.asyncio
@@ -1076,7 +1146,7 @@ async def test_oauth_consent_defaults_omitted_scope_to_analytics_preset(tmp_path
 
     assert consent_preview.status_code == 200
     assert f'value="{PRESET_REPORT_AI}" selected' in consent_preview.text
-    assert "всё чтение + работа с отчётами" in consent_preview.text
+    assert "чтение по сводке и работа с отчётами" in consent_preview.text
     assert callback_response.status_code == 303
     assert token_response.status_code == 200
     assert token_response.json()["scope"] == " ".join(TOKEN_PRESET_SCOPES[PRESET_REPORT_AI])
@@ -1142,8 +1212,17 @@ async def test_oauth_analytics_default_grants_full_analytics_for_narrow_requeste
 
 
 @pytest.mark.asyncio
-async def test_legacy_preset_oauth_access_token_uses_effective_preset_scopes(tmp_path, monkeypatch):
-    engine = await _prepare_oauth_db(tmp_path, monkeypatch)
+@pytest.mark.parametrize(
+    ("preset", "expected_scopes"),
+    [
+        (PRESET_REPORT_AI, REPORT_AI_ANALYTICS_SCOPE_BUNDLE),
+        (PRESET_FRONTDESK, FRONTDESK_SCOPE_BUNDLE),
+        (PRESET_FULL_ACCESS, FULL_ACCESS_SCOPES),
+        (PRESET_DOCTOR, ("clients.read", "pets.read")),
+        (None, ("clients.read", "pets.read")),
+    ],
+)
+async def test_legacy_preset_oauth_access_token_uses_effective_preset_scopes(oauth_db, monkeypatch, preset, expected_scopes):
     monkeypatch.setenv("SITE_BASE_URL", "https://test.example.com")
     account_id = await _register_account_with_connection(email="legacy-narrow-access@example.com")
     raw_access_token = "vm_oat_legacy-narrow-access"
@@ -1167,7 +1246,7 @@ async def test_legacy_preset_oauth_access_token_uses_effective_preset_scopes(tmp
             vetmanager_connection_id=connection.id,
             client_id=oauth_client.client_id,
             scopes_json='["clients.read","pets.read"]',
-            access_preset=PRESET_REPORT_AI,
+            access_preset=preset,
             status="active",
         )
         session.add(grant)
@@ -1193,18 +1272,21 @@ async def test_legacy_preset_oauth_access_token_uses_effective_preset_scopes(tmp
         )
         credentials = await resolve_runtime_credentials()
 
-    assert set(TOKEN_PRESET_SCOPES[PRESET_REPORT_AI]).issubset(credentials.scopes)
-    assert "medical_cards.read" in credentials.scopes
-    assert "finance.read" in credentials.scopes
-    assert "report_ai.write" in credentials.scopes
-
-    await engine.dispose()
-    storage.reset_storage_state()
+    assert credentials.scopes == expected_scopes
 
 
 @pytest.mark.asyncio
-async def test_legacy_preset_oauth_refresh_upgrades_token_scope_to_effective_preset(tmp_path, monkeypatch):
-    engine = await _prepare_oauth_db(tmp_path, monkeypatch)
+@pytest.mark.parametrize(
+    ("preset", "expected_scopes"),
+    [
+        (PRESET_REPORT_AI, REPORT_AI_ANALYTICS_SCOPE_BUNDLE),
+        (PRESET_FRONTDESK, FRONTDESK_SCOPE_BUNDLE),
+        (PRESET_FULL_ACCESS, FULL_ACCESS_SCOPES),
+        (PRESET_DOCTOR, ("clients.read", "pets.read")),
+        (None, ("clients.read", "pets.read")),
+    ],
+)
+async def test_legacy_preset_oauth_refresh_preserves_effective_preset_scopes(oauth_db, monkeypatch, preset, expected_scopes):
     monkeypatch.setenv("SITE_BASE_URL", "https://test.example.com")
     account_id = await _register_account_with_connection(email="legacy-narrow-refresh@example.com")
     raw_refresh_token = "vm_ort_legacy-narrow-refresh"
@@ -1228,7 +1310,7 @@ async def test_legacy_preset_oauth_refresh_upgrades_token_scope_to_effective_pre
             vetmanager_connection_id=connection.id,
             client_id=oauth_client.client_id,
             scopes_json='["clients.read","pets.read"]',
-            access_preset=PRESET_REPORT_AI,
+            access_preset=preset,
             status="active",
         )
         session.add(grant)
@@ -1261,20 +1343,17 @@ async def test_legacy_preset_oauth_refresh_upgrades_token_scope_to_effective_pre
         )
 
     assert response.status_code == 200
-    assert response.json()["scope"] == " ".join([*TOKEN_PRESET_SCOPES[PRESET_REPORT_AI], OAUTH_SCOPE_OFFLINE_ACCESS])
+    assert response.json()["scope"] == " ".join([*expected_scopes, OAUTH_SCOPE_OFFLINE_ACCESS])
     async with storage.get_session_factory()() as session:
         stored_grant = await session.get(OAuthGrant, grant_id)
         refresh_tokens = (await session.execute(select(OAuthRefreshToken))).scalars().all()
 
     assert stored_grant is not None
-    assert json.loads(stored_grant.scopes_json) == list(TOKEN_PRESET_SCOPES[PRESET_REPORT_AI])
+    assert json.loads(stored_grant.scopes_json) == list(expected_scopes)
     assert {token.scope for token in refresh_tokens} == {
         "clients.read pets.read offline_access",
-        " ".join([*TOKEN_PRESET_SCOPES[PRESET_REPORT_AI], OAUTH_SCOPE_OFFLINE_ACCESS]),
+        " ".join([*expected_scopes, OAUTH_SCOPE_OFFLINE_ACCESS]),
     }
-
-    await engine.dispose()
-    storage.reset_storage_state()
 
 
 @pytest.mark.asyncio
@@ -1822,10 +1901,14 @@ async def test_oauth_token_rejects_exchange_when_client_disabled(tmp_path, monke
 
 
 @pytest.mark.asyncio
+@respx.mock
 async def test_oauth_refresh_rejects_legacy_full_access_grant_with_relink_message(tmp_path, monkeypatch):
+    from tests.test_stage271_tool_list_visibility import _list_through_middleware
+
     engine = await _prepare_oauth_db(tmp_path, monkeypatch)
     monkeypatch.setenv("SITE_BASE_URL", "https://test.example.com")
     account_id = await _register_account_with_connection(email="legacy-full-oauth@example.com")
+    raw_access_token = "vm_oat_legacy-full-access-token"
     raw_refresh_token = "vm_ort_legacy-refresh-token"
     legacy_full_scopes = LEGACY_FULL_ACCESS_SCOPE_SNAPSHOTS[0]
     full_scope = " ".join(legacy_full_scopes)
@@ -1855,6 +1938,17 @@ async def test_oauth_refresh_rejects_legacy_full_access_grant_with_relink_messag
         session.add(grant)
         await session.flush()
         session.add(
+            OAuthAccessToken(
+                grant_id=grant.id,
+                token_prefix=build_token_prefix(raw_access_token),
+                token_hash=hash_bearer_token(raw_access_token),
+                scope=full_scope,
+                resource="https://test.example.com/mcp",
+                status="active",
+                expires_at=datetime.now(timezone.utc) + timedelta(hours=1),
+            )
+        )
+        session.add(
             OAuthRefreshToken(
                 grant_id=grant.id,
                 token_prefix=build_token_prefix(raw_refresh_token),
@@ -1867,6 +1961,24 @@ async def test_oauth_refresh_rejects_legacy_full_access_grant_with_relink_messag
         )
         await session.commit()
         grant_id = grant.id
+
+    _mock_client_lookup_with_personal_fields()
+    monkeypatch.setattr(
+        auth_request, "_get_request_headers",
+        lambda: {"authorization": f"Bearer {raw_access_token}"},
+    )
+    credentials = await resolve_runtime_credentials()
+    assert set(credentials.scopes) == set(legacy_full_scopes)
+    with monkeypatch.context() as scoped:
+        names = {tool.name for tool in await _list_through_middleware(
+            scoped, http=True,
+        )}
+    assert "get_client_by_id" in names
+    assert names.isdisjoint({"get_tasks", "get_task_by_id", "create_task"})
+    with pytest.raises(ScopeDeniedToolError, match="tasks.read"):
+        await mcp.call_tool("get_tasks", {})
+    result = await mcp.call_tool("get_client_by_id", {"client_id": 42})
+    assert result.structured_content["data"]["id"] == 42
 
     app = mcp.http_app(path="/mcp", transport="streamable-http")
     transport = httpx.ASGITransport(app=app)
@@ -1887,19 +1999,23 @@ async def test_oauth_refresh_rejects_legacy_full_access_grant_with_relink_messag
     assert "Reconnect ChatGPT and choose an access level." in payload["error_description"]
     async with storage.get_session_factory()() as session:
         stored_grant = await session.get(OAuthGrant, grant_id)
+        access_tokens = (await session.execute(select(OAuthAccessToken))).scalars().all()
         refresh_tokens = (await session.execute(select(OAuthRefreshToken))).scalars().all()
 
     assert stored_grant.status == "revoked"
     assert stored_grant.revocation_reason == "legacy_full_access_relink_required"
-    assert {token.status for token in refresh_tokens} == {"revoked"}
+    assert [token.status for token in access_tokens] == ["revoked"]
+    assert [token.status for token in refresh_tokens] == ["revoked"]
+    with pytest.raises(AuthError) as rejected_access:
+        await resolve_runtime_credentials()
+    assert rejected_access.value.error_code == "invalid_token"
 
     await engine.dispose()
     storage.reset_storage_state()
 
 
 @pytest.mark.asyncio
-async def test_oauth_refresh_allows_new_confirmed_full_access_with_legacy_snapshot_scope(tmp_path, monkeypatch):
-    engine = await _prepare_oauth_db(tmp_path, monkeypatch)
+async def test_oauth_refresh_allows_new_confirmed_full_access_with_legacy_snapshot_scope(oauth_db, monkeypatch):
     monkeypatch.setenv("SITE_BASE_URL", "https://test.example.com")
     account_id = await _register_account_with_connection(email="new-full-legacy-snapshot@example.com")
     verifier = "Verifier-1234567890-abcdefghijklmnopqrstuvwxyz"
@@ -1949,15 +2065,14 @@ async def test_oauth_refresh_allows_new_confirmed_full_access_with_legacy_snapsh
 
     assert token_response.status_code == 200
     assert refresh_response.status_code == 200
+    assert {SCOPE_TASKS_READ, SCOPE_TASKS_WRITE} <= set(token_response.json()["scope"].split())
+    assert refresh_response.json()["scope"] == token_response.json()["scope"]
     async with storage.get_session_factory()() as session:
         grant = await session.scalar(select(OAuthGrant))
 
     assert grant is not None
     assert grant.access_preset == PRESET_FULL_ACCESS
     assert grant.status == "active"
-
-    await engine.dispose()
-    storage.reset_storage_state()
 
 
 @pytest.mark.asyncio

@@ -35,6 +35,8 @@ from token_scopes import (
     SCOPE_REFERENCE_READ,
     SCOPE_REPORT_AI_WRITE,
     SCOPE_SCHEDULE_WRITE,
+    SCOPE_TASKS_READ,
+    SCOPE_TASKS_WRITE,
     SCOPE_USERS_READ,
     SCOPE_USERS_WRITE,
 )
@@ -61,6 +63,11 @@ ACCESS_AREAS: tuple[AccessArea, ...] = (
     AccessArea("справочники", SCOPE_REFERENCE_READ, None),
     AccessArea("рассылки", SCOPE_MESSAGING_READ, SCOPE_MESSAGING_WRITE),
     AccessArea("отчёты", None, SCOPE_REPORT_AI_WRITE),
+    AccessArea("задачи", SCOPE_TASKS_READ),
+    AccessArea(
+        "создание задач (только при подключении по логину и паролю Vetmanager)",
+        write_scope=SCOPE_TASKS_WRITE,
+    ),
 )
 
 DELETABLE_RECORDS = "клиенты и питомцы"

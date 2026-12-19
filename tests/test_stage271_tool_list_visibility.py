@@ -119,15 +119,24 @@ def _install_http_request(monkeypatch, present: bool):
     monkeypatch.setattr(fastmcp_dependencies, "get_http_request", _get_http_request)
 
 
-async def _list_through_middleware(monkeypatch, *, http, peek):
+async def _list_through_middleware(monkeypatch, *, http, peek=None, available_tools=ALL_TOOLS):
     import tool_scope_security
+    from runtime_auth import RuntimeToolAccess
     from tool_scope_security import ToolVisibilityMiddleware
+    from vetmanager_auth import VETMANAGER_AUTH_MODE_USER_TOKEN
+
+    async def peek_access():
+        scopes = await peek()
+        if scopes is None:
+            return None
+        return RuntimeToolAccess(scopes, VETMANAGER_AUTH_MODE_USER_TOKEN)
 
     _install_http_request(monkeypatch, http)
-    monkeypatch.setattr(tool_scope_security, "peek_runtime_scopes", peek)
+    if peek is not None:
+        monkeypatch.setattr(tool_scope_security, "peek_runtime_tool_access", peek_access)
 
     async def call_next(_context):
-        return ALL_TOOLS
+        return available_tools
 
     return await ToolVisibilityMiddleware().on_list_tools(object(), call_next)
 

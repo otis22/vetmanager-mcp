@@ -261,7 +261,11 @@ def register_oauth_routes(
                 request_state=sign_oauth_authorize_request(request_data),
                 client_name=request_data["client_name"],
                 connections=[
-                    {"id": connection.id, "domain": connection.domain or "n/a"}
+                    {
+                        "id": connection.id,
+                        "domain": connection.domain or "n/a",
+                        "auth_mode": connection.auth_mode,
+                    }
                     for connection in connections
                 ],
                 selected_access_preset=default_oauth_consent_access_preset(),

@@ -23,6 +23,7 @@ from exceptions import (
 )
 from filters import FilterPropertyValidationError, SortPropertyValidationError
 from privacy_utils import redact_sensitive_output_fields, redact_tool_error
+from tools.task import register as register_task
 from runtime_auth import use_runtime_credentials
 from token_expiry_notice import set_notice_subject
 from service_metrics import (
@@ -307,3 +308,4 @@ def register_all(mcp: FastMCP) -> None:
     register_clinical(tool_mcp)
     register_operations(tool_mcp)
     register_schedule(tool_mcp)
+    register_task(tool_mcp)

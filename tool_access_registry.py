@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from token_scopes import (
+    FRONTDESK_SCOPE_BUNDLE,
+    REPORT_AI_ANALYTICS_SCOPE_BUNDLE,
     SCOPE_ADMISSIONS_READ,
     SCOPE_ADMISSIONS_WRITE,
     SCOPE_ANALYTICS_READ,
@@ -21,9 +23,12 @@ from token_scopes import (
     SCOPE_REFERENCE_READ,
     SCOPE_REPORT_AI_WRITE,
     SCOPE_SCHEDULE_WRITE,
+    SCOPE_TASKS_READ,
+    SCOPE_TASKS_WRITE,
     SCOPE_USERS_READ,
     SCOPE_USERS_WRITE,
     SUPPORTED_TOKEN_SCOPES,
+    TASK_SCOPES,
 )
 
 PRESET_FULL_ACCESS = "full_access"
@@ -33,6 +38,8 @@ PRESET_DOCTOR = "doctor"
 PRESET_FINANCE = "finance"
 PRESET_INVENTORY = "inventory"
 PRESET_REPORT_AI = "report_ai"
+PRESET_TASKS_READ = "tasks_read"
+PRESET_TASKS_MANAGE = "tasks_manage"
 TOKEN_PRESET_CHOICES = (
     PRESET_FULL_ACCESS,
     PRESET_READ_ONLY,
@@ -41,6 +48,8 @@ TOKEN_PRESET_CHOICES = (
     PRESET_FINANCE,
     PRESET_INVENTORY,
     PRESET_REPORT_AI,
+    PRESET_TASKS_READ,
+    PRESET_TASKS_MANAGE,
 )
 TOKEN_PRESET_LABELS: dict[str, str] = {
     PRESET_FULL_ACCESS: "Full access",
@@ -50,10 +59,14 @@ TOKEN_PRESET_LABELS: dict[str, str] = {
     PRESET_FINANCE: "Finance",
     PRESET_INVENTORY: "Inventory",
     PRESET_REPORT_AI: "Analytics",
+    PRESET_TASKS_READ: "Task read",
+    PRESET_TASKS_MANAGE: "Task manage",
 }
 
 TOKEN_PRESET_SCOPES: dict[str, tuple[str, ...]] = {
     PRESET_FULL_ACCESS: tuple(sorted(SUPPORTED_TOKEN_SCOPES)),
+    PRESET_TASKS_READ: (SCOPE_TASKS_READ,),
+    PRESET_TASKS_MANAGE: TASK_SCOPES,
     PRESET_READ_ONLY: tuple(
         sorted(
             (
@@ -69,24 +82,7 @@ TOKEN_PRESET_SCOPES: dict[str, tuple[str, ...]] = {
             )
         )
     ),
-    PRESET_FRONTDESK: tuple(
-        sorted(
-            (
-                SCOPE_ADMISSIONS_READ,
-                SCOPE_ADMISSIONS_WRITE,
-                SCOPE_ANALYTICS_READ,
-                SCOPE_CLIENTS_READ,
-                SCOPE_CLIENTS_WRITE,
-                SCOPE_FINANCE_READ,
-                SCOPE_MESSAGING_WRITE,
-                SCOPE_PETS_READ,
-                SCOPE_PETS_WRITE,
-                SCOPE_REFERENCE_READ,
-                SCOPE_SCHEDULE_WRITE,
-                SCOPE_USERS_READ,
-            )
-        )
-    ),
+    PRESET_FRONTDESK: tuple(sorted((*FRONTDESK_SCOPE_BUNDLE, SCOPE_TASKS_READ))),
     PRESET_DOCTOR: tuple(
         sorted(
             (
@@ -96,6 +92,7 @@ TOKEN_PRESET_SCOPES: dict[str, tuple[str, ...]] = {
                 SCOPE_MEDICAL_CARDS_WRITE,
                 SCOPE_PETS_READ,
                 SCOPE_REFERENCE_READ,
+                SCOPE_TASKS_READ,
                 SCOPE_USERS_READ,
             )
         )
@@ -119,22 +116,7 @@ TOKEN_PRESET_SCOPES: dict[str, tuple[str, ...]] = {
             )
         )
     ),
-    PRESET_REPORT_AI: tuple(
-        sorted(
-            (
-                SCOPE_ADMISSIONS_READ,
-                SCOPE_ANALYTICS_READ,
-                SCOPE_CLIENTS_READ,
-                SCOPE_FINANCE_READ,
-                SCOPE_INVENTORY_READ,
-                SCOPE_MEDICAL_CARDS_READ,
-                SCOPE_PETS_READ,
-                SCOPE_REFERENCE_READ,
-                SCOPE_REPORT_AI_WRITE,
-                SCOPE_USERS_READ,
-            )
-        )
-    ),
+    PRESET_REPORT_AI: tuple(sorted((*REPORT_AI_ANALYTICS_SCOPE_BUNDLE, SCOPE_TASKS_READ))),
 }
 
 TOOL_REQUIRED_SCOPES: dict[str, tuple[str, ...]] = {
@@ -146,6 +128,7 @@ TOOL_REQUIRED_SCOPES: dict[str, tuple[str, ...]] = {
     "create_medical_card": (SCOPE_MEDICAL_CARDS_WRITE,),
     "create_pet": (SCOPE_PETS_WRITE,),
     "create_supplier": (SCOPE_INVENTORY_WRITE,),
+    "create_task": (SCOPE_TASKS_WRITE,),
     "create_timesheet": (SCOPE_SCHEDULE_WRITE,),
     "delete_client": (SCOPE_RECORDS_DELETE,),
     "delete_timesheet": (SCOPE_SCHEDULE_WRITE,),
@@ -256,6 +239,8 @@ TOOL_REQUIRED_SCOPES: dict[str, tuple[str, ...]] = {
     "get_streets": (SCOPE_REFERENCE_READ,),
     "get_supplier_by_id": (SCOPE_INVENTORY_READ,),
     "get_suppliers": (SCOPE_INVENTORY_READ,),
+    "get_task_by_id": (SCOPE_TASKS_READ,),
+    "get_tasks": (SCOPE_TASKS_READ,),
     "get_timesheet_by_id": (SCOPE_ANALYTICS_READ,),
     "get_timesheet_types": (SCOPE_REFERENCE_READ,),
     "get_timesheets": (SCOPE_ANALYTICS_READ,),
@@ -378,9 +363,14 @@ def get_presets_granting_scope(scope: str) -> tuple[str, ...]:
 
 
 def infer_token_preset(scopes: tuple[str, ...] | list[str]) -> str | None:
-    """Infer preset from an exact scope bundle match."""
+    """Infer preset from an exact current or pre-Task scope bundle match."""
     normalized = tuple(sorted(scopes))
     for preset, preset_scopes in TOKEN_PRESET_SCOPES.items():
         if normalized == preset_scopes:
             return preset
+    if normalized and not set(normalized).intersection(TASK_SCOPES):
+        for preset, preset_scopes in TOKEN_PRESET_SCOPES.items():
+            previous_scopes = tuple(scope for scope in preset_scopes if scope not in TASK_SCOPES)
+            if normalized == previous_scopes:
+                return preset
     return None

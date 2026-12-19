@@ -26,22 +26,25 @@ _FIELD_EXAMPLES = {
 _FALLBACK = "Check report_problem inputSchema in tools/list and retry."
 
 
-class _FeedbackValidationLogFilter(logging.Filter):
-    """Remove argument values from FastMCP's report_problem validation warning."""
+_PRIVATE_VALIDATION_TOOLS = {"report_problem", "create_task", "get_tasks", "get_task_by_id"}
+
+
+class _PrivateValidationLogFilter(logging.Filter):
+    """Remove argument values from FastMCP warnings for tools with private inputs."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if (record.name == "fastmcp.server.server"
                 and record.msg == "Invalid arguments for tool %r: %s"
                 and isinstance(record.args, tuple) and record.args
-                and record.args[0] == "report_problem"):
+                and record.args[0] in _PRIVATE_VALIDATION_TOOLS):
             record.msg = "Invalid arguments for tool %r (input omitted)"
-            record.args = ("report_problem",)
+            record.args = (record.args[0],)
             record.exc_info = None
             record.exc_text = None
         return True
 
 
-_VALIDATION_LOG_FILTER = _FeedbackValidationLogFilter()
+_VALIDATION_LOG_FILTER = _PrivateValidationLogFilter()
 
 
 def _install_validation_log_filter() -> None:
@@ -55,7 +58,7 @@ def _validation_guidance(exc: FastMCPValidationError) -> str:
     if not isinstance(cause, PydanticValidationError):
         return _FALLBACK
     try:
-        errors = cause.errors(include_url=False)
+        errors = cause.errors(include_url=False, include_input=False)
     except Exception:
         return _FALLBACK
     if not errors:
@@ -78,12 +81,15 @@ class FeedbackValidationMiddleware(Middleware):
         _install_validation_log_filter()
 
     async def on_call_tool(self, context, call_next):
-        if context.message.name != "report_problem":
+        name = context.message.name
+        if name not in _PRIVATE_VALIDATION_TOOLS:
             return await call_next(context)
         try:
             return await call_next(context)
         except FastMCPValidationError as exc:
-            raise ToolInputError(_validation_guidance(exc)) from None
+            guidance = (_validation_guidance(exc) if name == "report_problem"
+                        else f"Check {name} inputSchema in tools/list and retry.")
+            raise ToolInputError(guidance) from None
 
 
 def register(mcp: FastMCP) -> None:

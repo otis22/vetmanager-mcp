@@ -118,7 +118,8 @@ def test_the_refusal_offers_the_smallest_key_first():
         sizes = _narrower_first(labels)
 
         assert sizes == sorted(sizes), (tool_name, labels)
-        assert labels[-1] == TOKEN_PRESET_LABELS[PRESET_FULL_ACCESS], (tool_name, labels)
+        if set(required) <= set(TOKEN_PRESET_SCOPES[PRESET_FULL_ACCESS]):
+            assert labels[-1] == TOKEN_PRESET_LABELS[PRESET_FULL_ACCESS], (tool_name, labels)
 
 
 def test_the_rest_path_refusal_orders_the_same_way():
@@ -219,3 +220,125 @@ def test_the_consent_screen_shows_the_same_three_lines():
 
     assert _rendered("Удаление", "нет") in html
     assert _rendered("Изменение", "отчёты") in html
+
+
+@pytest.mark.parametrize(
+    ("preset", "reads_tasks", "creates_tasks"),
+    [
+        ("full_access", True, True),
+        ("report_ai", True, False),
+        ("frontdesk", True, False),
+        ("doctor", True, False),
+        ("read_only", False, False),
+        ("finance", False, False),
+        ("inventory", False, False),
+        ("tasks_read", True, False),
+        ("tasks_manage", True, True),
+    ],
+)
+def test_stage530_task_access_summary(preset, reads_tasks, creates_tasks):
+    from web_html import render_access_summary
+
+    lines = _lines(preset)
+    summary = render_access_summary(preset)
+
+    assert ("задачи" in lines["Чтение"].split(", ")) is reads_tasks
+    task_creation = "создание задач (только при подключении по логину и паролю Vetmanager)"
+    assert (task_creation in lines["Изменение"].split(", ")) is creates_tasks
+    assert "задач" not in lines["Удаление"]
+    assert ("С API-ключом задачи доступны для просмотра." in summary) is creates_tasks
+    assert ("подтвердите её после предпросмотра" in summary) is creates_tasks
+    assert "Сервер проверяет одноразовый токен" not in summary
+
+
+def test_stage530_consent_includes_doctor_and_shows_new_task_scope():
+    from web_html import render_oauth_consent_page
+
+    html = render_oauth_consent_page(
+        client_name="Тестовый помощник",
+        request_state="state",
+        csrf_token="csrf",
+        connections=[{"id": 1, "domain": "clinic-a", "auth_mode": "domain_api_key"}],
+        selected_access_preset="doctor",
+        script_nonce="nonce",
+    )
+
+    assert '<option value="doctor" selected>Врач</option>' in html
+    assert '<div data-oauth-access-summary="doctor"' in html
+    assert "clinic-a — API-ключ Vetmanager" in html
+    assert "Права на задачи выдаются отдельным уровнем." not in html
+
+
+@pytest.mark.browser
+def test_stage530_switching_task_access_in_bearer_and_oauth_forms(page):
+    from storage_models import VetmanagerConnection
+    from web_html import render_oauth_consent_page
+
+    page.route("**/*", lambda route: route.abort())
+    connection = VetmanagerConnection(domain="synthetic-clinic", auth_mode="domain_api_key", status="active")
+    page.set_content(_account_html(active_connection=connection), wait_until="domcontentloaded")
+    manual = page.get_by_test_id("token-manual-form")
+    quick_issue = page.get_by_test_id("token-quick-issue")
+    quick_summary = quick_issue.get_by_test_id("token-quick-access-summary")
+    assert quick_summary.get_attribute("open") is None
+    assert "Доступно чтение задач." in quick_issue.inner_text()
+    quick_summary.locator("summary").click()
+    assert "задачи" in quick_summary.inner_text()
+    assert "Изменение: отчёты" in quick_summary.inner_text()
+    manual.locator("summary").click()
+
+    pages = (
+        (
+            "token",
+            "token-access-summary",
+            "[data-manual-report-privacy]",
+            "clinical_staff",
+        ),
+        (
+            "oauth",
+            "oauth-selected-access-summary",
+            "[data-oauth-report-privacy]",
+            "doctor",
+        ),
+    )
+    for form, summary_id, report_note, doctor in pages:
+        if form == "oauth":
+            page.set_content(
+                render_oauth_consent_page(
+                    csrf_token="fixture-csrf",
+                    request_state="fixture-state",
+                    client_name="Тестовый помощник",
+                    connections=[{"id": 1, "domain": connection.domain, "auth_mode": connection.auth_mode}],
+                    script_nonce="fixture-nonce",
+                ),
+                wait_until="domcontentloaded",
+            )
+            assert page.get_by_text("synthetic-clinic — API-ключ Vetmanager").is_visible()
+        selector = page.get_by_test_id(f"{form}-access-preset")
+        summary = page.get_by_test_id(summary_id)
+        confirmation = page.get_by_test_id(f"{form}-confirm-full-access")
+
+        selector.select_option("full_access")
+        assert "создание задач" in summary.inner_text()
+        assert "С API-ключом задачи доступны для просмотра." in summary.inner_text()
+        confirmation.check()
+
+        selector.select_option(doctor)
+        assert "задачи" in summary.inner_text()
+        assert "создание задач" not in summary.inner_text()
+        assert confirmation.is_hidden()
+
+        selector.select_option("tasks_read")
+        assert "Чтение: задачи" in summary.inner_text()
+        assert "Изменение: нет" in summary.inner_text()
+        assert page.locator(report_note).is_hidden()
+
+        selector.select_option("tasks_manage")
+        assert "Изменение: создание задач" in summary.inner_text()
+        assert "С API-ключом задачи доступны для просмотра." in summary.inner_text()
+        assert page.locator(report_note).is_hidden()
+        assert confirmation.is_hidden()
+
+        selector.select_option("full_access")
+        assert page.locator(report_note).is_visible()
+        assert not confirmation.is_checked()

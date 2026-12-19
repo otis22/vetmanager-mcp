@@ -684,6 +684,19 @@ COMMIT;
 }
 ```
 
+### Задачи по питомцу (Task)
+
+`get_tasks` возвращает список задач, `get_task_by_id` открывает одну задачу.
+Для чтения требуется `tasks.read`. Для создания через `create_task` нужны
+`tasks.write` и подключение по пользовательскому токену Ветменеджера.
+Сначала проверьте питомца, автора, сотрудника или должность, дату и текст.
+Подтвердите создание один раз. При потере ответа проверьте результат
+в Ветменеджере. Пустой список сам по себе не подтверждает, что запись не состоялась.
+
+Ранее выданные токены сохраняют исходные права. Для получения новых прав
+выпустите новый токен или заново согласуйте подключение OAuth.
+Права на запуск и чтение отчётов остаются прежними.
+
 ### Глобальные уведомления `messages/*`
 
 Добавлены операционные инструменты для внутренних уведомлений Vetmanager:
@@ -709,7 +722,7 @@ COMMIT;
 - После успешного `POST`/`PUT`/`DELETE` кеш для соответствующего тега `domain:entity` инвалидируется.
 - Ограничение подхода: кеш живёт только в памяти процесса и полностью сбрасывается при рестарте сервера.
 
-**137 инструментов** по 16 группам:
+**140 инструментов** по 17 группам:
 
 | Группа | Инструменты | Кол-во |
 |--------|-------------|--------|
@@ -726,6 +739,7 @@ COMMIT;
 | Reference | `get_breeds`, `get_breed_by_id`, `get_pet_types`, `get_pet_type_by_id`, `get_cities`, `get_city_by_id`, `get_city_types`, `get_streets`, `get_street_by_id`, `get_units`, `get_unit_by_id`, `get_roles`, `get_role_by_id`, `get_user_positions`, `get_user_position_by_id`, `get_combo_manual_names`, `get_combo_manual_name_by_id`, `get_combo_manual_items`, `get_combo_manual_item_by_id` | 19 |
 | Operations | `get_clinics`, `get_clinic_by_id`, `get_timesheets`, `get_timesheet_by_id`, `get_timesheet_types`, `create_timesheet`, `update_timesheet`, `delete_timesheet`, `get_properties`, `get_anonymous_clients`, `send_message_to_all`, `send_message_to_users`, `send_message_to_roles`, `get_message_reports` | 14 |
 | Schedule | `get_doctor_free_slots` | 1 |
+| Task | `create_task`, `get_tasks`, `get_task_by_id` | 3 |
 | Report AI | `get_report_ai_prompt_helper`, `create_report_ai_job`, `get_report_ai_job`, `confirm_report_ai_job_candidate`, `reject_report_ai_job_candidate`, `get_report_ai_job_data`, `start_report_export`, `get_report_export_download`, `get_report_ai_job_export`, `save_report_ai_job_as_report`, `rate_report_ai_job` | 11 |
 | Feedback | `report_problem`, `get_my_feedback` | 2 |
 | Доступ | `whoami` | 1 |

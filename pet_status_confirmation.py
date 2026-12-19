@@ -1,4 +1,4 @@
-"""Single-use, short-lived confirmations for a pet status preview."""
+"""Single-use, short-lived confirmations for bound previews."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -36,14 +37,14 @@ def _digest(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _context_digest(context: dict) -> str:
+def _context_digest(context: dict, purpose: str) -> str:
     credentials = get_current_runtime_credentials()
     if credentials is None or not credentials.vetmanager_auth.credential:
         raise ToolInputError("No active connection for pet status confirmation.")
     raw = json.dumps({"identity": _identity(), "context": context},
                      sort_keys=True, default=str, separators=(",", ":")).encode()
     key = hmac.new(credentials.vetmanager_auth.credential.encode(),
-                   b"pet-status-confirm-v1", hashlib.sha256).digest()
+                   f"{purpose}-confirm-v1".encode(), hashlib.sha256).digest()
     return hmac.new(key, raw, hashlib.sha256).hexdigest()
 
 
@@ -62,10 +63,10 @@ def _redis_client(url: str, pid: int):
                                socket_connect_timeout=1, socket_timeout=1)
 
 
-def issue(context: dict) -> str:
+def issue(context: dict, *, purpose: str = "pet-status") -> str:
     token = secrets.token_urlsafe(32)
-    key = "vm:pet-status-confirm:" + _digest(token)
-    value = _context_digest(context)
+    key = f"vm:{purpose}-confirm:" + _digest(token)
+    value = _context_digest(context, purpose)
     try:
         backend = _redis()
         if backend is not None:
@@ -87,11 +88,11 @@ def issue(context: dict) -> str:
     return token
 
 
-def consume(token: str, context: dict) -> None:
-    if not isinstance(token, str) or len(token) > 128 or len(token) < 32:
+def consume(token: str, context: dict, *, purpose: str = "pet-status") -> None:
+    if not isinstance(token, str) or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", token):
         raise ToolInputError("Invalid confirmation; preview again.")
-    key = "vm:pet-status-confirm:" + _digest(token)
-    expected = _context_digest(context)
+    key = f"vm:{purpose}-confirm:" + _digest(token)
+    expected = _context_digest(context, purpose)
     try:
         backend = _redis()
         if backend is not None:

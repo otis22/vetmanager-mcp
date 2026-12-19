@@ -15,6 +15,8 @@ from observability_logging import RUNTIME_LOGGER
 from privacy_utils import REGISTRATION_ADDRESS_PATH
 from storage_models import OAUTH_STATUS_ACTIVE, Account, VetmanagerConnection
 from access_summary import summarize_access
+from oauth_service import CHATGPT_OAUTH_ACCESS_PRESETS
+from token_scopes import SCOPE_TASKS_READ, SCOPE_TASKS_WRITE
 from tool_access_registry import (
     PRESET_DOCTOR,
     PRESET_FINANCE,
@@ -23,6 +25,8 @@ from tool_access_registry import (
     PRESET_INVENTORY,
     PRESET_READ_ONLY,
     PRESET_REPORT_AI,
+    PRESET_TASKS_READ,
+    PRESET_TASKS_MANAGE,
     TOKEN_PRESET_SCOPES,
     get_token_preset_label,
 )
@@ -44,6 +48,8 @@ TOKEN_PRESET_DISPLAY_LABELS: dict[str, str] = {
     PRESET_FINANCE: "Финансы",
     PRESET_INVENTORY: "Номенклатура и склад",
     PRESET_REPORT_AI: "Аналитика",
+    PRESET_TASKS_READ: "Чтение задач",
+    PRESET_TASKS_MANAGE: "Работа с задачами",
 }
 
 TOKEN_STATUS_DISPLAY: dict[str, str] = {
@@ -67,16 +73,18 @@ REPORT_PRIVACY_NOTE = (
 
 
 def render_access_summary(preset: str) -> str:
-    """Three muted lines describing a preset, in the page's existing type.
-
-    Stage 273: not a list of tools — Analytics reaches 97 of them. What an
-    owner checks before handing a key to an assistant is which parts of the
-    clinic it touches, and whether it can change or delete anything.
-    """
+    """Показать состав прав и условие создания задач."""
+    scopes = TOKEN_PRESET_SCOPES[preset]
     rows = "".join(
         f"<div><strong>{escape(name)}:</strong> {escape(value)}</div>"
-        for name, value in summarize_access(TOKEN_PRESET_SCOPES[preset])
+        for name, value in summarize_access(scopes)
     )
+    if SCOPE_TASKS_WRITE in scopes:
+        rows += (
+            '<div style="margin-top: 6px;">С API-ключом задачи доступны для просмотра. '
+            "Для создания задачи подключите Vetmanager по логину и паролю "
+            "и подтвердите её после предпросмотра.</div>"
+        )
     return rows
 
 
@@ -119,16 +127,12 @@ def _timestamp_html(iso_value: str | None, fallback_text: str) -> str:
 
 _DEFAULT_SITE_BASE_URL = "https://vetmanager-mcp.vromanichev.ru"
 _DOCTOR_PRESET_FORM_VALUE = "clinical_staff"
-_CHATGPT_OAUTH_ACCESS_PRESETS = (
-    PRESET_REPORT_AI,
-    PRESET_READ_ONLY,
-    PRESET_FRONTDESK,
-    PRESET_FULL_ACCESS,
-)
 _CHATGPT_OAUTH_PRESET_COPY = {
+    PRESET_TASKS_READ: ("Чтение задач", "список и карточки задач по питомцам"),
+    PRESET_TASKS_MANAGE: ("Работа с задачами", "просмотр и создание с предпросмотром"),
     PRESET_REPORT_AI: (
         "Аналитик",
-        "всё чтение + работа с отчётами",
+        "чтение по сводке и работа с отчётами",
     ),
     PRESET_READ_ONLY: (
         "Только чтение",
@@ -138,9 +142,13 @@ _CHATGPT_OAUTH_PRESET_COPY = {
         "Регистратура",
         "записи на приём, график работы сотрудников, клиенты, питомцы и сообщения",
     ),
+    PRESET_DOCTOR: (
+        "Врач",
+        "приёмы, медкарты, справочники и просмотр задач",
+    ),
     PRESET_FULL_ACCESS: (
         "Полный доступ",
-        "чтение и изменение всех доступных данных",
+        "чтение, изменение и удаление по сводке доступа",
     ),
 }
 
@@ -1132,11 +1140,11 @@ def render_oauth_consent_page(
             f'<option value="{escape(preset)}" {"selected" if selected_access_preset == preset else ""}>'
             f'{escape(_CHATGPT_OAUTH_PRESET_COPY[preset][0])}</option>'
         )
-        for preset in _CHATGPT_OAUTH_ACCESS_PRESETS
+        for preset in CHATGPT_OAUTH_ACCESS_PRESETS
     )
     effective_preview_rows = []
     granted_scope_rows = []
-    for preset in _CHATGPT_OAUTH_ACCESS_PRESETS:
+    for preset in CHATGPT_OAUTH_ACCESS_PRESETS:
         title, description = _CHATGPT_OAUTH_PRESET_COPY[preset]
         effective_preview_rows.append(
             "<li>"
@@ -1151,18 +1159,34 @@ def render_oauth_consent_page(
             "</li>"
         )
     effective_preview_html = "".join(effective_preview_rows)
+    selected_access_html = "".join(
+        f'<div data-oauth-access-summary="{escape(preset)}"'
+        f'{" hidden" if selected_access_preset != preset else ""}>{render_access_summary(preset)}</div>'
+        for preset in CHATGPT_OAUTH_ACCESS_PRESETS
+    )
     granted_scopes_html = "".join(granted_scope_rows)
     depersonalized_checked = "checked" if selected_privacy_mode != "personal_data" else ""
     personal_data_checked = "checked" if selected_privacy_mode == "personal_data" else ""
+    auth_labels = {
+        VETMANAGER_AUTH_MODE_DOMAIN_API_KEY: "API-ключ Vetmanager",
+        VETMANAGER_AUTH_MODE_USER_TOKEN: "Токен пользователя Vetmanager",
+    }
+    connection_labels = {
+        connection["id"]: " — ".join(filter(None, (
+            str(connection.get("domain", "n/a")),
+            auth_labels.get(connection.get("auth_mode")),
+        )))
+        for connection in connections
+    }
     if len(connections) == 1:
         connection = connections[0]
         connection_input = (
             f'<input type="hidden" name="connection_id" value="{escape(str(connection["id"]))}">'
-            f'<p>Клиника: <code>{escape(str(connection.get("domain", "n/a")))}</code></p>'
+            f'<p>Подключение: <code>{escape(connection_labels[connection["id"]])}</code></p>'
         )
     else:
         options = "".join(
-            f'<option value="{escape(str(connection["id"]))}">{escape(str(connection.get("domain", "n/a")))}</option>'
+            f'<option value="{escape(str(connection["id"]))}">{escape(connection_labels[connection["id"]])}</option>'
             for connection in connections
         )
         connection_input = f"""
@@ -1178,10 +1202,10 @@ def render_oauth_consent_page(
         <h1>{escape(consent_title)}</h1>
         <p><strong>{escape(client_display_name)}</strong> просит доступ к данным Vetmanager.</p>
         {error_html}
-        <section class="metric" data-testid="oauth-effective-scope-preview">
-          <span>Что означают уровни доступа</span>
+        <details class="metric" data-testid="oauth-effective-scope-preview">
+          <summary>Что означают уровни доступа</summary>
           <ul>{effective_preview_html}</ul>
-        </section>
+        </details>
         <details class="metric" data-testid="oauth-granted-scopes-technical" style="font-size: 0.72rem; color: var(--muted);">
           <summary>Технические scopes, которые выдаёт каждый уровень</summary>
           <ul>{granted_scopes_html}</ul>
@@ -1197,14 +1221,15 @@ def render_oauth_consent_page(
             <small style="color: var(--muted); font-size: 0.85rem;">{escape(client_display_name)} получит ровно права выбранного уровня. Полный доступ требует отдельного подтверждения.</small>
             <small style="display: block; color: var(--muted); font-size: 0.85rem;">То, что клиент запросил при подключении, на выданные права не влияет.</small>
           </label>
+          <div class="hint" data-testid="oauth-selected-access-summary">{selected_access_html}</div>
           <fieldset class="metric" style="border: 1px solid var(--line); margin: 16px 0;" data-testid="oauth-privacy-mode">
             <legend>Персональные данные</legend>
             <label style="display: flex; gap: 10px; align-items: start;">
               <input type="radio" name="privacy_mode" value="depersonalized" {depersonalized_checked} data-testid="oauth-privacy-depersonalized" style="width: auto; margin-top: 6px;">
               <span>
                 <strong style="display: block; color: var(--ink);">С очисткой персональных данных</strong>
-                <small style="color: var(--muted); font-size: 0.85rem;">Распознаваемые ФИО, телефоны, email и адреса скрываются в ответах помощника; отчёты могут содержать остаточные данные.</small>
-                <small style="display: block; color: var(--muted); font-size: 0.85rem; margin-top: 6px; white-space: pre-line;">{escape(REPORT_PRIVACY_NOTE)}</small>
+                <small style="color: var(--muted); font-size: 0.85rem;">Распознаваемые ФИО, телефоны, email и адреса скрываются в ответах помощника.<span data-oauth-report-warning style="display: {'none' if selected_access_preset in (PRESET_TASKS_READ, PRESET_TASKS_MANAGE) else 'inline'};"> В отчётах могут оставаться персональные данные.</span></small>
+                <small data-oauth-report-privacy style="display: {'none' if selected_access_preset in (PRESET_TASKS_READ, PRESET_TASKS_MANAGE) else 'block'}; color: var(--muted); font-size: 0.85rem; margin-top: 6px; white-space: pre-line;">{escape(REPORT_PRIVACY_NOTE)}</small>
               </span>
             </label>
             <label style="display: flex; gap: 10px; align-items: start;">
@@ -1229,9 +1254,17 @@ def render_oauth_consent_page(
             const preset = document.querySelector('[data-testid="oauth-access-preset"]');
             const confirmation = document.querySelector('[data-testid="oauth-confirm-full-access"]');
             const confirmationRow = document.getElementById('oauth-confirm-full-access-row');
+            const summaries = document.querySelectorAll('[data-oauth-access-summary]');
             const syncFullAccessConfirmation = () => {{
               const requiresConfirmation = preset.value === '{PRESET_FULL_ACCESS}';
               confirmationRow.hidden = !requiresConfirmation;
+              confirmationRow.style.display = requiresConfirmation ? 'flex' : 'none';
+              const taskPreset = preset.value === '{PRESET_TASKS_READ}' || preset.value === '{PRESET_TASKS_MANAGE}';
+              document.querySelector('[data-oauth-report-privacy]').style.display = taskPreset ? 'none' : 'block';
+              document.querySelector('[data-oauth-report-warning]').style.display = taskPreset ? 'none' : 'inline';
+              for (const summary of summaries) {{
+                summary.hidden = summary.dataset.oauthAccessSummary !== preset.value;
+              }}
               if (!requiresConfirmation) confirmation.checked = false;
             }};
             preset.addEventListener('change', syncFullAccessConfirmation);
@@ -1364,37 +1397,32 @@ def render_account_page(
         if token_success
         else ""
     )
+    manual_presets = (
+        PRESET_REPORT_AI,
+        PRESET_FULL_ACCESS,
+        PRESET_READ_ONLY,
+        PRESET_FRONTDESK,
+        PRESET_DOCTOR,
+        PRESET_FINANCE,
+        PRESET_INVENTORY,
+        PRESET_TASKS_READ,
+        PRESET_TASKS_MANAGE,
+    )
+    preset_forms = {
+        (_DOCTOR_PRESET_FORM_VALUE if preset == PRESET_DOCTOR else preset): preset
+        for preset in manual_presets
+    }
     preset_options = "".join(
-        (
-            f'<option value="{escape(form_value)}" '
-            f'{"selected" if token_access_preset == preset else ""}>'
-            f"{escape(label)}</option>"
-        )
-        for form_value, preset, label in (
-            (PRESET_REPORT_AI, PRESET_REPORT_AI, TOKEN_PRESET_DISPLAY_LABELS[PRESET_REPORT_AI]),
-            (PRESET_FULL_ACCESS, PRESET_FULL_ACCESS, TOKEN_PRESET_DISPLAY_LABELS[PRESET_FULL_ACCESS]),
-            (PRESET_READ_ONLY, PRESET_READ_ONLY, TOKEN_PRESET_DISPLAY_LABELS[PRESET_READ_ONLY]),
-            (PRESET_FRONTDESK, PRESET_FRONTDESK, TOKEN_PRESET_DISPLAY_LABELS[PRESET_FRONTDESK]),
-            (_DOCTOR_PRESET_FORM_VALUE, PRESET_DOCTOR, TOKEN_PRESET_DISPLAY_LABELS[PRESET_DOCTOR]),
-            (PRESET_FINANCE, PRESET_FINANCE, TOKEN_PRESET_DISPLAY_LABELS[PRESET_FINANCE]),
-            (PRESET_INVENTORY, PRESET_INVENTORY, TOKEN_PRESET_DISPLAY_LABELS[PRESET_INVENTORY]),
-        )
+        f'<option value="{escape(form_value)}" '
+        f'{"selected" if token_access_preset == preset else ""}>'
+        f"{escape(TOKEN_PRESET_DISPLAY_LABELS[preset])}</option>"
+        for form_value, preset in preset_forms.items()
     )
     access_summary_blocks = "".join(
-        (
-            f'<div data-access-summary="{escape(form_value)}"'
-            f'{"" if token_access_preset == preset else " hidden"}>'
-            f"{render_access_summary(preset)}</div>"
-        )
-        for form_value, preset, _label in (
-            (PRESET_REPORT_AI, PRESET_REPORT_AI, None),
-            (PRESET_FULL_ACCESS, PRESET_FULL_ACCESS, None),
-            (PRESET_READ_ONLY, PRESET_READ_ONLY, None),
-            (PRESET_FRONTDESK, PRESET_FRONTDESK, None),
-            (_DOCTOR_PRESET_FORM_VALUE, PRESET_DOCTOR, None),
-            (PRESET_FINANCE, PRESET_FINANCE, None),
-            (PRESET_INVENTORY, PRESET_INVENTORY, None),
-        )
+        f'<div data-access-summary="{escape(form_value)}"'
+        f'{"" if token_access_preset == preset else " hidden"}>'
+        f"{render_access_summary(preset)}</div>"
+        for form_value, preset in preset_forms.items()
     )
     issued_token_html = ""
     if issued_raw_token:
@@ -1777,10 +1805,15 @@ def render_account_page(
     )
     quick_issue_html = ""
     if activation_state == "needs_token":
+        tasks_hint = " Доступно чтение задач." if SCOPE_TASKS_READ in TOKEN_PRESET_SCOPES[PRESET_REPORT_AI] else ""
         quick_issue_html = f"""
           <div class="panel-card" id="token-quick" data-testid="token-quick-issue">
             <strong>Быстрый старт: токен с рекомендуемыми настройками</strong>
-            <p class="section-note">Доступ Analytics (отчёты с очисткой распознаваемых персональных данных), срок 30 дней, имя «{escape(QUICK_TOKEN_NAME)}».</p>
+            <p class="section-note">Срок 30 дней, имя «{escape(QUICK_TOKEN_NAME)}». Включены отчёты с очисткой распознаваемых персональных данных.{tasks_hint}</p>
+            <details class="hint" data-testid="token-quick-access-summary">
+              <summary>Права ключа «Аналитика»</summary>
+              {render_access_summary(PRESET_REPORT_AI)}
+            </details>
             <p class="section-note">В отчётах возможны остаточные персональные данные, например телефон в колонке количества. Полной гарантии скрытия нет.</p>
             <form method="post" action="/account/tokens" data-submit-lock="Выпускаем токен…" data-testid="token-quick-form">
               {hidden_csrf_input(csrf_token)}
@@ -2021,15 +2054,15 @@ def render_account_page(
             <input type="checkbox" name="is_depersonalized" value="1" {"checked" if token_is_depersonalized else ""} {token_disabled} data-testid="token-is-depersonalized" style="width: auto; margin-top: 6px;">
             <span>
               <strong style="display: block; color: var(--ink);">Деперсонализировать ответы</strong>
-              <small style="color: var(--muted); font-size: 0.85rem;">Распознаваемые ФИО, телефоны, email и адреса скрываются в ответах помощника; отчёты могут содержать остаточные данные.</small>
-              <small style="display: block; color: var(--muted); font-size: 0.85rem; margin-top: 6px; white-space: pre-line;">{escape(REPORT_PRIVACY_NOTE)}</small>
+              <small style="color: var(--muted); font-size: 0.85rem;">Распознаваемые ФИО, телефоны, email и адреса скрываются в ответах помощника.<span data-manual-report-warning style="display: {'none' if token_access_preset in (PRESET_TASKS_READ, PRESET_TASKS_MANAGE) else 'inline'};"> В отчётах могут оставаться персональные данные.</span></small>
+              <small data-manual-report-privacy style="display: {'none' if token_access_preset in (PRESET_TASKS_READ, PRESET_TASKS_MANAGE) else 'block'}; color: var(--muted); font-size: 0.85rem; margin-top: 6px; white-space: pre-line;">{escape(REPORT_PRIVACY_NOTE)}</small>
             </span>
           </label>
           <label>Ограничение по IP
             <input type="text" name="ip_mask" value="{escape(ip_mask)}" placeholder="45.67.89.123" {token_disabled} data-testid="token-ip-mask">
             <small style="color: var(--muted); font-size: 0.85rem;">Необязательно. Оставьте пустым для любого IP; 45.67.89.123 — точный IP, 85.90.100.* — подсеть.</small>
           </label>
-          <label style="display: flex; gap: 10px; align-items: start;">
+          <label id="token-confirm-full-access-row" style="display: {'flex' if token_access_preset == PRESET_FULL_ACCESS else 'none'}; gap: 10px; align-items: start;">
             <input type="checkbox" name="confirm_full_access" value="1" {token_disabled} data-testid="token-confirm-full-access" style="width: auto; margin-top: 6px;">
             <span>
               <strong style="display: block; color: var(--ink);">Подтвердить полный доступ</strong>
@@ -2142,7 +2175,15 @@ def render_account_page(
             const accessSelect = document.querySelector('[data-testid="token-access-preset"]');
             if (accessSelect) {{
               const summaries = Array.from(document.querySelectorAll('[data-access-summary]'));
+              const confirmationRow = document.getElementById('token-confirm-full-access-row');
+              const confirmation = document.querySelector('[data-testid="token-confirm-full-access"]');
               const syncAccessSummary = () => {{
+                const requiresConfirmation = accessSelect.value === '{PRESET_FULL_ACCESS}';
+                confirmationRow.style.display = requiresConfirmation ? 'flex' : 'none';
+                const taskPreset = accessSelect.value === '{PRESET_TASKS_READ}' || accessSelect.value === '{PRESET_TASKS_MANAGE}';
+                document.querySelector('[data-manual-report-privacy]').style.display = taskPreset ? 'none' : 'block';
+                document.querySelector('[data-manual-report-warning]').style.display = taskPreset ? 'none' : 'inline';
+                if (!requiresConfirmation) confirmation.checked = false;
                 for (const summary of summaries) {{
                   summary.hidden = summary.getAttribute('data-access-summary') !== accessSelect.value;
                 }}
