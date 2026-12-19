@@ -80,8 +80,8 @@
     "sha256": "20b4726374d1c05b19033f2297da9620e1cd085cb42a782ae24bacb7db5ef610"
   },
   "tests/test_e2e_mock_finance_warehouse.py": {
-    "count": 25,
-    "sha256": "96094c28b1e9cb45f215e7d1506e8465293312ac31d56e6762f1597990439f29"
+    "count": 41,
+    "sha256": "701261b74025497b101c013643390f08e3e8add5e8d30b573f4d1f019e77bf59"
   },
   "tests/test_ergonomic_filters.py": {
     "count": 49,
@@ -504,8 +504,8 @@
     "sha256": "863f1b37d43a448f26f0c0c03bb5ad768c7c06d25e06fd28e492428dd48cbeb6"
   },
   "tests/test_stage265_denial_reaches_the_agent.py": {
-    "count": 134,
-    "sha256": "6ad650514766a325a9b087d0cd3c404fd223b3d2fbf99632392fb2cf204ed9e4"
+    "count": 135,
+    "sha256": "5b5a281026d6b3492418b1cc70d9f13b55d30fa50b44bbe28f4d3c7ea51618f7"
   },
   "tests/test_stage265_error_text_matching.py": {
     "count": 19,
@@ -640,8 +640,8 @@
     "sha256": "62c6f69f1c6c5c36ec6659cab8edb39f926b812cf536528267d580a5888b264c"
   },
   "tests/test_stage293_timestamp_field_guard.py": {
-    "count": 30,
-    "sha256": "d4edf7b62e8f1ef2afa4c99c1cef61454e21515fb0bd17c4110ca0011a4935d1"
+    "count": 31,
+    "sha256": "ae75c907ed90357e946bfe74cb523c6057791479d71120d6685c9de24dc8c714"
   },
   "tests/test_stage293_whole_day_date_ranges.py": {
     "count": 8,
@@ -872,8 +872,8 @@
     "sha256": "0b888684a92100364d82b7e0785955740af5250f8523d4ffe2b9503da2fd99c8"
   },
   "tests/test_stage356_sale_param_status.py": {
-    "count": 8,
-    "sha256": "97b356615976e50b77d90fbe12d345742a235d47b5ef3cd311667317b104943c"
+    "count": 9,
+    "sha256": "d88378fcbc413da6901d1ffe151c7632f25b2d7eaedbd7d71e9c9da09888da57"
   },
   "tests/test_stage359_activation_journal_scan.py": {
     "count": 3,
@@ -1558,6 +1558,10 @@
   "tests/test_stage510_report_ai_needs_clarification.py": {
     "count": 50,
     "sha256": "120d0b6cd0a5df0739c0cb17d46ddb51ce30e8e94f1c2b2c00733abc7fed9236"
+  },
+  "tests/test_stage518_store_stock.py": {
+    "count": 30,
+    "sha256": "430f46b3ca30be62da86e9a788480140f97ace19bed089799e01e267b22d338e"
   },
   "tests/test_stage523_drcloudy_profile.py": {
     "count": 12,

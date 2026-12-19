@@ -159,6 +159,7 @@ async def crud_list(
     extra: dict[str, Any] | None = None,
     allowed_filter_properties: frozenset[str] | None = None,
     max_offset: int = 10_000,
+    fresh: bool = False,
 ) -> dict:
     """Build query params and GET a list endpoint."""
     if allowed_filter_properties is not None:
@@ -172,10 +173,15 @@ async def crud_list(
         extra=extra,
         max_offset=max_offset,
     )
+    async def request() -> dict:
+        if fresh:
+            return await VetmanagerClient().get(endpoint, params=params, fresh=True)
+        return await VetmanagerClient().get(endpoint, params=params)
+
     return await _instrumented_call(
         endpoint,
         "GET",
-        lambda: VetmanagerClient().get(endpoint, params=params),
+        request,
         operation="list",
     )
 
@@ -237,6 +243,7 @@ async def paginate_all(
     keyset_id: bool = False,
     require_complete_count: bool = False,
     on_initial_total_count: Callable[[int], None] | None = None,
+    fresh: bool = False,
 ) -> tuple[list[dict], int]:
     """Fetch all pages of a list endpoint.
 
@@ -256,6 +263,7 @@ async def paginate_all(
             to equal the initial count minus already scanned rows. Opt in for
             aggregates that must not present an unverifiable partial result.
         on_initial_total_count: Receive the verified count from the first page.
+        fresh: Bypass cached responses on every page.
 
     Returns:
         Tuple of (all_records, total_count).
@@ -276,6 +284,7 @@ async def paginate_all(
     normalized_filters = as_dict_list(filters) if filters else None
     if allowed_filter_properties is not None:
         validate_filter_properties(filters, allowed_filter_properties)
+    get_options = {"fresh": True} if fresh else {}
     last_id: int | None = None
     initial_total_count: int | None = None
 
@@ -297,7 +306,7 @@ async def paginate_all(
             extra=extra,
         )
 
-        resp = await vc.get(endpoint, params=params)
+        resp = await vc.get(endpoint, params=params, **get_options)
         calls += 1
         records, page_total_count = extract_list_page(
             resp, endpoint=endpoint, entity_key=entity_key,

@@ -209,3 +209,26 @@ def test_visual_evidence_shows_inventory_key_issuance():
     page = _pages()["inventory_issuance"]
     assert 'value="inventory" selected' in page
     assert "Номенклатура и склад" in page
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_inventory_preview_needs_no_finance_access():
+    _, put = mocks()
+    headers, runtime = patch_runtime_credentials(
+        "testclinic", "test-secret", scopes=TOKEN_PRESET_SCOPES["inventory"],
+    )
+    with headers, runtime:
+        status = await mcp.call_tool(
+            "set_good_sale_param_status",
+            {"sale_param_id": 38, "clinic_id": 1, "target_status": "disabled"},
+        )
+        price = await mcp.call_tool(
+            "update_good_sale_price",
+            {"sale_param_id": 38, "new_price": 2500},
+        )
+    assert status.structured_content["applied"] is False
+    assert price.structured_content["applied"] is False
+    assert not put.called
+    assert all(call.request.method == "GET" for call in respx.calls)
+    assert not any(call.request.url.path.endswith("/invoiceDocument") for call in respx.calls)
