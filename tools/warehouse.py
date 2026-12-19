@@ -9,10 +9,17 @@ import json
 import time
 
 from fastmcp import FastMCP
-from exceptions import ToolInputError, reportable_error
+from fastmcp.exceptions import ToolError
+from exceptions import ToolInputError, VetmanagerError, reportable_error
 from filters import JsonList, OptionalFilterList
 from filters import FILTER_FIELDS_BY_ENTITY, eq as _filter_eq, in_ as _filter_in
-from tools.crud_helpers import crud_list, crud_get_by_id, crud_create, crud_update
+from tools.store_stock import read_stock_by_store
+from tools.crud_helpers import (
+    crud_list, crud_get_by_id, crud_create, crud_update,
+    extract_list_page, normalize_record_id,
+)
+from tool_access_registry import get_presets_allowing_tool, get_presets_granting_scope
+from token_scopes import SCOPE_FINANCE_READ
 from validators import LimitParam
 from vetmanager_client import VetmanagerClient
 from runtime_auth import get_current_runtime_credentials
@@ -62,6 +69,54 @@ async def _get_stock_balance(good_id: int, clinic_id: int) -> dict:
 def _positive_id(value: int, name: str) -> None:
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise ToolInputError(f"{name} must be a positive integer.")
+
+
+async def _sale_param_usage(param_id: int) -> dict:
+    credentials = get_current_runtime_credentials()
+    if credentials is None or SCOPE_FINANCE_READ not in credentials.scopes:
+        lookup_presets = get_presets_allowing_tool("get_good_sale_param_by_id")
+        allowed_presets = [
+            preset for preset in get_presets_granting_scope(SCOPE_FINANCE_READ)
+            if preset in lookup_presets
+        ]
+        return {
+            "status": "unavailable",
+            "allowed_presets": allowed_presets,
+            "message": "Для проверки нужно чтение склада и финансов. Подходящие группы доступа — "
+                       + ", ".join(allowed_presets) + ".",
+        }
+
+    endpoint = "/rest/api/invoiceDocument"
+    unavailable = {
+        "status": "unavailable",
+        "message": "Ветменеджер не подтвердил результат проверки истории продаж.",
+    }
+    try:
+        response = await crud_list(
+            endpoint, limit=1, offset=0, filters=[_filter_eq("sale_param_id", param_id)], fresh=True,
+            allowed_filter_properties=FILTER_FIELDS_BY_ENTITY["invoiceDocument"],
+        )
+        lines, total = extract_list_page(response, endpoint=endpoint, entity_key="invoiceDocument")
+        if not lines and total == 0:
+            return {
+                "status": "not_found",
+                "message": "В доступной истории продаж использование не найдено. "
+                           "Этот результат не разрешает изменять единицу или коэффициент.",
+            }
+        if len(lines) != 1 or total is None or total < 1:
+            return unavailable
+        line = lines[0]
+        normalize_record_id(line.get("id"), label="invoiceDocument")
+        if normalize_record_id(line.get("sale_param_id"), label="invoiceDocument.sale_param_id") != param_id:
+            return unavailable
+    except (VetmanagerError, ToolError, ValueError):
+        return unavailable
+
+    return {
+        "status": "used",
+        "message": "Этот параметр найден в истории продаж. В интерфейсе Ветменеджера "
+                   "история использования блокирует изменение единицы продажи и коэффициента.",
+    }
 
 
 def _status_snapshot(row: dict) -> dict:
@@ -142,13 +197,36 @@ def register(mcp: FastMCP) -> None:
         )
 
     @mcp.tool
-    async def get_good_sale_param_by_id(param_id: int) -> dict:
-        """Get a good sale parameter record by its unique ID.
+    async def get_good_sale_param_by_id(param_id: int, check_usage: bool = False) -> dict:
+        """Get a good sale parameter record and optionally check its sales history.
 
         Args:
             param_id: Unique numeric ID of the sale parameter.
+            check_usage: Read whether the parameter occurs in an invoice line.
+                Requires finance.read in addition to the product lookup permission.
         """
-        return await crud_get_by_id("/rest/api/goodSaleParam", param_id)
+        if not check_usage:
+            return await crud_get_by_id("/rest/api/goodSaleParam", param_id)
+
+        _positive_id(param_id, "param_id")
+        try:
+            payload = await crud_get_by_id("/rest/api/goodSaleParam", param_id, fresh=True)
+            row = _price_row(payload)
+            valid_parameter = (
+                payload.get("success", True) is True
+                and normalize_record_id(row.get("id"), label="goodSaleParam") == param_id
+            )
+        except (VetmanagerError, ToolError, ValueError):
+            valid_parameter = False
+        if not valid_parameter:
+            return {
+                "success": False,
+                "sale_usage": {
+                    "status": "unavailable",
+                    "message": "Не удалось подтвердить карточку запрошенного параметра продажи.",
+                },
+            }
+        return {**payload, "sale_usage": await _sale_param_usage(param_id)}
 
     @mcp.tool
     async def get_party_accounts(
@@ -1089,6 +1167,27 @@ def register(mcp: FastMCP) -> None:
         _positive_id(good_id, "good_id")
         _positive_id(clinic_id, "clinic_id")
         return await _get_stock_balance(good_id, clinic_id)
+
+    @mcp.tool
+    async def get_good_stock_balance_by_store(good_id: int, clinic_id: int, store_id: int) -> dict:
+        """Get a tracked good's balance in one active sale or storage warehouse.
+
+        Uses fresh inventory pages and verifies the counts and store links.
+        Parties and quantities can change between requests. Read quantity_str
+        for the exact result rounded to three decimal places in unit_storage_id.
+
+        Domain synonyms: остаток по складу, остаток товара на конкретном складе,
+        остаток в единице хранения, warehouse stock balance.
+
+        Args:
+            good_id: Tracked good ID.
+            clinic_id: Branch that owns the warehouse.
+            store_id: ID of the intended active warehouse.
+        """
+        _positive_id(good_id, "good_id")
+        _positive_id(clinic_id, "clinic_id")
+        _positive_id(store_id, "store_id")
+        return await read_stock_by_store(good_id, clinic_id, store_id)
 
     @mcp.tool
     async def get_goods_stock_balances(good_ids: JsonList[int], clinic_id: int) -> dict:

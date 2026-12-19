@@ -358,3 +358,157 @@ async def test_get_good_stock_balance_zero_for_service():
     )
     qty = float(result["data"]["rest_good_in_warehouse"]["quantity"])
     assert qty == 0.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("case", "status"),
+    [
+        ("used", "used"),
+        ("empty", "not_found"),
+        ("wrong_parameter", "unavailable"),
+        ("wrong_record", "unavailable"),
+        ("missing_record", "unavailable"),
+        ("record_denied", "unavailable"),
+        ("invalid_success", "unavailable"),
+        ("legacy_singleton", "used"),
+        ("inconsistent_total", "unavailable"),
+        ("api_denied", "unavailable"),
+        ("scope_denied", "unavailable"),
+        ("ordinary_read", None),
+        ("ordinary_missing", None),
+    ],
+)
+@respx.mock
+async def test_sale_parameter_usage(case, status):
+    import json
+    from urllib.parse import parse_qs
+
+    from fastmcp.exceptions import ToolError
+    from server import mcp
+    from token_scopes import SCOPE_FINANCE_READ, SCOPE_INVENTORY_READ
+
+    billing_mock()
+    parameter = {"id": 39 if case == "wrong_record" else 38, "good_id": 34, "clinic_id": 1}
+    record_status = {
+        "missing_record": 404, "ordinary_missing": 404, "record_denied": 403,
+    }.get(case, 200)
+    record_body = {"data": {"goodSaleParam": parameter}}
+    if case != "legacy_singleton":
+        record_body["success"] = "false" if case == "invalid_success" else True
+    respx.get(f"{BASE}/rest/api/goodSaleParam/38").mock(
+        return_value=httpx.Response(record_status, json=record_body),
+    )
+    documents = [{
+        "id": 529,
+        "sale_param_id": "39" if case == "wrong_parameter" else "38",
+        "description": "private-invoice-line-sentinel",
+    }]
+    if case in {"empty", "inconsistent_total"}:
+        documents = []
+    total = 0 if case == "empty" else 24
+    invoice_route = respx.get(f"{BASE}/rest/api/invoiceDocument").mock(
+        return_value=httpx.Response(
+            403 if case == "api_denied" else 200,
+            json={"success": True, "data": {"totalCount": total, "invoiceDocument": documents}},
+        ),
+    )
+    scopes = (SCOPE_INVENTORY_READ,)
+    if case != "scope_denied":
+        scopes += (SCOPE_FINANCE_READ,)
+    headers_patch, runtime_patch = patch_runtime_credentials(DOMAIN, API_KEY, scopes=scopes)
+    arguments = {"param_id": 38}
+    if case not in {"ordinary_read", "ordinary_missing"}:
+        arguments["check_usage"] = True
+    with headers_patch, runtime_patch:
+        if case == "ordinary_missing":
+            with pytest.raises(ToolError, match="(?i)not found"):
+                await mcp.call_tool("get_good_sale_param_by_id", arguments)
+            assert not invoice_route.called
+            return
+        result = await mcp.call_tool("get_good_sale_param_by_id", arguments)
+    payload = result.structured_content
+    record_unavailable = case in {"wrong_record", "missing_record", "record_denied", "invalid_success"}
+    if record_unavailable:
+        assert "data" not in payload
+    else:
+        assert payload["data"]["goodSaleParam"] == parameter
+    assert "private-invoice-line-sentinel" not in str(payload)
+    if status is None:
+        assert "sale_usage" not in payload
+    else:
+        assert payload["sale_usage"]["status"] == status
+    if case == "scope_denied":
+        presets = payload["sale_usage"]["allowed_presets"]
+        assert presets == ["Read only", "Analytics", "Full access"]
+        indexes = [payload["sale_usage"]["message"].index(preset) for preset in presets]
+        assert indexes == sorted(indexes)
+    if record_unavailable or case in {"scope_denied", "ordinary_read"}:
+        assert not invoice_route.called
+    else:
+        query = parse_qs(invoice_route.calls.last.request.url.query.decode())
+        assert query["limit"] == ["1"]
+        assert json.loads(query["filter"][0]) == [
+            {"property": "sale_param_id", "operator": "=", "value": 38},
+        ]
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_sale_parameter_usage_rechecks_history_after_a_new_sale():
+    from server import mcp
+    from token_scopes import SCOPE_FINANCE_READ, SCOPE_INVENTORY_READ
+
+    billing_mock()
+    respx.get(f"{BASE}/rest/api/goodSaleParam/38").mock(return_value=httpx.Response(
+        200, json={"success": True, "data": {"goodSaleParam": {"id": 38}}},
+    ))
+    invoice_route = respx.get(f"{BASE}/rest/api/invoiceDocument").mock(side_effect=[
+        httpx.Response(200, json={
+            "success": True, "data": {"totalCount": 0, "invoiceDocument": []},
+        }),
+        httpx.Response(200, json={
+            "success": True, "data": {"totalCount": 1, "invoiceDocument": [{"id": 17, "sale_param_id": 38}]},
+        }),
+    ])
+    headers, runtime = patch_runtime_credentials(
+        DOMAIN, API_KEY, scopes=(SCOPE_INVENTORY_READ, SCOPE_FINANCE_READ),
+    )
+    args = {"param_id": 38, "check_usage": True}
+    with headers, runtime:
+        before = (await mcp.call_tool("get_good_sale_param_by_id", args)).structured_content
+        after = (await mcp.call_tool("get_good_sale_param_by_id", args)).structured_content
+    assert before["sale_usage"]["status"] == "not_found"
+    assert after["sale_usage"]["status"] == "used"
+    assert invoice_route.call_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lookup_status", [403, 404])
+@respx.mock
+async def test_sale_parameter_usage_verifies_a_cached_parameter_again(lookup_status):
+    from server import mcp
+    from token_scopes import SCOPE_FINANCE_READ, SCOPE_INVENTORY_READ
+
+    billing_mock()
+    parameter_route = respx.get(f"{BASE}/rest/api/goodSaleParam/38").mock(side_effect=[
+        httpx.Response(200, json={"success": True, "data": {"goodSaleParam": {"id": 38}}}),
+        httpx.Response(lookup_status, json={"success": False}),
+    ])
+    history_route = respx.get(f"{BASE}/rest/api/invoiceDocument").mock(
+        return_value=httpx.Response(200, json={
+            "success": True, "data": {"totalCount": 1, "invoiceDocument": [{"id": 17, "sale_param_id": 38}]},
+        }),
+    )
+    headers, runtime = patch_runtime_credentials(
+        DOMAIN, API_KEY, scopes=(SCOPE_INVENTORY_READ, SCOPE_FINANCE_READ),
+    )
+    with headers, runtime:
+        ordinary = (await mcp.call_tool("get_good_sale_param_by_id", {"param_id": 38})).structured_content
+        usage = (await mcp.call_tool(
+            "get_good_sale_param_by_id", {"param_id": 38, "check_usage": True},
+        )).structured_content
+    assert ordinary["data"]["goodSaleParam"]["id"] == 38
+    assert usage["sale_usage"]["status"] == "unavailable"
+    assert parameter_route.call_count == 2
+    assert not history_route.called

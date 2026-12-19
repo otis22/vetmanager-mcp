@@ -639,6 +639,14 @@ REPORT_AI_PRIVACY_GUIDANCE = (
 
 
 SPECIAL_TOOL_DESCRIPTIONS: dict[str, str] = {
+    "get_good_sale_param_by_id": (
+        "Fetch one pricing parameter record by param_id. Set check_usage=true to check "
+        "whether invoice lines reference that parameter with finance.read access. "
+        "The check returns an aggregate status and explanation. If no reference is "
+        "found in accessible history, the result gives no permission to change the "
+        "unit or coefficient. Domain synonyms: параметры продажи, цена товара, "
+        "цена услуги, прайс, ценообразование, наценка, good sale param."
+    ),
     "get_diagnoses": (
         "List diagnoses recorded in medical cards. Limit and offset are ignored "
         "by the upstream endpoint, which provides no totalCount; do not treat this as a "

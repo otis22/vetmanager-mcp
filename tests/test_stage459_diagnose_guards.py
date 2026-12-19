@@ -85,6 +85,7 @@ def test_seed_intents_use_unique_marker_and_preserve_it(monkeypatch):
     first = report_live._seed_matched_report(None, year=2003, request_id=1)[1]
     second = report_live._seed_matched_report(None, year=2003, request_id=1)[1]
     assert intents == [first, first, second, second]
+    assert "1 января 2003 года" in first
     assert data_calls == [100, 101]
     markers = [re.search(r"Метка проверки ([0-9a-f]{32}) не является фильтром данных", text)
                for text in (first, second)]

@@ -67,7 +67,7 @@ def _seed_matched_report(client, *, year: int, request_id: int) -> tuple[int, st
     """Persist a report so the same data request can match it on a new job."""
     marker = uuid4().hex
     exact_dedup_checked = False
-    candidate_years = list(range(1980, year)) + list(range(year, year + 20))
+    candidate_years = list(range(year, year + 20)) + list(range(1980, year))
     for candidate_year in candidate_years:
         intent = (
             f"Посчитай приёмы с 1 января {candidate_year} года по 31 декабря {candidate_year} года включительно. "
@@ -116,7 +116,7 @@ def _seed_matched_report(client, *, year: int, request_id: int) -> tuple[int, st
             f"candidate seed status={job['status']} job_id={seed_job_id}")
         break
     else:
-        pytest.fail(f"candidate seed exhausted years {candidate_years[0]}..{candidate_years[-1]}; "
+        pytest.fail(f"candidate seed exhausted years {min(candidate_years)}..{max(candidate_years)}; "
                     f"last status={job['status']} job_id={seed_job_id}")
     assert exact_dedup_checked, "no active seed for exact repeated intent dedup"
     seed_recognized = job.get("recognized")
@@ -218,7 +218,8 @@ def test_stage420_live_create_poll_save_data_rate(live_server_url):
         _register_live_account(web)
         token = _issue_live_token(web, depersonalized=False)
     with _mcp_client(live_server_url, token) as client:
-        intent = ("Количество приёмов по месяцам за последние три месяца, без персональных данных. "
+        intent = ("Количество приёмов по месяцам за три полных календарных месяца непосредственно перед текущим. "
+                  "Текущий месяц не включай. Без персональных данных. "
                   f"Метка проверки {uuid4().hex[:8]} не является фильтром данных.")
         code, response = _call(client, "create_report_ai_job", {
             "intent_text": intent, "wait_seconds": 30}, 2)
