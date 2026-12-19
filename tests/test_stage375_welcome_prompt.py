@@ -81,7 +81,8 @@ async def test_welcome_prompt_protocol_and_rendered_route():
         assert body.index("ask the person whether it matches") < body.index("3. Offer one useful")
         assert body.index("Ask explicit consent before calling create_report_ai_job") < body.index("4. For the same job_id")
         assert body.index("Ask explicit consent to save this specific report") < body.index("save_report_ai_job_as_report(job_id, title)")
-        assert body.index("save_report_ai_job_as_report(job_id, title)") < body.index("call get_report_ai_job_data(job_id)")
+        assert body.index("At ready_to_save call get_report_ai_job_data(job_id)") < body.index("save_report_ai_job_as_report(job_id, title)")
+        assert body.index("save_report_ai_job_as_report(job_id, title)") < body.rindex("call get_report_ai_job_data(job_id)")
         assert "they are live clinic data" not in body
         assert "guaranteed in 15 minutes" not in body
         assert "Automatically repeat the create POST" not in body

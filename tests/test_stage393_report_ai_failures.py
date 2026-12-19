@@ -118,7 +118,8 @@ async def test_read_500_registered_tool_gives_safe_retry_advice(monkeypatch):
             await mcp.call_tool("get_report_ai_job_data", {"job_id": 22})
     assert route.call_count == 1
     assert "safe_to_retry=true" in str(caught.value)
-    assert "save" in str(caught.value).lower()
+    assert "does not establish whether the report was saved" in str(caught.value)
+    assert "Do not save or recreate" in str(caught.value)
     assert "INTERNAL_ERROR" in str(caught.value)
     assert "SQLSTATE" not in str(caught.value)
     assert "SELECT secret" not in str(caught.value)

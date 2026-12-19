@@ -53,11 +53,27 @@ def test_real_junit_requires_two_clean_groups_and_mandatory_nodes(tmp_path, vari
             validate_real_junit_results(first, second, first_outcome, second_outcome)
 
 
+def _ready_report_job(job_id, **fields):
+    return {"id": job_id, "status": "ready_to_save", "next_action": {
+        "type": "read_preview", "required_args": ["job_id"],
+        "call": {"tool": "get_report_ai_job_data", "arguments": {"job_id": job_id}},
+    }, **fields}
+
+
+def _preview_response():
+    return 200, {"structuredContent": {"success": True, "data": {
+        "rows": [], "is_preview": True, "next_action": {"type": "review_preview"},
+    }}}
+
+
 def test_seed_intents_use_unique_marker_and_preserve_it(monkeypatch):
     intents = []
     data_calls = []
     next_id = iter(range(100, 104))
     current_id = None
+
+    saved_jobs = set()
+    previewed_jobs = set()
 
     def fake_call(_client, tool, args, _request_id):
         nonlocal current_id
@@ -71,13 +87,17 @@ def test_seed_intents_use_unique_marker_and_preserve_it(monkeypatch):
             return 200, {"structuredContent": {"data": {"job": {
                 "id": current_id, "status": "recognizing"}}}}
         if tool == "get_report_ai_job":
-            return 200, {"structuredContent": {"data": {"job": {
-                "id": current_id, "status": "ready_to_save"}}}}
+            return 200, {"structuredContent": {"data": {"job": _ready_report_job(current_id)}}}
         if tool == "get_report_ai_job_data":
+            if args["job_id"] not in saved_jobs:
+                previewed_jobs.add(args["job_id"])
+                return _preview_response()
             data_calls.append(args["job_id"])
             return 200, {"structuredContent": {"data": {"rows": [],
                 "next_action": {"call": {"tool": "rate_report_ai_job"}}}}}
         assert tool == "save_report_ai_job_as_report"
+        assert args["job_id"] in previewed_jobs
+        saved_jobs.add(args["job_id"])
         return 200, {"structuredContent": {"data": {
             "report_id": 5, "next_action": {"call": {"tool": "get_report_ai_job_data"}}}}}
 
@@ -117,6 +137,9 @@ def test_stage420_exact_repeat_requires_same_job_and_dedup_flag(monkeypatch, bad
 def test_stage420_terminal_seed_is_not_used_for_active_job_dedup(monkeypatch):
     intents = []
 
+    saved_jobs = set()
+    previewed_jobs = set()
+
     def fake_call(_client, tool, args, _request_id):
         if tool == "create_report_ai_job":
             intents.append(args["intent_text"])
@@ -127,12 +150,16 @@ def test_stage420_terminal_seed_is_not_used_for_active_job_dedup(monkeypatch):
                 "is_deduplicated": len(intents) == 3,
                 "job": {"id": 41, "status": "recognizing"}}}}
         if tool == "get_report_ai_job":
-            return 200, {"structuredContent": {"data": {"job": {
-                "id": 41, "status": "ready_to_save"}}}}
+            return 200, {"structuredContent": {"data": {"job": _ready_report_job(41)}}}
         if tool == "get_report_ai_job_data":
+            if args["job_id"] not in saved_jobs:
+                previewed_jobs.add(args["job_id"])
+                return _preview_response()
             return 200, {"structuredContent": {"data": {"rows": [],
                 "next_action": {"call": {"tool": "rate_report_ai_job"}}}}}
         assert tool == "save_report_ai_job_as_report"
+        assert args["job_id"] in previewed_jobs
+        saved_jobs.add(args["job_id"])
         return 200, {"structuredContent": {"data": {
             "report_id": 5, "next_action": {"call": {"tool": "get_report_ai_job_data"}}}}}
 
@@ -145,6 +172,9 @@ def test_stage420_terminal_seed_is_not_used_for_active_job_dedup(monkeypatch):
 def test_stage420_exact_repeat_is_checked_once_across_seed_years(monkeypatch):
     intents = []
     current_id = 0
+
+    saved_jobs = set()
+    previewed_jobs = set()
 
     def fake_call(_client, tool, args, _request_id):
         nonlocal current_id
@@ -163,12 +193,18 @@ def test_stage420_exact_repeat_is_checked_once_across_seed_years(monkeypatch):
                 "id": current_id, "status": "recognizing"}}}}
         if tool == "get_report_ai_job":
             status = "existing_report_matched" if current_id == 41 else "ready_to_save"
-            return 200, {"structuredContent": {"data": {"job": {
-                "id": current_id, "status": status}}}}
+            job = (_ready_report_job(current_id) if status == "ready_to_save"
+                   else {"id": current_id, "status": status})
+            return 200, {"structuredContent": {"data": {"job": job}}}
         if tool == "save_report_ai_job_as_report":
+            assert args["job_id"] in previewed_jobs
+            saved_jobs.add(args["job_id"])
             return 200, {"structuredContent": {"data": {
                 "report_id": 5, "next_action": {"call": {"tool": "get_report_ai_job_data"}}}}}
         assert tool == "get_report_ai_job_data"
+        if args["job_id"] not in saved_jobs:
+            previewed_jobs.add(args["job_id"])
+            return _preview_response()
         return 200, {"structuredContent": {"data": {"rows": [],
             "next_action": {"call": {"tool": "rate_report_ai_job"}}}}}
 
@@ -187,15 +223,15 @@ def test_stage420_distinct_recognition_from_saved_evidence_is_not_false_dedup_fa
 
     def fake_call(_client, tool, _args, _request_id):
         calls.append(tool)
-        return 200, {"structuredContent": {"data": {"job": {
-            "id": 2, "status": "ready_to_save", "recognized": repeat,
-            "next_action": {"call": {"tool": "save_report_ai_job_as_report"}},
-        }}}}
+        if tool == "get_report_ai_job_data":
+            return _preview_response()
+        assert tool == "create_report_ai_job"
+        return 200, {"structuredContent": {"data": {"job": _ready_report_job(2, recognized=repeat)}}}
 
     monkeypatch.setattr(report_live, "_call", fake_call)
     report_live._check_repeated_intent_dedup(None, seed_report_id=1,
         seed_intent="request.", request_id=1, label="EVIDENCE", seed_recognized=seed)
-    assert calls == ["create_report_ai_job"]
+    assert calls == ["create_report_ai_job", "get_report_ai_job_data"]
 
 
 @pytest.mark.parametrize("different_shape", [True, False])

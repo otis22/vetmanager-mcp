@@ -51,7 +51,7 @@ def _numeric_title(name: str) -> bool:
     return lowered in _NUMERIC_NAMES or bool(set(re.findall(r"[^\W_]+", lowered)) & _NUMERIC_WORDS)
 
 
-def _numeric_columns(columns: Any) -> set[str]:
+def _numeric_columns(columns: Any, inferred_titles: frozenset[str] = frozenset()) -> set[str]:
     if not isinstance(columns, list):
         return set()
     decisions: dict[str, list[bool]] = {}
@@ -62,16 +62,18 @@ def _numeric_columns(columns: Any) -> set[str]:
         normalized_kind = kind.strip().casefold() if kind is not None else None
         eligible = not _protected_name(name) and normalized_kind not in _TEXT_TYPES and (
             normalized_kind in _NUMERIC_TYPES or (
-            normalized_kind is None and _numeric_title(name)
+            normalized_kind is None and (_numeric_title(name) or name.strip().casefold() in inferred_titles)
             )
         )
         decisions.setdefault(name, []).append(eligible)
     return {name for name, flags in decisions.items() if all(flags)}
 
 
-def report_numeric_columns(columns: Any) -> set[str]:
+def report_numeric_columns(
+    columns: Any, *, inferred_titles: frozenset[str] = frozenset(),
+) -> set[str]:
     """Numeric report headings eligible for conservative cell preservation."""
-    return _numeric_columns(columns)
+    return _numeric_columns(columns, inferred_titles)
 
 
 def report_money_columns(columns: Any) -> set[str]:

@@ -60,7 +60,7 @@ async def test_valid_empty_matched_report_keeps_empty_result(link):
     billing_mock()
     route = respx.get(f"{BASE}/rest/api/report-ai-job/484/data").mock(
         return_value=httpx.Response(200, json={"success": True, "data": {
-            "columns": [], "rows": [], "total": 0, "limited": False,
+            "columns": [], "rows": [], "total": 0, "limited": False, "is_preview": False,
             "csv_export_url": link,
         }})
     )
@@ -89,7 +89,7 @@ async def test_non_object_report_data_fails_closed():
 async def test_readable_rows_survive_nonfinite_total():
     billing_mock()
     respx.get(f"{BASE}/rest/api/report-ai-job/484/data").mock(
-        return_value=httpx.Response(200, content=b'{"success":true,"data":{"rows":[],"total":Infinity}}',
+        return_value=httpx.Response(200, content=b'{"success":true,"data":{"rows":[],"total":Infinity,"is_preview":false}}',
                                     headers={"content-type": "application/json"})
     )
     headers, runtime = bearer_runtime_patch()

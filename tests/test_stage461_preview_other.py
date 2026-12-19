@@ -52,7 +52,9 @@ def test_other_classifier_requires_exact_structured_fields(overrides):
 
 
 def test_existing_workaround_is_preserved():
-    previous = {"code": "existing", "safe_to_retry": False}
+    from tools.report_ai import _report_ai_combination_sql_workaround
+
+    previous = _report_ai_combination_sql_workaround()
     job = _annotate_report_ai_workarounds(
         {"data": {"job": _job(workaround=previous)}}
     )["data"]["job"]
@@ -135,3 +137,176 @@ async def test_public_invoice_tool_accepts_keyset_filter_and_preserves_total_cou
         if index:
             assert any(item == {"property": "id", "operator": ">", "value": 100}
                        for item in filters)
+
+
+@pytest.mark.parametrize(("subtype", "hint"), [
+    ("UNKNOWN_COLUMN", "column"),
+    ("UNKNOWN_TABLE", "source"),
+    ("SYNTAX", "grouping"),
+    ("ACCESS_DENIED", "current connection"),
+])
+def test_exact_structured_subtype_replaces_conflicting_advice(subtype, hint):
+    raw = "SQLSTATE syntax error good_tag SELECT private-fixture"
+    job = _annotate_report_ai_workarounds({"success": True, "data": {"job": _job(
+        subtype=subtype, message=raw, workaround={"code": "old", "steps": [raw]},
+    )}})["data"]["job"]
+    advice = job["mcp_workaround"]
+    assert advice["code"] == "report_ai_upstream_preview_" + subtype.lower()
+    assert advice["safe_to_retry"] is False
+    assert hint in str(advice)
+    assert raw not in str(job) and "private-fixture" not in str(job)
+    assert "retry" in str(advice["do_not_do"]).lower()
+    if subtype == "ACCESS_DENIED":
+        assert job["next_action"]["type"] == "stop_access_denied"
+        assert "call" not in job["next_action"]
+
+
+@pytest.mark.parametrize(("status", "code"), [
+    ("ready_to_save", "PREVIEW_FAILED"), ("saved", "PREVIEW_FAILED"),
+    ("failed", "FORBIDDEN"), ("failed", "OTHER"),
+])
+def test_new_subtypes_require_failed_preview(status, code):
+    job = _annotate_report_ai_workarounds({"data": {"job": _job(
+        subtype="ACCESS_DENIED", status=status, code=code,
+    )}})["data"]["job"]
+    assert "mcp_workaround" not in job
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_write", [False, True])
+@respx.mock
+async def test_public_structured_access_denied_stops_with_both_access_levels(monkeypatch, with_write):
+    from unittest.mock import AsyncMock
+
+    from token_scopes import SCOPE_REPORT_AI_WRITE
+    import tools.report_ai as report_ai
+
+    reminder = AsyncMock(return_value=None)
+    monkeypatch.setattr(report_ai, "_attach_rating_reminder", reminder)
+    billing_mock()
+    raw = "curl error: 28 SQLSTATE syntax error good_tag SELECT private-fixture"
+    route = respx.get(f"{BASE}/rest/api/report-ai-job/12").mock(
+        return_value=httpx.Response(200, json={"success": True, "data": {"job": _job(
+            subtype="ACCESS_DENIED", message=raw, workaround={"code": "old", "steps": [raw]},
+        )}}),
+    )
+    scopes = (SCOPE_ANALYTICS_READ, SCOPE_REPORT_AI_WRITE) if with_write else (SCOPE_ANALYTICS_READ,)
+    headers, runtime = bearer_runtime_patch(scopes=scopes)
+    with headers, runtime:
+        result = await mcp.call_tool("get_report_ai_job", {"job_id": 12})
+    job = result.structured_content["data"]["job"]
+    assert job["mcp_workaround"]["code"] == "report_ai_upstream_preview_access_denied"
+    assert job["next_action"]["type"] == "stop_access_denied"
+    assert "call" not in job["next_action"] and "required_scope" not in job["next_action"]
+    assert "Do not rate the job" in job["next_action"]["guidance"]
+    assert "mcp_rating_guidance" not in job and "mcp_rating_reminder" not in job
+    assert "private-fixture" not in str(result.structured_content)
+    assert route.call_count == 1
+    assert {call.request.method for call in respx.calls} == {"GET"}
+    reminder.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_public_unknown_subtype_discards_raw_fields_and_keeps_legacy_advice():
+    billing_mock()
+    raw = "SQLSTATE syntax error good_tag SELECT private-fixture"
+    route = respx.get(f"{BASE}/rest/api/report-ai-job/12").mock(
+        return_value=httpx.Response(200, json={"success": True, "data": {"job": _job(
+            subtype="SELECT private-subtype", message=raw,
+            workaround={"code": "unsafe", "steps": ["SELECT private-guidance"]},
+        )}}),
+    )
+    headers, runtime = bearer_runtime_patch(scopes=(SCOPE_ANALYTICS_READ,))
+    with headers, runtime:
+        result = await mcp.call_tool("get_report_ai_job", {"job_id": 12})
+    job = result.structured_content["data"]["job"]
+    assert job["mcp_workaround"]["code"] == "report_ai_combination_sql_preview_failed"
+    assert "error_subtype" not in job
+    for secret in ("private-fixture", "private-subtype", "private-guidance", "SQLSTATE"):
+        assert secret not in str(result.structured_content)
+    assert route.call_count == 1
+    assert {call.request.method for call in respx.calls} == {"GET"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("message", "code"), [
+    ("opaque upstream detail", "report_ai_upstream_preview_other"),
+    ("SQLSTATE syntax error good_tag SELECT confidential", "report_ai_combination_sql_preview_failed"),
+])
+@respx.mock
+async def test_public_other_replaces_untrusted_workaround(message, code):
+    billing_mock()
+    raw = {"code": "report_ai_upstream_preview_other", "safe_to_retry": False,
+           "steps": ["SELECT private-guidance"]}
+    route = respx.get(f"{BASE}/rest/api/report-ai-job/12").mock(
+        return_value=httpx.Response(200, json={"success": True, "data": {"job": _job(
+            subtype="OTHER", message=message, workaround=raw,
+        )}}),
+    )
+    headers, runtime = bearer_runtime_patch(scopes=(SCOPE_ANALYTICS_READ,))
+    with headers, runtime:
+        result = await mcp.call_tool("get_report_ai_job", {"job_id": 12})
+    job = result.structured_content["data"]["job"]
+    assert job["mcp_workaround"]["code"] == code
+    assert job["mcp_workaround"]["safe_to_retry"] is False
+    assert "private-guidance" not in str(result.structured_content)
+    assert "SQLSTATE" not in str(result.structured_content)
+    assert route.call_count == 1
+    assert {call.request.method for call in respx.calls} == {"GET"}
+
+
+def test_stale_preview_subtype_on_saved_job_cannot_repeat_raw_workaround():
+    job = _job(subtype="UNKNOWN_TABLE", status="saved",
+               workaround={"steps": ["SELECT private-fixture"]})
+    _annotate_report_ai_workarounds({"data": {"job": job}})
+    assert "mcp_workaround" not in job
+
+
+def test_access_denied_stops_even_when_job_id_is_invalid():
+    from tools.report_ai import _annotate_report_ai_next_action
+
+    job = _job(subtype="ACCESS_DENIED")
+    job["id"] = None
+    job["next_action"] = {"type": "unsafe_legacy_action"}
+    _annotate_report_ai_next_action(job)
+    assert job["next_action"]["type"] == "stop_access_denied"
+    assert "call" not in job["next_action"]
+
+
+def test_combination_marker_keeps_existing_safe_legacy_advice_without_subtype():
+    from tools.report_ai import _report_ai_goods_good_id_workaround
+
+    advice = _report_ai_goods_good_id_workaround()
+    job = _job(subtype=None, message="SQLSTATE syntax error good_tag SELECT confidential",
+               workaround=advice)
+    _annotate_report_ai_workarounds({"data": {"job": job}})
+    assert job["mcp_workaround"] == advice
+
+
+@pytest.mark.parametrize("subtype", [None, "OTHER"])
+def test_non_failed_job_discards_stale_preview_workaround(subtype):
+    from tools.report_ai import _report_ai_upstream_preview_other_workaround
+
+    advice = (_report_ai_upstream_preview_other_workaround() if subtype is not None
+              else {"steps": ["SELECT private-fixture"]})
+    job = _job(subtype=subtype, status="saved", workaround=advice)
+    _annotate_report_ai_workarounds({"data": {"job": job}})
+    assert "mcp_workaround" not in job
+
+
+def test_other_failed_code_regenerates_guidance_without_raw_workaround():
+    job = _job(subtype=None, code="NEEDS_CLARIFICATION",
+               workaround={"steps": ["SELECT private-fixture"]})
+    _annotate_report_ai_workarounds({"data": {"job": job}})
+    assert job["mcp_workaround"]["code"] == "NEEDS_CLARIFICATION"
+    assert "private-fixture" not in str(job)
+
+
+def test_other_workaround_uses_canonical_boolean_for_equal_incoming_value():
+    from tools.report_ai import _report_ai_upstream_preview_other_workaround
+
+    advice = _report_ai_upstream_preview_other_workaround()
+    job = _job(workaround={**advice, "safe_to_retry": 0})
+    _annotate_report_ai_workarounds({"data": {"job": job}})
+    assert job["mcp_workaround"]["safe_to_retry"] is False

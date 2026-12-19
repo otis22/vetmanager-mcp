@@ -43,8 +43,8 @@ def test_prompt_helper_carries_bounded_journey_and_preview_boundary():
         "needs_confirmation",
         "confirm_report_ai_job_candidate",
         "reject_report_ai_job_candidate",
-        "save_report_ai_job_as_report",
         "get_report_ai_job_data",
+        "save_report_ai_job_as_report",
     )
     assert all(step in journey for step in steps)
     assert [journey.index(step) for step in steps] == sorted(journey.index(step) for step in steps)
@@ -55,7 +55,7 @@ def test_prompt_helper_carries_bounded_journey_and_preview_boundary():
         "create_report_ai_job", "get_report_ai_prompt_helper", "get_report_ai_job",
     ))
     assert "preview_summary" in descriptions and "preview_example_row" in descriptions
-    assert "Do not answer the user from either preview field" in descriptions
+    assert "only to check" in descriptions and "structure" in descriptions
     assert "For a new job use wait_seconds=0" in descriptions
     assert "create_report_ai_job(wait_seconds=1800)" not in helper
 
@@ -88,7 +88,7 @@ async def test_create_wait_uses_one_post_and_reaches_ready_with_save_call(monkey
     assert post.call_count == 1
     assert get.call_count == 2
     assert job["status"] == "ready_to_save"
-    assert job["next_action"]["call"]["tool"] == "save_report_ai_job_as_report"
+    assert job["next_action"]["call"]["tool"] == "get_report_ai_job_data"
     assert job["next_action"]["call"]["arguments"]["job_id"] == 369
     assert report_ai._report_ai_queue_observation_count() == 0
     queue_diagnostics.assert_not_awaited()
@@ -374,9 +374,8 @@ async def test_ready_to_save_requires_a_chosen_title_before_post(forbidden_title
     billing_mock()
     job = report_ai._annotate_report_ai_workarounds(_job("ready_to_save"))["data"]["job"]
     action = job["next_action"]
-    assert action["call"]["tool"] == "save_report_ai_job_as_report"
-    assert action["title_requires_choice"] is True
-    assert action["call"]["arguments"]["title"] == "<цель и период отчёта>"
+    assert action["call"] == {"tool": "get_report_ai_job_data", "arguments": {"job_id": 369}}
+    assert "title" not in action["call"]["arguments"]
     save = respx.post(f"{BASE}/rest/api/report-ai-job/369/save").mock(
         return_value=httpx.Response(200, json={"success": True, "data": {"report_id": 1}})
     )
@@ -546,7 +545,7 @@ def test_public_descriptions_make_preview_and_wait_contract_explicit():
     data = SPECIAL_TOOL_DESCRIPTIONS["get_report_ai_job_data"]
     assert "wait_seconds" in create and "wait_seconds" in status
     assert "preview_summary" in status and "preview_example_row" in status
-    assert "not live" in status.lower() and "do not answer" in status.lower()
+    assert "only to check structure" in status.lower()
     assert "get_report_ai_job_data" in status and "save" in data
 
 

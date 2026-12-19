@@ -12,6 +12,7 @@ import pytest
 from server import mcp
 from report_catalog_titles import load_report_catalog_titles
 from tests.runtime_factories import patch_runtime_credentials
+from tests.test_e2e_real import _assert_report_ai_preview, _get_report_ai_preview
 
 
 INTENT = ("Сумма счетов по месяцам за 2026 год без персональных данных. "
@@ -46,8 +47,10 @@ async def test_stage396_live_report_rows(capsys):
             viewed = await mcp.call_tool("get_report_ai_job", {
                 "job_id": job_id, "wait_seconds": 120,
             })
-            status = viewed.structured_content["data"]["job"].get("status")
+            job = viewed.structured_content["data"]["job"]
+            status = job.get("status")
         if status == "ready_to_save":
+            _assert_report_ai_preview(job, await _get_report_ai_preview(job_id))
             saved = await mcp.call_tool("save_report_ai_job_as_report", {
                 "job_id": job_id, "title": "MCP stage 396 amount by month 2026-10-15",
             })

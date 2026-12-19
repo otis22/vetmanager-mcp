@@ -183,7 +183,7 @@ async def test_mcp_create_get_wait_guidance_text_and_metrics():
         waited = await mcp.call_tool("get_report_ai_job", {"job_id": 373, "wait_seconds": 1})
     for result in (created, read, waited):
         steps = " ".join(result.structured_content["data"]["job"]["mcp_empty_preview_guidance"]["steps"])
-        for phrase in ("названию клиники", "клиента", "только период", "по одному", "не живые данные", "полноценную проверку отчётом", "Не отвечайте пользователю по превью"):
+        for phrase in ("названию клиники", "клиента", "только период", "по одному", "не содержат живые строки", "предварительные строки через get_report_ai_job_data до сохранения", "Не сохраняйте пустой отчёт без согласия"):
             assert phrase in steps
     assert counts()[:2] == (3, 1)
     rendered = metrics.render_prometheus_metrics()

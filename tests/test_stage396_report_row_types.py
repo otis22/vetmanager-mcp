@@ -13,6 +13,7 @@ async def test_registered_report_rows_have_safe_types_after_privacy(monkeypatch,
     import tools.report_ai as report_module
 
     payload = {"success": True, "data": {
+        "is_preview": False,
         "columns": ["Сумма", "Баланс", "Количество", "Артикул", "Код товара",
                     "client_id", "Телефон", "Клиент", "Примечание", "Неизвестно"],
         "rows": [{"Сумма": "246800.0000000000", "Баланс": "1.25",

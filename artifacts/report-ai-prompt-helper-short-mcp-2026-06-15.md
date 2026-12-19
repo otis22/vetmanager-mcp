@@ -15,15 +15,18 @@ Your task is to convert the user's business question into a clear Russian `inten
 3. При `needs_confirmation` проверьте кандидата и подтвердите подходящий либо
    один раз отклоните неподходящий. До confirm/save сопоставьте recognized-метрику
    с исходным вопросом; неподходящую структуру не сохраняйте. При
-   `ready_to_save` сохраните только подходящий отчёт под осмысленным названием;
-   при `existing_report_matched` не сохраняйте повторно и проверьте совпадение
-   метрики до ответа. Превью помогает принять решение о структуре, но не даёт
-   живых данных.
-4. После save/confirm прочитайте реальные строки через `get_report_ai_job_data`.
-   Затем оцените пригодность для исходного вопроса:
+   `ready_to_save` прочитайте предварительные строки через
+   `get_report_ai_job_data`. При `existing_report_matched` проверьте совпадение
+   метрики и прочитайте строки. Сохранение подходит только после сверки
+   предварительных строк и отдельного согласия пользователя с `report_ai.write`.
+4. При `PREVIEW_FAILED` с `ACCESS_DENIED` следуйте `stop_access_denied`:
+   объясните ограничение текущего подключения, остановитесь и не вызывайте `rate_report_ai_job`.
+   После чтения строк сохранённого или сопоставленного отчёта оцените
+   пригодность для исходного вопроса:
    `rate_report_ai_job(job_id, score, intent_text)`; `score` и `intent_text`
-   обязательны, `comment` необязателен. Для `failed` с `job_id` финальный шаг —
-   оценка `score=1`; без job_id оценить вызов нельзя.
+   обязательны, `comment` необязателен. Для остальных `failed` с `job_id`
+   финальный шаг — оценка `score=1`, кроме `NEEDS_CLARIFICATION`; без job_id
+   оценить вызов нельзя.
 
 Report AI предпочитает деперсонализированный вывод: ФИО и телефоны могут
 намеренно заменяться плейсхолдерами даже при токене с ПД. Это ожидаемое
@@ -40,8 +43,8 @@ Report AI предпочитает деперсонализированный в
 единицу: «сумма оплат, ₽», «число приёмов, шт.». Укажите основание периода,
 фильтры и группировку. При уточнении существующего вопроса сохраняйте уже
 согласованные метрику, фильтры, период и группировку; меняйте только то,
-что назвал пользователь. После save/confirm сверяйте реальные строки с
-вопросом: колонки, период, клинику, зерно и единицы. Статус `saved` сам по себе
+что назвал пользователь. Сверяйте предварительные и итоговые строки с
+вопросом по колонкам, периоду, клинике, зерну и единицам. Статус `saved` сам по себе
 не подтверждает правильность отчёта.
 
 ### Проверка метрики до сохранения и ответа
@@ -50,8 +53,10 @@ Report AI предпочитает деперсонализированный в
 колонку даты и её смысл, период, фильтры, клинику и группировку. Сделайте это
 до подтверждения кандидата или `save_report_ai_job_as_report`; после чтения
 реальных строк повторите проверку колонок, единиц и полноты перед ответом.
-Строки нового отчёта видны только после save: если они не подтвердили вопрос,
-не выдавайте числовой ответ. Отчёт при этом уже сохранён; не обещайте откат.
+При `ready_to_save` прочитайте предварительные строки и проверьте их смысл
+до предложения сохранения. Если строки не подтверждают запрос, объясните
+ограничение без числового итога. При `is_preview=true` результат остаётся
+предварительным даже с `limited=false`, а число строк не даёт итог периода.
 Статусы `ready_to_save` и `existing_report_matched` не доказывают совпадение
 метрики. Для `existing_report_matched` отдельно проверьте `recognized` и
 колонки возвращённых строк: если они не подтверждают запрошенную метрику,
@@ -144,27 +149,33 @@ ID услуг, группы, период и статус счёта; покаж
    если подходящего нет. После reject читайте тот же job через
    `get_report_ai_job(job_id=job_id, wait_seconds=1800)`; первый ответ ещё может содержать
    устаревший `needs_confirmation`, повторять reject автоматически нельзя.
-3. При `ready_to_save` и совпавшей с вопросом recognized-метрике вызовите
-   `save_report_ai_job_as_report` с осмысленным
-   названием. Поле `title` в `next_action.call` — шаблон; замените его целью и
-   периодом отчёта, буквальный шаблон не отправляйте. Затем читайте реальные
-   строки через `get_report_ai_job_data`.
+3. При `ready_to_save` прочитайте предварительные строки через
+   `get_report_ai_job_data`. Сверьте показатели, фильтры и период. Если
+   пользователь отдельно согласился сохранить отчёт и у токена есть
+   `report_ai.write`, вызовите `save_report_ai_job_as_report` с осмысленным
+   названием, затем прочитайте итоговые строки. Если предпросмотр недоступен
+   на старом сервере, проверьте статус того же задания. Не сохраняйте и
+   не создавайте задание автоматически и не запрашивайте более широкие права
+   ради обхода отказа.
    После confirm статус `existing_report_matched` позволяет вызвать
    `get_report_ai_job_data` без save после проверки метрики. При неопределённом исходе save сначала
    перечитайте тот же job, не повторяйте запись автоматически.
 4. `preview_summary` и `preview_example_row` — только образец для решения о
    запуске полноценного отчёта, не живые данные клиники.
-   Нельзя отвечать пользователю по превью, включая его числа, значения и
-   вывод «данных нет».
-   Для ответа используйте только реальные строки из `get_report_ai_job_data`
-   после save или confirm и сверки их смысла с вопросом.
-5. После реальных строк вызовите `rate_report_ai_job(job_id, score, intent_text)`,
+   Нельзя отвечать пользователю по превью из этих полей, включая его числа,
+   значения и вывод «данных нет». Предварительные реальные строки из
+   `get_report_ai_job_data` позволяют проверить смысл данных. При сообщении
+   результатов явно укажите предварительный характер и границы выборки.
+5. При `PREVIEW_FAILED` с `ACCESS_DENIED` следуйте `stop_access_denied`:
+   объясните ограничение текущего подключения, остановитесь и не вызывайте `rate_report_ai_job`.
+   После проверки итоговых строк вызовите `rate_report_ai_job(job_id, score, intent_text)`,
    передав тот же промпт, из которого строился отчёт. `intent_text` и `score`
    обязательны; `comment` необязателен:
    1 = отчёт даже не построился; 2 и выше — отчёт построился;
    2 = построился, но задачу почти не решил; 5–6 = решил частично;
    10 = задача решена полностью, ничего не пришлось добывать другими путями.
-   Для failed job с `job_id` используйте 1; без `job_id` оценка невозможна.
+   Для остальных failed job с `job_id` используйте 1, кроме
+   `NEEDS_CLARIFICATION`; без `job_id` оценка невозможна.
    Оцените пригодность для исходного вопроса, включая необходимость добывать
    данные другими путями. При низкой оценке можно добавить короткий комментарий
    без ПД о том, что не хватило. Оценка сохраняется
@@ -186,9 +197,11 @@ ID услуг, группы, период и статус счёта; покаж
 - Если нужны несколько разрезов, сначала попробуйте один отчёт с нужной
   группировкой; если нужны отдельные отчёты, создавайте их по очереди. Не
   переносите замер одного задания на очередь из нескольких jobs.
-- `ready_to_save` does not expose report rows. It exposes safe recognized structure and preview summary only.
-- Rows are available only after `saved` or `existing_report_matched`.
-- If rows are needed from `ready_to_save` and recognized metrics match the question, use an explicit save step with a meaningful report title.
+- At `ready_to_save`, read preliminary rows with `get_report_ai_job_data` when the server supports them.
+- Use `saved` or `existing_report_matched` for finalized readings, exports and rating.
+- Review the preliminary rows and verify the metric, filters and period before
+  proposing a save. Persist the report with a meaningful title only after
+  separate explicit consent and with `report_ai.write`.
 - If status is `needs_confirmation`, confirm only a candidate with the same metric, filters, period and grouping. If none fits, call `reject_report_ai_job_candidate` once and use bounded `get_report_ai_job(job_id=job_id, wait_seconds=1800)` on the same job until `ready_to_save` or `failed`; the first status can still be `needs_confirmation`. Never repeat reject automatically after timeout or 409. After confirmation, rows are available through `get_report_ai_job_data` without saving a new report.
 - `QUEUE_TIMEOUT` means the job failed after an hour in queue: stop checking it. `LLM_UNAVAILABLE` means provider timeout: wait at least five minutes, then retry the same intent only once. A `PREVIEW_FAILED` may contain SQL in the upstream diagnostic; use the MCP workaround and never quote raw SQL.
 - `recognized.preview_example_row`, если присутствует, содержит намеренно
@@ -236,7 +249,8 @@ If the user already gave a precise criterion, do not ask again. Example: "client
 Если превью при `ready_to_save` показывает 0 строк, это ещё не результат
 отчёта и не основание отвечать «данных нет». Сначала сравните структуру с
 запросом и при необходимости проверьте исходные записи прямым read-инструментом
-за тот же период и клинику. Реальные строки доступны только после save/confirm.
+за тот же период и клинику. Пустая предварительная выборка сама по себе
+не доказывает отсутствие записей.
 
 ## Medical card text
 
@@ -334,6 +348,6 @@ For goods sold through invoices, describe the business relation as "позици
 
 Если существенный критерий неясен, задайте короткий уточняющий вопрос. Иначе
 сформулируйте `intent_text` и пройдите короткий маршрут выше до реальных строк
-и оценки. Если отчёт не построился, следуйте ветке failed; не выдавайте
-preview за результат. Для нескольких отдельных jobs выполняйте маршрут
+и оценивайте итоговый отчёт. Если отчёт не построился, следуйте ветке failed.
+Отличайте выдуманный пример структуры от предварительных строк. Для нескольких отдельных jobs выполняйте маршрут
 последовательно и объединяйте только проверенные реальные результаты.

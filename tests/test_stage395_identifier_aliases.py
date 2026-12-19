@@ -92,7 +92,7 @@ async def test_registered_report_tool_keeps_generated_column_names(monkeypatch):
     import tools.report_ai as report_module
 
     async def fake_call(*args, **kwargs):
-        return {"success": True, "data": {"rows": [{"patient_id": 1}],
+        return {"success": True, "data": {"is_preview": False, "rows": [{"patient_id": 1}],
                                           "columns": ["patient_id"],
                                           "metadata": {"owner_id": 2}}}
 

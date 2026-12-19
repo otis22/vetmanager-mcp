@@ -218,7 +218,7 @@ def test_numeric_matrix_preserves_decimal_value_and_phone_boundary():
 async def test_mcp_job_data_matches_synthetic_source_except_declared_redactions():
     billing_mock()
     source = {"success": True, "data": {"columns": list(COLUMNS),
-              "rows": _source_rows(), "total": 13, "limited": False}}
+              "rows": _source_rows(), "total": 13, "limited": False, "is_preview": False}}
     respx.get(f"{BASE}/rest/api/report-ai-job/456/data").mock(
         return_value=httpx.Response(200, json=source)
     )
@@ -243,7 +243,7 @@ async def test_mcp_job_data_matches_synthetic_source_except_declared_redactions(
 @pytest.mark.asyncio
 async def test_local_http_tool_preserves_complete_synthetic_result(capsys):
     source = {"success": True, "data": {"columns": list(COLUMNS),
-              "rows": _source_rows(), "total": 13, "limited": False}}
+              "rows": _source_rows(), "total": 13, "limited": False, "is_preview": False}}
     local_mcp = FastMCP("stage456-synthetic")
     report_ai.register(_ToolRegistrationProxy(local_mcp))
     sock = socket.socket()
@@ -295,3 +295,72 @@ async def test_local_http_tool_preserves_complete_synthetic_result(capsys):
         server.should_exit = True
         await asyncio.wait_for(serving, timeout=5)
         sock.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("heading", ["Кол-во", "Продано, шт."])
+@pytest.mark.parametrize("kind", [None, "decimal", "text"])
+async def test_mcp_quantity_alias_preserves_only_scalar_verified_values(heading, kind):
+    column = heading if kind is None else {"name": heading, "type": kind}
+    value = "1.0000000000"
+    source = {"success": True, "data": {"columns": [column], "is_preview": True, "rows": [
+        {heading: value},
+        {heading: "+1.0000000000"},
+        {heading: "-1.0000000000"},
+        {heading: "8.3400000000"},
+        {heading: "79991234567"},
+        {heading: PHONE},
+        {heading: [value]},
+        {heading: {"nested": value}},
+    ]}}
+    headers, runtime = patch_runtime_credentials(
+        "synthetic", "synthetic-key", scopes=(SCOPE_ANALYTICS_READ,), is_depersonalized=True,
+    )
+    with (
+        headers,
+        runtime,
+        patch.object(report_ai, "_call_vm", AsyncMock(return_value=source)),
+        patch.object(report_ai, "_attach_rating_reminder", AsyncMock(return_value=None)),
+        patch("tools.load_report_catalog_titles", AsyncMock(return_value=frozenset())),
+    ):
+        result = await mcp.call_tool("get_report_ai_job_data", {"job_id": 456})
+    rows = result.structured_content["data"]["rows"]
+    if kind == "text":
+        assert REDACTED_PHONE in rows[0][heading]
+    else:
+        expected = 1 if kind == "decimal" else value
+        assert rows[0][heading] == expected
+        assert type(rows[0][heading]) is type(expected)
+    assert all(REDACTED_PHONE in row[heading] for row in rows[1:6])
+    assert REDACTED_PHONE in rows[6][heading][0]
+    assert REDACTED_PHONE in rows[7][heading]["nested"]
+
+
+@pytest.mark.parametrize("heading", ["Кол-во", "Продано, шт."])
+def test_streaming_csv_quantity_alias_retains_decimal_and_masks_contacts(heading, tmp_path, monkeypatch):
+    labels = [heading, f"{heading} клиента", "Код", "ФИО"]
+    amounts = ("1.0000000000", "12.3400000000", "+1.0000000000", "-1.0000000000", "8.3400000000", "79991234567", PHONE)
+    raw = io.StringIO()
+    writer = csv.writer(raw, delimiter=",")
+    writer.writerow(labels)
+    for value in amounts:
+        writer.writerow([value, "1.0000000000", "12.3400000000", FIO])
+
+    monkeypatch.setenv("REPORT_EXPORT_DIR", str(tmp_path))
+    monkeypatch.setenv("WEB_SESSION_SECRET", "stage-528-synthetic-test-secret")
+    report_export.reset_link_key_cache()
+    owner = report_export.owner_segment(domain="synthetic", subject_type="service_bearer", subject_id=528)
+    filename = report_export.new_export_filename(report_file_id=528)
+    _, row_count, column_count = report_export.store_export_stream(
+        raw=io.BytesIO(raw.getvalue().encode()), delimiter=",", depersonalize=True,
+        owner=owner, filename=filename, subject_type="service_bearer", subject_id=528,
+        download_name="synthetic-528.csv",
+    )
+    path = tmp_path / owner / f"{report_export.file_segment(owner, filename)}.csv"
+    data = list(csv.reader(io.StringIO(path.read_text(encoding="utf-8-sig")), delimiter=";"))
+    assert (row_count, column_count) == (len(amounts), len(labels))
+    assert data[0] == labels
+    assert [row[0] for row in data[1:3]] == list(amounts[:2])
+    assert all(REDACTED_PHONE in row[0] for row in data[3:])
+    assert all(REDACTED_PHONE in row[1] and row[3] == REDACTED_NAME for row in data[1:])
+    assert all(REDACTED_PHONE in row[2] for row in data[1:])

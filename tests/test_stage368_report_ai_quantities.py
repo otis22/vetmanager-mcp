@@ -18,7 +18,7 @@ async def test_job_data_keeps_quantity_and_hides_marked_contact() -> None:
     rows = [{"Количество": "1234567890", "Примечание": "тел. 912 345 67 89"}]
     respx.get(f"{BASE}/rest/api/report-ai-job/368/data").mock(return_value=httpx.Response(
         200, json={"success": True, "data": {"columns": list(rows[0]), "rows": rows,
-                                         "total": 1, "limited": False}},
+                                         "total": 1, "limited": False, "is_preview": False}},
     ))
     headers, runtime = bearer_runtime_patch(
         scopes=(SCOPE_ANALYTICS_READ,), is_depersonalized=True,
