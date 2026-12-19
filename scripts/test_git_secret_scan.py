@@ -256,6 +256,104 @@ def publication_markdown_reference_forms(repo, base):
                      finding=(added, "content"), positions=("1:9", "1:11", "1:14"), rule="private-dns-url")
 
 
+def publication_markdown_encoded_destinations(repo, base):
+    git(repo, "switch", "--detach", base)
+    name = "synthetic-encoded-links.md"
+    label, dot, suffix = PRIVATE_HOST.rpartition(".")
+    escaped_slash, escaped_dot = "\\" + "/", "\\" + dot
+    named_slash, named_dot = "&" + "sol;", "&" + "period;"
+    numeric_slash, numeric_dot = "&" + "#47;", "&" + "#x2e;"
+    escaped_host = label + escaped_dot + suffix
+    network = "/" + "/"
+    public_links = (
+        f"[Public inline]({named_slash}/example{escaped_dot}com/docs)",
+        f"[Relative reference]:.{escaped_slash}guide.md",
+        f"[Relative embedded host](docs/{numeric_slash}{escaped_host}/docs)",
+        f"[Doubled escape]({network}{label}\\{escaped_dot}{suffix}/docs)",
+        f"[Nested entity]:&amp;sol;/{escaped_host}/docs",
+        f"[Unterminated entity](/&#47{escaped_host}/docs)",
+        f"[Public DNS suffix]:{network}{escaped_host}.example.com/docs",
+        f"[Extended DNS label]({network}{escaped_host}-guide.example.com/docs)",
+    )
+    public_markdown = "\n\n".join(public_links) + "\n\n"
+    clean = add_publication_fixture(repo, name, public_markdown.encode(), "add safe encoded Markdown destinations")
+    publication_scan(repo, 0, base, clean, "safe encoded Markdown destinations", hidden=(name,))
+
+    private_destinations = (
+        f"/{escaped_slash}{escaped_host}/docs",
+        f"{escaped_slash}/{label}{dot}{suffix}/docs",
+        f"{named_slash}/{label}{named_dot}{suffix}/docs",
+        f"/{numeric_slash}{label}{numeric_dot}{suffix}/docs",
+        f"{network}{escaped_host}{named_dot}/docs",
+    )
+    mixed_inline, mixed_reference, named_reference, numeric_inline, trailing_dot = private_destinations
+    private_links = (
+        f"[Escaped inline]({mixed_inline})",
+        f"[Escaped reference]:{mixed_reference}",
+        f"[Named reference]:{named_reference}",
+        f"[Numeric inline]({numeric_inline})",
+        f"[Trailing DNS dot]({trailing_dot})",
+    )
+    markdown = public_markdown + "\n\n".join(private_links) + "\n"
+    added = add_publication_fixture(repo, name, markdown.encode(), "add encoded private Markdown destinations")
+    first = len(public_markdown.splitlines()) + 1
+    positions = tuple(f"1:{first + 2 * index}" for index in range(len(private_links)))
+    publication_scan(repo, 1, clean, added, "encoded private Markdown destinations",
+                     hidden=(name, *private_destinations), finding=(added, "content"),
+                     positions=positions, rule="private-dns-url")
+
+
+def publication_markdown_decoded_boundary(repo, base):
+    git(repo, "switch", "--detach", base)
+    name = "synthetic-markdown-boundary.md"
+    slash, opening_parenthesis = "&" + "sol;", "&" + "lpar;"
+    network = slash + slash + PRIVATE_HOST + "/draft"
+    relative = f"[Relative guide](docs{opening_parenthesis}{network})\n\n"
+    clean = add_publication_fixture(repo, name, relative.encode(), "add relative Markdown destination")
+    mixed = relative + f"[Synthetic network guide]({network})\n"
+    added = add_publication_fixture(repo, name, mixed.encode(), "add synthetic network destination")
+    publication_scan(repo, 1, clean, added, "encoded network destination at link boundary",
+                     hidden=(name, network), finding=(added, "content"), positions=("1:3",), rule="private-dns-url")
+    publication_scan(repo, 0, base, clean, "encoded parenthesis inside relative destination", hidden=(name, network))
+
+
+def publication_markdown_balanced_destination(repo, base):
+    git(repo, "switch", "--detach", base)
+    name = "synthetic-markdown-destination.md"
+    label, _, suffix = PRIVATE_HOST.rpartition(".")
+    network = "/" + "/" + label + "&" + "period;" + suffix + "/draft"
+    relative = (
+        f"[Balanced relative](docs(guide){network})\n"
+        f"[Relative inside parentheses](docs(guide{network}))\n"
+        f"[Nested relative](docs(guide(part)){network})\n"
+        f"[Angle relative](<docs(guide){network}>)\n\n"
+    )
+    clean = add_publication_fixture(repo, name, relative.encode(), "add relative Markdown punctuation")
+    mixed = relative + f"[Balanced network]({network}(guide))\n[Angle network](<{network}(guide(part))>)\n"
+    added = add_publication_fixture(repo, name, mixed.encode(), "add network Markdown punctuation")
+    publication_scan(repo, 1, clean, added, "network destinations with literal parentheses",
+                     hidden=(name, network), finding=(added, "content"),
+                     positions=("1:6", "1:7"), rule="private-dns-url")
+    publication_scan(repo, 0, base, clean, "relative destinations with literal parentheses", hidden=(name, network))
+
+    safe_multiline = mixed + f"\n[Relative continuation](\n  docs(guide){network})\n"
+    continued = add_publication_fixture(repo, name, safe_multiline.encode(), "add relative Markdown continuation")
+    publication_scan(repo, 0, added, continued, "relative Markdown destination on the next line", hidden=(name, network))
+
+    private_multiline = (
+        f"\n[Inline continuation](\n  <{network}>)\n\n"
+        f"[Reference continuation]:\n  {network}\n\n"
+        f"> [Quoted reference continuation]:\n> {network}\n\n"
+        f"> > [Nested reference continuation]:\n> > <{network}>\n"
+    )
+    resumed = add_publication_fixture(
+        repo, name, (safe_multiline + private_multiline).encode(), "add network Markdown continuations",
+    )
+    publication_scan(repo, 1, continued, resumed, "network Markdown destinations on the next line",
+                     hidden=(name, network), finding=(resumed, "content"),
+                     positions=("1:13", "1:16", "1:19", "1:22"), rule="private-dns-url")
+
+
 def publication_positions(repo, base):
     git(repo, "switch", "--detach", base)
     names = ("synthetic-first.txt", "synthetic-second.txt")
@@ -402,6 +500,9 @@ def publication(workdir):
         publication_compiler_paths(repo, base, flag)
     publication_markdown_network_path(repo, base)
     publication_markdown_reference_forms(repo, base)
+    publication_markdown_encoded_destinations(repo, base)
+    publication_markdown_decoded_boundary(repo, base)
+    publication_markdown_balanced_destination(repo, base)
     publication_positions(repo, base)
     publication_long_line(repo, base)
     bad = publication_files(repo, base)

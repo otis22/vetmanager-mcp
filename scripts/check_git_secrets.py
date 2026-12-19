@@ -9,7 +9,9 @@ import re
 import subprocess
 import sys
 import tempfile
+from html.entities import html5
 from pathlib import Path
+from string import punctuation
 
 
 IMAGE = (
@@ -42,6 +44,14 @@ PUBLICATION_RULES = {
         re.IGNORECASE,
     ),
 }
+MARKDOWN_BACKSLASH_ESCAPE = rb"\\([" + re.escape(punctuation.encode("ascii")) + rb"])"
+MARKDOWN_ESCAPE = re.compile(
+    MARKDOWN_BACKSLASH_ESCAPE
+    + rb"|&(?:#([0-9]{1,7})|#[xX]([0-9a-fA-F]{1,6})|([a-zA-Z][a-zA-Z0-9]{1,31}));"
+)
+MARKDOWN_LINE_PREFIX = re.compile(rb"[ \t]*(?:>[ \t]*)*")
+MARKDOWN_DESTINATION_START = re.compile(MARKDOWN_BACKSLASH_ESCAPE + rb"|\][(:][ \t]*")
+MARKDOWN_DESTINATION_TOKEN = re.compile(MARKDOWN_BACKSLASH_ESCAPE + rb"|[()<>\s\x00]")
 ENV_EXAMPLES = {b".env.example", b".env.drcloudy.example"}
 REPORT_TEMPLATE = (
     "{{range .}}{{if .Commit}}{{.Commit}}{{else}}WORKTREE{{end}}"
@@ -108,9 +118,81 @@ def publication_findings(repo: Path, base: str, head: str) -> list[str]:
     return rows
 
 
+def decode_markdown_escape(match: re.Match[bytes]) -> bytes:
+    escaped, decimal, hexadecimal, name = match.groups()
+    if escaped is not None:
+        return escaped
+    if name is not None:
+        decoded = html5.get(name.decode("ascii") + ";")
+        return decoded.encode("utf-8") if decoded is not None else match[0]
+    codepoint = int(decimal, 10) if decimal is not None else int(hexadecimal, 16)
+    if codepoint in (9, 10, 12, 13) or (
+        0x20 <= codepoint <= 0x10FFFF
+        and not (
+            0x7F <= codepoint <= 0x9F
+            or 0xD800 <= codepoint <= 0xDFFF
+            or 0xFDD0 <= codepoint <= 0xFDEF
+            or (codepoint & 0xFFFF) in (0xFFFE, 0xFFFF)
+        )
+    ):
+        return chr(codepoint).encode("utf-8")
+    return match[0]
+
+
+def markdown_destination_end(value: bytes, start: int, angled: bool) -> tuple[int, bool]:
+    depth = 0
+    for match in MARKDOWN_DESTINATION_TOKEN.finditer(value, start):
+        token = match[0]
+        if len(token) != 1:
+            continue
+        if angled:
+            if token in (b"<", b">", b"\n", b"\r", b"\x00"):
+                return match.start(), token == b">"
+        elif token == b"(":
+            depth += 1
+        elif token == b")" and depth:
+            depth -= 1
+        elif token not in (b"<", b">"):
+            return match.start(), depth == 0
+    return len(value), not angled and depth == 0
+
+
+def match_markdown_destination(pattern: re.Pattern[bytes], value: bytes, position: int) -> tuple[int, bool]:
+    angled = value[position:position + 1] == b"<"
+    start = position + angled
+    end, bounded = markdown_destination_end(value, start, angled)
+    if not bounded:
+        return end, False
+    decoded = MARKDOWN_ESCAPE.sub(decode_markdown_escape, value[start:end])
+    return end, pattern.match(decoded) is not None
+
+
+def search_decoded_dns(pattern: re.Pattern[bytes], value: bytes) -> bool:
+    if MARKDOWN_ESCAPE.search(value) is None:
+        return False
+
+    position = MARKDOWN_LINE_PREFIX.match(value).end()
+    _, found = match_markdown_destination(pattern, value, position)
+    if found:
+        return True
+
+    while match := MARKDOWN_DESTINATION_START.search(value, position):
+        position = match.end()
+        if match[1] is not None:
+            continue
+        position, found = match_markdown_destination(pattern, value, position)
+        if found:
+            return True
+    return False
+
+
 def publication_matches(value: bytes, field: str, position: int | str):
     for rule, pattern in PUBLICATION_RULES.items():
-        if pattern.search(value):
+        if pattern.search(value) or (
+            rule == "private-dns-url"
+            and field in ("message", "content")
+            and search_decoded_dns(pattern, value)
+        ):
             yield rule, field, position
     if field == "path" and any(
         (part == b".env" or part.startswith(b".env.")) and part not in ENV_EXAMPLES
