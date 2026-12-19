@@ -207,6 +207,20 @@ def publication_compiler_paths(repo, base, flag):
                      finding=(added, "content"), positions=("1:1", "1:2"))
 
 
+def publication_markdown_network_path(repo, base):
+    git(repo, "switch", "--detach", base)
+    name = "synthetic-links.md"
+    public_links = b"[Relative guide](./guide.md)\n[Public guide](//example.com/docs)\n"
+    clean = add_publication_fixture(repo, name, public_links, "add public Markdown links")
+    publication_scan(repo, 0, base, clean, "public Markdown links", hidden=(name,))
+
+    network_path = "/" + "/" + PRIVATE_HOST + "/draft"
+    private_link = f"[Synthetic guide]({network_path})\n".encode()
+    added = add_publication_fixture(repo, name, public_links + private_link, "add synthetic Markdown network path")
+    publication_scan(repo, 1, clean, added, "private Markdown network path", hidden=(name, network_path),
+                     finding=(added, "content"), positions=("1:3",), rule="private-dns-url")
+
+
 def publication_positions(repo, base):
     git(repo, "switch", "--detach", base)
     names = ("synthetic-first.txt", "synthetic-second.txt")
@@ -351,6 +365,7 @@ def publication(workdir):
     publication_json_windows_path(repo, base)
     for flag in ("-I", "-L"):
         publication_compiler_paths(repo, base, flag)
+    publication_markdown_network_path(repo, base)
     publication_positions(repo, base)
     publication_long_line(repo, base)
     bad = publication_files(repo, base)

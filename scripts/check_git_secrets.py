@@ -34,7 +34,8 @@ PUBLICATION_RULES = {
         re.IGNORECASE,
     ),
     "private-dns-url": re.compile(
-        rb"(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://(?:[^/\s\x00@]+@)?"
+        rb"(?:(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://|(?<![\w./\\:+-])//)"
+        rb"(?:[^/\s\x00@]+@)?"
         rb"(?:[a-z0-9-]+\.)+(?:internal|localdomain|local|lan|corp|intranet|private|home\.arpa)"
         rb"\.?(?![a-z0-9_.-])",
         re.IGNORECASE,
