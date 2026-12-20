@@ -10,7 +10,7 @@ import respx
 import storage
 from server import mcp
 from storage_models import ACCOUNT_STATUS_INACTIVE, Account, VetmanagerConnection
-from tests.test_web_auth import (
+from tests.web_auth_fixtures import (
     TEST_ENCRYPTION_KEY,
     _extract_csrf_token,
     _post_with_csrf,

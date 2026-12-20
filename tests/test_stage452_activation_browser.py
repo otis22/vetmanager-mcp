@@ -3,7 +3,7 @@
 import pytest
 from playwright.sync_api import expect
 
-from tests.test_stage197_token_quick_issue import _account_page, _token_view
+from tests.account_page_fixtures import _account_page, _token_view
 
 
 BOOTSTRAP = """

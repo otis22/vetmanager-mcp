@@ -9,7 +9,7 @@ from playwright.sync_api import Page
 
 from first_request_examples import FIRST_REQUEST_EXAMPLES
 from landing_page import render_landing_page
-from tests.test_stage197_token_quick_issue import _account_page, _token_view
+from tests.account_page_fixtures import _account_page, _token_view
 
 
 def _oauth(*, used: bool) -> dict[str, object]:

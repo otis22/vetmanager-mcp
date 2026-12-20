@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+from collections import deque
 import hashlib
 from importlib import metadata
 import json
@@ -87,42 +88,51 @@ def test_imports(root: Path, path: Path) -> set[Path]:
     return dependencies
 
 
-def contour_input_paths(root: Path, contour: str, *, shared_only: bool = False) -> list[Path]:
-    """Select source inputs without trusting an incomplete test-file inventory."""
-    if contour not in CONTOURS:
-        raise ValueError("unknown contour")
+InputReason = tuple[str, tuple[Path, ...]]
+
+
+def contour_input_reasons(root: Path) -> dict[str, dict[Path, InputReason]]:
+    """Resolve inputs with a deterministic explanation of how each one entered."""
     inventories = _inventory_paths(root)
     all_python = {p for p in root.rglob("*.py") if not any(
         part in {".git", ".venv", "__pycache__"} for part in p.relative_to(root).parts)}
     tests = {p for p in all_python if p.relative_to(root).parts[0] == "tests" and p.name.startswith("test_")}
-    listed = set().union(*inventories.values())
-    unknown = tests - listed
-    owners = {p: ({name for name, paths in inventories.items() if p in paths}
-                  if p in tests else set(CONTOURS)) for p in all_python}
-    for path in unknown:
-        owners[path] = set(CONTOURS)
-    imports = {p: test_imports(root, p) for p in all_python}
-    changed = True
-    while changed:
-        changed = False
-        for importer, dependencies in imports.items():
-            for dependency in dependencies & all_python:
-                before = len(owners[dependency])
-                owners[dependency].update(owners[importer])
-                changed |= len(owners[dependency]) != before
+    unknown = tests - set().union(*inventories.values())
+    imports = {p: sorted(test_imports(root, p) & all_python) for p in all_python}
     common = all_python - tests
-    common.update(unknown)
-    common.update(p for p in tests if owners[p] == set(CONTOURS))
     common.update(root / name for name in SHARED_TEST_HELPERS)
     common.update(root / name for name in COMMON_CONFIG)
     common.update(p for p in (root / "scripts").rglob("*.sh"))
     common.update(p for p in (root / "ops").rglob("*") if p.is_file())
     common.update(p for p in (root / ".github/workflows").glob("*.y*ml") if p.is_file())
     common.update(p for p in (root / ".env", root / "docker-compose.override.yml") if p.is_file())
-    if not shared_only:
-        common.update(p for p in tests if contour in owners[p])
-        common.update(root / name for name in CONTOUR_CONFIG[contour])
-    paths = sorted(common)
+    shared_roots = {path: ("shared", (path,)) for path in common}
+    shared_roots.update({path: ("unknown-test", (path,)) for path in unknown})
+    reasons = {}
+    for contour, listed in inventories.items():
+        selected = {path: ("inventory", (path,)) for path in listed} | shared_roots
+        pending = deque(sorted(selected))
+        while pending:
+            importer = pending.popleft()
+            for dependency in imports.get(importer, ()):
+                if dependency not in selected:
+                    selected[dependency] = ("import", (*selected[importer][1], dependency))
+                    pending.append(dependency)
+        reasons[contour] = selected
+
+    shared = set.intersection(*(set(selected) for selected in reasons.values()))
+    reasons["real_runtime"] = {path: reasons["real"][path] for path in shared}
+    for contour, names in CONTOUR_CONFIG.items():
+        for path in (root / name for name in names):
+            reasons[contour].setdefault(path, ("contour-config", (path,)))
+    return reasons
+
+
+def contour_input_paths(root: Path, contour: str, *, shared_only: bool = False) -> list[Path]:
+    """Select source inputs without trusting an incomplete test-file inventory."""
+    if contour not in CONTOURS:
+        raise ValueError("unknown contour")
+    paths = sorted(contour_input_reasons(root)["real_runtime" if shared_only else contour])
     for path in paths:
         if not path.is_file():
             raise ValueError(f"missing fingerprint input: {path.relative_to(root)}")

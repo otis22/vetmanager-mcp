@@ -1456,8 +1456,8 @@
     "sha256": "b9772f3b31ca4422ecd921d1f52bf036b23a777b575037b7d643ef856b24a9b7"
   },
   "tests/test_stage469_contour_fingerprints.py": {
-    "count": 31,
-    "sha256": "42f2cfbf61ddf34c67b516b4356d4b110e8aaf4612d25ff642b3883ee838be9e"
+    "count": 34,
+    "sha256": "9121d6febe6e3fd151f3405b00acb3803847da64048f2cc39ddc6896fc3bee7e"
   },
   "tests/test_stage470_workflow_docs.py": {
     "count": 5,
@@ -1578,6 +1578,22 @@
   "tests/test_stage530_tasks.py": {
     "count": 74,
     "sha256": "c9e793b2a72282cb8f43df111ead8cf03529290a703371a77c65b1ecb500401d"
+  },
+  "tests/test_stage534_handoff_capture.py": {
+    "count": 24,
+    "sha256": "52600b5db050666b18313ef6191c2e7983c0b903bdcc988a33e02f0deec5119d"
+  },
+  "tests/test_stage534_handoff_real.py": {
+    "count": 12,
+    "sha256": "4a0575deaa4c55cf270d9154cacde7bed13f7607eddfb2237489a81fd22c573a"
+  },
+  "tests/test_stage534_handoff_records.py": {
+    "count": 16,
+    "sha256": "29fa7c466115d694b0736d716a15db20b5a35715a31aa50c4018802355faa220"
+  },
+  "tests/test_stage534_handoff_reviews.py": {
+    "count": 22,
+    "sha256": "8590810ab27dee7c6b3391018e47904dbb35f75e6d7947055b6797b054742c81"
   },
   "tests/test_stage87_post_migration.py": {
     "count": 8,

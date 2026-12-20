@@ -25,13 +25,13 @@ from server import mcp
 from service_metrics import render_prometheus_metrics, snapshot_service_metrics
 from storage import Base, create_database_engine
 from storage_models import Account, ActivationEvent, ServiceBearerToken, TokenUsageStat, VetmanagerConnection
-from tests.test_web_auth import (
+from tests.web_auth_fixtures import (
     TEST_ENCRYPTION_KEY,
     _extract_csrf_token,
     _post_with_csrf,
     _prepare_web_db,
-    register_account,
 )
+from web_auth import register_account
 from web_security import reset_web_security_state
 
 

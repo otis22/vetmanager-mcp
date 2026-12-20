@@ -32,16 +32,20 @@ from scripts.test_recovery_supervisor import (
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def resolved_group_environment(paths):
-    """Resolve Compose precedence without printing or persisting credentials."""
-    paths = paths or ([str(ROOT / ".env")] if (ROOT / ".env").exists() else [])
+def _config_only_environment():
     env = dict(os.environ, TEST_POSTGRES_PASSWORD="config-only-synthetic",
                TEST_STORAGE_ENCRYPTION_KEY="config-only-synthetic",
                TEST_WEB_SESSION_SECRET="config-only-synthetic")
+    return env
+
+
+def resolved_group_environment(paths):
+    """Resolve Compose precedence without printing or persisting credentials."""
+    paths = paths or ([str(ROOT / ".env")] if (ROOT / ".env").exists() else [])
     command = ["docker", "compose", "--profile", "test",
                *(item for path in paths for item in ("--env-file", str(Path(path).resolve()))),
                "-f", str(ROOT / "docker-compose.test.yml"), "config", "--format", "json"]
-    result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True)
+    result = subprocess.run(command, cwd=ROOT, env=_config_only_environment(), capture_output=True, text=True)
     if result.returncode:
         raise ValueError("cannot resolve test auth configuration")
     try:
@@ -85,6 +89,23 @@ def current_real_image_evidence(compose, env):
          "-m", "pip", "freeze"], text=True)
     return {"image_id": image_id,
             "dependency_fingerprint": hashlib.sha256(frozen.encode()).hexdigest()}
+
+
+def real_input_snapshot(root, manifest, env_paths, *, compose_env=None):
+    """Independently read the current image, group inputs and contour identity."""
+    key_path = root / "contour.key"
+    if not key_path.is_file():
+        raise ValueError("missing contour key")
+    contour = contour_hmac(key_path.read_bytes(), env_paths)
+    compose = ["docker", "compose", "--profile", "test",
+               *(item for path in env_paths for item in ("--env-file", str(Path(path).resolve()))),
+               "-f", str(ROOT / "docker-compose.test.yml")]
+    image = current_real_image_evidence(compose, _config_only_environment() if compose_env is None else compose_env)
+    runtime = digest_files(runtime_files())
+    selected_manifest = manifest_hash(manifest)
+    return {name: {"manifest_hash": selected_manifest, "runtime_fingerprint": runtime,
+                   "test_fingerprint": digest_files(test_files(manifest, name)),
+                   "contour_identity": contour, **image} for name in manifest["groups"]}
 
 
 def group_image_build_required(root, *, requested):
@@ -152,24 +173,11 @@ def main():
             raise ValueError("group run is still active") from exc
         attempts = load_latest_attempts(root)
         env_paths = args.env_file or ([str(ROOT / ".env")] if (ROOT / ".env").exists() else [])
-        key_path = root / "contour.key"
-        if not key_path.is_file():
-            raise ValueError("missing contour key")
-        contour = contour_hmac(key_path.read_bytes(), env_paths)
         environment = dict(os.environ)
         environment.update(TEST_POSTGRES_PASSWORD="stage469-synthetic",
                            TEST_STORAGE_ENCRYPTION_KEY="stage469-synthetic",
                            TEST_WEB_SESSION_SECRET="stage469-synthetic")
-        image_compose = ["docker", "compose", "--profile", "test",
-                         *(item for path in env_paths for item in ("--env-file", str(Path(path).resolve()))),
-                         "-f", str(ROOT / "docker-compose.test.yml")]
-        current_image = current_real_image_evidence(image_compose, environment)
-        expected = {name: {"manifest_hash": manifest_hash(manifest),
-                           "runtime_fingerprint": digest_files(runtime_files()),
-                           "test_fingerprint": digest_files(test_files(manifest, name)),
-                           "contour_identity": contour,
-                           **current_image}
-                    for name in manifest["groups"] if name in attempts}
+        expected = real_input_snapshot(root, manifest, env_paths, compose_env=environment)
         validate_aggregate(manifest, attempts, root, expected)
         aggregate_evidence = {
             "status": "passed",
@@ -311,6 +319,8 @@ def main():
     try:
         if args.build and run("build", [*compose, "build", "test"]):
             return 1
+        if not (args.group or args.validate_manifest) and args.suite in ("postgres", "all"):
+            summary["test_image_id"] = resolve_test_image_id(compose)
         if args.group:
             pin_group_image(evidence_root, resolve_test_image_id(compose))
         if run("startup", [*compose, "up", "-d", "--wait", "pg", "redis"]):

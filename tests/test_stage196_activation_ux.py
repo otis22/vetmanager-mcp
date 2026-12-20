@@ -22,7 +22,7 @@ from storage_models import Account, VetmanagerConnection
 from web_html import render_account_page
 from web_routes_account import _integration_error_text
 
-from tests.test_web_auth import (
+from tests.web_auth_fixtures import (
     TEST_ENCRYPTION_KEY,
     _post_with_csrf,
     _prepare_web_db,

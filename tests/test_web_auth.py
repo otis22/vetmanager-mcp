@@ -15,8 +15,16 @@ import web_routes_account
 from bearer_auth import resolve_bearer_auth_context
 from server import mcp
 from service_metrics import snapshot_service_metrics
-from storage import Base, create_database_engine
 from storage_models import Account, ServiceBearerToken, TokenUsageLog, TokenUsageStat, VetmanagerConnection
+from tests.web_auth_fixtures import (
+    TEST_ACCOUNT_PASSWORD,
+    TEST_ENCRYPTION_KEY,
+    _extract_csrf_token,
+    _mock_active_connection_health,
+    _post_with_csrf,
+    _prepare_web_db,
+    _register_account_with_active_connection,
+)
 from tool_access_registry import (
     PRESET_DOCTOR,
     PRESET_FRONTDESK,
@@ -25,98 +33,13 @@ from tool_access_registry import (
     PRESET_REPORT_AI,
     TOKEN_PRESET_SCOPES,
 )
-from web_security import reset_web_security_state
 from token_cleanup import _EXPIRY_WARNING_EVENT_TYPES
 from web_auth import SESSION_COOKIE_NAME, get_web_session_secret, register_account, set_account_session_cookie
-
-TEST_ENCRYPTION_KEY = "2M4BZ-HQ_z5oz8OnVwvj4zNQoBL8e50cdjOMoGlWifA="
-CSRF_RE = re.compile(r'name="csrf_token" value="([^"]+)"')
-
-
-async def _prepare_web_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    database_path = tmp_path / "web-auth.db"
-    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{database_path}")
-    monkeypatch.setenv("WEB_SESSION_SECRET", "test-web-session-secret")
-    monkeypatch.setenv("WEB_SESSION_SECURE", "0")
-    storage.reset_storage_state()
-    reset_web_security_state()
-
-    engine = create_database_engine(f"sqlite:///{database_path}")
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
-    return engine
-
-
-async def _register_account_with_active_connection(
-    *,
-    email: str,
-    domain: str = "clinic",
-) -> None:
-    async with storage.get_session_factory()() as session:
-        account = await register_account(
-            session,
-            email=email,
-            password="Integration-Pass-123",
-        )
-        connection = VetmanagerConnection(
-            account_id=account.id,
-            auth_mode="domain_api_key",
-            status="active",
-            domain=domain,
-        )
-        connection.set_credentials(
-            {"domain": domain, "api_key": "secret-key"},
-            encryption_key=TEST_ENCRYPTION_KEY,
-        )
-        session.add(connection)
-        await session.commit()
-
-
-def _mock_active_connection_health(domain: str) -> None:
-    respx.get(f"https://billing-api.vetmanager.cloud/host/{domain}").mock(
-        return_value=httpx.Response(
-            200,
-            json={"data": {"url": f"https://{domain}.vetmanager.cloud"}},
-        )
-    )
-    respx.get(f"https://{domain}.vetmanager.cloud/rest/api/client").mock(
-        return_value=httpx.Response(200, json={"data": []})
-    )
-
 
 def _assert_no_store_html(response: httpx.Response) -> None:
     assert "no-store" in response.headers["cache-control"]
     assert "no-cache" in response.headers["pragma"]
     assert response.headers["expires"] == "0"
-
-
-def _extract_csrf_token(html: str) -> str:
-    match = CSRF_RE.search(html)
-    assert match is not None
-    return match.group(1)
-
-
-async def _post_with_csrf(
-    client: httpx.AsyncClient,
-    path: str,
-    data: dict[str, str],
-    *,
-    page_path: str | None = None,
-    follow_redirects: bool | None = None,
-    headers: dict[str, str] | None = None,
-) -> httpx.Response:
-    csrf_page = await client.get(page_path or path, headers=headers)
-    token = _extract_csrf_token(csrf_page.text)
-    request_data = dict(data)
-    request_data["csrf_token"] = token
-    if follow_redirects is None:
-        return await client.post(path, data=request_data, headers=headers)
-    return await client.post(
-        path,
-        data=request_data,
-        follow_redirects=follow_redirects,
-        headers=headers,
-    )
 
 
 @pytest.mark.asyncio
@@ -479,7 +402,7 @@ async def test_account_integration_form_saves_active_vetmanager_connection(tmp_p
         await register_account(
             session,
             email="integration@example.com",
-            password="Integration-Pass-123",
+            password=TEST_ACCOUNT_PASSWORD,
         )
 
     respx.get("https://billing-api.vetmanager.cloud/host/clinic-a").mock(
@@ -500,7 +423,7 @@ async def test_account_integration_form_saves_active_vetmanager_connection(tmp_p
         login = await _post_with_csrf(
             client,
             "/login",
-            data={"email": "integration@example.com", "password": "Integration-Pass-123"},
+            data={"email": "integration@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         assert login.status_code == 200
 
@@ -542,7 +465,7 @@ async def test_account_page_shows_privacy_and_reauth_notices(tmp_path: Path, mon
         await register_account(
             session,
             email="notices@example.com",
-            password="Integration-Pass-123",
+            password=TEST_ACCOUNT_PASSWORD,
         )
 
     app = mcp.http_app(path="/mcp", transport="streamable-http")
@@ -556,7 +479,7 @@ async def test_account_page_shows_privacy_and_reauth_notices(tmp_path: Path, mon
         await _post_with_csrf(
             client,
             "/login",
-            data={"email": "notices@example.com", "password": "Integration-Pass-123"},
+            data={"email": "notices@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         response = await client.get("/account")
 
@@ -583,7 +506,7 @@ async def test_account_page_shows_onboarding_wizard_for_new_account(tmp_path: Pa
         await register_account(
             session,
             email="wizard@example.com",
-            password="Integration-Pass-123",
+            password=TEST_ACCOUNT_PASSWORD,
         )
 
     app = mcp.http_app(path="/mcp", transport="streamable-http")
@@ -597,7 +520,7 @@ async def test_account_page_shows_onboarding_wizard_for_new_account(tmp_path: Pa
         await _post_with_csrf(
             client,
             "/login",
-            data={"email": "wizard@example.com", "password": "Integration-Pass-123"},
+            data={"email": "wizard@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         response = await client.get("/account")
 
@@ -626,7 +549,7 @@ async def test_account_integration_form_exchanges_login_password_into_user_token
         await register_account(
             session,
             email="user-token@example.com",
-            password="Integration-Pass-123",
+            password=TEST_ACCOUNT_PASSWORD,
         )
 
     respx.get("https://billing-api.vetmanager.cloud/host/clinic-user").mock(
@@ -664,7 +587,7 @@ async def test_account_integration_form_exchanges_login_password_into_user_token
         await _post_with_csrf(
             client,
             "/login",
-            data={"email": "user-token@example.com", "password": "Integration-Pass-123"},
+            data={"email": "user-token@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         response = await _post_with_csrf(
             client,
@@ -733,7 +656,7 @@ async def test_account_integration_form_shows_safe_error_for_failed_login_passwo
         await register_account(
             session,
             email="invalid-user-token@example.com",
-            password="Integration-Pass-123",
+            password=TEST_ACCOUNT_PASSWORD,
         )
 
     respx.get("https://billing-api.vetmanager.cloud/host/clinic-user-bad").mock(
@@ -758,7 +681,7 @@ async def test_account_integration_form_shows_safe_error_for_failed_login_passwo
         await _post_with_csrf(
             client,
             "/login",
-            data={"email": "invalid-user-token@example.com", "password": "Integration-Pass-123"},
+            data={"email": "invalid-user-token@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         response = await _post_with_csrf(
             client,
@@ -795,7 +718,7 @@ async def test_failed_replacement_keeps_existing_connection_without_extra_probe(
     monkeypatch.setenv("STORAGE_ENCRYPTION_KEY", TEST_ENCRYPTION_KEY)
     async with storage.get_session_factory()() as session:
         account = await register_account(
-            session, email="existing-connection@example.com", password="Integration-Pass-123",
+            session, email="existing-connection@example.com", password=TEST_ACCOUNT_PASSWORD,
         )
         old = VetmanagerConnection(
             account_id=account.id, auth_mode="domain_api_key", status="active", domain="old-clinic",
@@ -824,7 +747,7 @@ async def test_failed_replacement_keeps_existing_connection_without_extra_probe(
     ) as client:
         await _post_with_csrf(
             client, "/login",
-            data={"email": "existing-connection@example.com", "password": "Integration-Pass-123"},
+            data={"email": "existing-connection@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         before = old_probe.call_count
         failed = await _post_with_csrf(
@@ -858,7 +781,7 @@ async def test_account_integration_form_shows_safe_error_for_invalid_api_key(tmp
         await register_account(
             session,
             email="invalid-key@example.com",
-            password="Integration-Pass-123",
+            password=TEST_ACCOUNT_PASSWORD,
         )
 
     respx.get("https://billing-api.vetmanager.cloud/host/clinic-b").mock(
@@ -879,7 +802,7 @@ async def test_account_integration_form_shows_safe_error_for_invalid_api_key(tmp
         await _post_with_csrf(
             client,
             "/login",
-            data={"email": "invalid-key@example.com", "password": "Integration-Pass-123"},
+            data={"email": "invalid-key@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         response = await _post_with_csrf(
             client,
@@ -910,7 +833,7 @@ async def test_account_token_issue_shows_raw_token_once_and_stores_only_hash(tmp
         await register_account(
             session,
             email="token-owner@example.com",
-            password="Integration-Pass-123",
+            password=TEST_ACCOUNT_PASSWORD,
         )
 
     respx.get("https://billing-api.vetmanager.cloud/host/clinic-token").mock(
@@ -931,7 +854,7 @@ async def test_account_token_issue_shows_raw_token_once_and_stores_only_hash(tmp
         await _post_with_csrf(
             client,
             "/login",
-            data={"email": "token-owner@example.com", "password": "Integration-Pass-123"},
+            data={"email": "token-owner@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         await _post_with_csrf(
             client,
@@ -978,7 +901,7 @@ async def test_account_token_issue_shows_raw_token_once_and_stores_only_hash(tmp
         await _post_with_csrf(
             client,
             "/login",
-            data={"email": "token-owner@example.com", "password": "Integration-Pass-123"},
+            data={"email": "token-owner@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         follow_up = await client.get("/account")
 
@@ -1066,7 +989,7 @@ async def test_account_page_marks_ready_from_usage_stat_request_count_without_la
         await _post_with_csrf(
             client,
             "/login",
-            data={"email": "request-count-owner@example.com", "password": "Integration-Pass-123"},
+            data={"email": "request-count-owner@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         response = await client.get("/account")
 
@@ -1104,7 +1027,7 @@ async def test_account_token_issue_uses_analytics_web_defaults(tmp_path: Path, m
         await _post_with_csrf(
             client,
             "/login",
-            data={"email": "safe-defaults@example.com", "password": "Integration-Pass-123"},
+            data={"email": "safe-defaults@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         response = await _post_with_csrf(
             client,
@@ -1163,7 +1086,7 @@ async def test_account_token_issue_rejects_zero_or_negative_expiry(
             "/login",
             data={
                 "email": f"bad-expiry-{expiry_value.replace('-', 'neg')}@example.com",
-                "password": "Integration-Pass-123",
+                "password": TEST_ACCOUNT_PASSWORD,
             },
         )
         response = await _post_with_csrf(
@@ -1213,7 +1136,7 @@ async def test_account_token_issue_rejects_full_access_without_confirmation(tmp_
         await _post_with_csrf(
             client,
             "/login",
-            data={"email": "full-access-denied@example.com", "password": "Integration-Pass-123"},
+            data={"email": "full-access-denied@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         response = await _post_with_csrf(
             client,
@@ -1262,7 +1185,7 @@ async def test_account_token_issue_allows_wildcard_ip_without_confirmation(tmp_p
         await _post_with_csrf(
             client,
             "/login",
-            data={"email": "wildcard-denied@example.com", "password": "Integration-Pass-123"},
+            data={"email": "wildcard-denied@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         response = await _post_with_csrf(
             client,
@@ -1312,7 +1235,7 @@ async def test_account_token_issue_defaults_to_wildcard_when_request_ip_unknown(
         await _post_with_csrf(
             client,
             "/login",
-            data={"email": "unknown-ip@example.com", "password": "Integration-Pass-123"},
+            data={"email": "unknown-ip@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         response = await _post_with_csrf(
             client,
@@ -1363,7 +1286,7 @@ async def test_account_token_issue_allows_confirmed_full_access_and_wildcard_ip(
         await _post_with_csrf(
             client,
             "/login",
-            data={"email": "confirmed-risk@example.com", "password": "Integration-Pass-123"},
+            data={"email": "confirmed-risk@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         response = await _post_with_csrf(
             client,
@@ -1402,7 +1325,7 @@ async def test_account_token_issue_supports_access_preset_and_depersonalized_pol
         await register_account(
             session,
             email="preset-owner@example.com",
-            password="Integration-Pass-123",
+            password=TEST_ACCOUNT_PASSWORD,
         )
 
     respx.get("https://billing-api.vetmanager.cloud/host/clinic-preset").mock(
@@ -1423,7 +1346,7 @@ async def test_account_token_issue_supports_access_preset_and_depersonalized_pol
         await _post_with_csrf(
             client,
             "/login",
-            data={"email": "preset-owner@example.com", "password": "Integration-Pass-123"},
+            data={"email": "preset-owner@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         account_page = await client.get("/account")
         assert 'data-testid="token-access-preset"' in account_page.text
@@ -1525,7 +1448,7 @@ async def test_account_token_issue_legacy_clinical_staff_alias_maps_to_doctor(tm
         account = await register_account(
             session,
             email="doctor-alias@example.com",
-            password="Integration-Pass-123",
+            password=TEST_ACCOUNT_PASSWORD,
         )
         connection = VetmanagerConnection(
             account_id=account.id,
@@ -1558,7 +1481,7 @@ async def test_account_token_issue_legacy_clinical_staff_alias_maps_to_doctor(tm
         await _post_with_csrf(
             client,
             "/login",
-            data={"email": "doctor-alias@example.com", "password": "Integration-Pass-123"},
+            data={"email": "doctor-alias@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         response = await _post_with_csrf(
             client,
@@ -1632,7 +1555,7 @@ async def test_account_token_revoke_updates_status_and_writes_audit_log(tmp_path
         await register_account(
             session,
             email="revoke-owner@example.com",
-            password="Integration-Pass-123",
+            password=TEST_ACCOUNT_PASSWORD,
         )
 
     respx.get("https://billing-api.vetmanager.cloud/host/clinic-revoke").mock(
@@ -1653,7 +1576,7 @@ async def test_account_token_revoke_updates_status_and_writes_audit_log(tmp_path
         await _post_with_csrf(
             client,
             "/login",
-            data={"email": "revoke-owner@example.com", "password": "Integration-Pass-123"},
+            data={"email": "revoke-owner@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         await _post_with_csrf(
             client,
@@ -1711,7 +1634,7 @@ async def test_account_token_logs_capture_request_metadata(tmp_path: Path, monke
         await register_account(
             session,
             email="meta-owner@example.com",
-            password="Integration-Pass-123",
+            password=TEST_ACCOUNT_PASSWORD,
         )
 
     respx.get("https://billing-api.vetmanager.cloud/host/clinic-meta").mock(
@@ -1733,7 +1656,7 @@ async def test_account_token_logs_capture_request_metadata(tmp_path: Path, monke
         await _post_with_csrf(
             client,
             "/login",
-            data={"email": "meta-owner@example.com", "password": "Integration-Pass-123"},
+            data={"email": "meta-owner@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         await _post_with_csrf(
             client,
@@ -1783,7 +1706,7 @@ async def test_account_page_marks_expired_token_via_cleanup_sweep(tmp_path: Path
         account = await register_account(
             session,
             email="expired-owner@example.com",
-            password="Integration-Pass-123",
+            password=TEST_ACCOUNT_PASSWORD,
         )
         token = ServiceBearerToken(
             account_id=account.id,
@@ -1807,7 +1730,7 @@ async def test_account_page_marks_expired_token_via_cleanup_sweep(tmp_path: Path
         await _post_with_csrf(
             client,
             "/login",
-            data={"email": "expired-owner@example.com", "password": "Integration-Pass-123"},
+            data={"email": "expired-owner@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         account_page = await client.get("/account")
 
@@ -1843,7 +1766,7 @@ async def test_account_page_marks_invalid_user_token_connection_as_reauth_requir
         account = await register_account(
             session,
             email="reauth-owner@example.com",
-            password="Integration-Pass-123",
+            password=TEST_ACCOUNT_PASSWORD,
         )
         connection = VetmanagerConnection(
             account_id=account.id,
@@ -1876,7 +1799,7 @@ async def test_account_page_marks_invalid_user_token_connection_as_reauth_requir
         await _post_with_csrf(
             client,
             "/login",
-            data={"email": "reauth-owner@example.com", "password": "Integration-Pass-123"},
+            data={"email": "reauth-owner@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         response = await client.get("/account")
 
@@ -1899,7 +1822,7 @@ async def test_reauth_submit_replaces_invalid_user_token_connection(tmp_path: Pa
         account = await register_account(
             session,
             email="reauth-submit@example.com",
-            password="Integration-Pass-123",
+            password=TEST_ACCOUNT_PASSWORD,
         )
         connection = VetmanagerConnection(
             account_id=account.id,
@@ -1948,7 +1871,7 @@ async def test_reauth_submit_replaces_invalid_user_token_connection(tmp_path: Pa
         await _post_with_csrf(
             client,
             "/login",
-            data={"email": "reauth-submit@example.com", "password": "Integration-Pass-123"},
+            data={"email": "reauth-submit@example.com", "password": TEST_ACCOUNT_PASSWORD},
         )
         prior_validation_calls = validation_route.call_count
         failed = await _post_with_csrf(
