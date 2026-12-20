@@ -1596,8 +1596,8 @@
     "sha256": "8590810ab27dee7c6b3391018e47904dbb35f75e6d7947055b6797b054742c81"
   },
   "tests/test_stage536_run_integrity.py": {
-    "count": 25,
-    "sha256": "60098ae2fe1cccb21b7c29758c47420a5ae7ed16479fd122b2d890c21d14ba7e"
+    "count": 29,
+    "sha256": "aca97e9ab4af6f342a3ac511163ebf40c7a4a7d6d5123d4a7099da18ef48d5a7"
   },
   "tests/test_stage537_workflow_contract.py": {
     "count": 38,

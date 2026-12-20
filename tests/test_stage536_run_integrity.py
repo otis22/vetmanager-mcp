@@ -209,6 +209,66 @@ def test_real_lease_location_is_independent_of_home(tmp_path):
     assert values[0] == values[1]
 
 
+@pytest.mark.parametrize(("offline_step", "real_exit", "valid_junit"), [
+    pytest.param("default", 0, True, id="default-red"),
+    pytest.param("postgres", 0, True, id="postgres-red"),
+    pytest.param(None, 1, True, id="real-process-red"),
+    pytest.param(None, 0, False, id="real-junit-red"),
+])
+def test_all_closes_only_verified_real_lease_after_cleanup(monkeypatch, tmp_path, offline_step, real_exit, valid_junit):
+    from scripts import isolated_run_state as state
+
+    root = tmp_path / "reports"
+    monkeypatch.setattr(sys, "argv", ["runner", "--suite", "all", "--evidence-dir", str(root)])
+    monkeypatch.setattr(state, "REAL_LEASE_ROOT", tmp_path / "lock")
+    monkeypatch.setattr(run_isolated_test_suite, "runtime_files", lambda: [])
+    monkeypatch.setattr(run_isolated_test_suite, "resolve_test_image_id", lambda *_args: "synthetic-image")
+
+    def popen(command, **_kwargs):
+        default_step = "scripts/run_default_test_suite.py" in command
+        postgres_step = any("scripts/check_stage424_postgres_results.py" in part for part in command)
+        failed = (default_step and offline_step == "default") or (postgres_step and offline_step == "postgres")
+        return Mock(wait=Mock(return_value=int(failed)))
+
+    def check_output(command, **_kwargs):
+        if command[:2] == ["git", "rev-parse"]:
+            return "synthetic-head\n"
+        assert command[0] == "docker" and ("ps" in command or command[-2] == "--filter")
+        return b"" if command[-2] == "--filter" else ""
+
+    def real(command, *_args, **_kwargs):
+        assert "scripts/run_opt_in_real_test_suite.py" in command
+        (root / "real-group-1.xml").write_text(
+            '<testsuite tests="2">'
+            '<testcase classname="tests.test_stage276_live_export_download" '
+            'name="test_real_export_is_downloaded_cleaned_and_served_by_us"/>'
+            '<testcase classname="tests.test_stage389_live" name="test_stage389_two_live_pages"/>'
+            '</testsuite>'
+        )
+        (root / "real-group-2.xml").write_text(
+            '<testsuite tests="1"><testcase classname="tests.test_e2e_real" '
+            'name="test_real_web_account_can_issue_bearer_and_call_tool"/></testsuite>'
+        )
+        (root / "real-group-1.outcome.json").write_text(json.dumps({"collected": 2}))
+        (root / "real-group-2.outcome.json").write_text(json.dumps({"collected": 1 if valid_junit else 2}))
+        return real_exit
+
+    monkeypatch.setattr(run_isolated_test_suite.subprocess, "Popen", popen)
+    monkeypatch.setattr(run_isolated_test_suite.subprocess, "check_output", check_output)
+    supervisor = Mock(side_effect=real)
+    monkeypatch.setattr(run_isolated_test_suite, "supervise", supervisor)
+
+    assert run_isolated_test_suite.main() == 1
+    supervisor.assert_called_once()
+    results = json.loads((root / "summary.json").read_text())["results"]
+    assert results["default"] == int(offline_step == "default")
+    assert results["postgres"] == int(offline_step == "postgres")
+    assert results["real"] == real_exit
+    assert results["real-junit-result"] == int(not valid_junit)
+    assert results["cleanup"] == 0
+    assert (state.REAL_LEASE_ROOT / "active.json").exists() == bool(real_exit or not valid_junit)
+
+
 @pytest.fixture
 def local_group(monkeypatch, tmp_path):
     from scripts import isolated_run_state as state

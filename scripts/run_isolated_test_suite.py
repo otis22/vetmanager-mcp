@@ -443,8 +443,8 @@ def run_isolated(args, parser, lifetime, lease=None):
                 "python scripts/offline_gate_manifest.py postgres --junit /evidence/postgres.xml "
                 "--output /evidence/postgres-gate.json --starting-fingerprint-file /evidence/postgres.start"))
         if args.suite in ("real", "all"):
-            run("real", test_command("python", "scripts/run_opt_in_real_test_suite.py",
-                                     real=True, real_junit=True), recovery=True)
+            real_code = run("real", test_command("python", "scripts/run_opt_in_real_test_suite.py",
+                                                real=True, real_junit=True), recovery=True)
             try:
                 validate_real_junit_results(
                     evidence / "real-group-1.xml", evidence / "real-group-2.xml",
@@ -454,6 +454,7 @@ def run_isolated(args, parser, lifetime, lease=None):
                 real_junit_code = 1
             summary["results"]["real-junit-result"] = real_junit_code
             persist()
+            live_verified = real_code == real_junit_code == 0
         if args.suite in ("focus", "recovery"):
             nodes = args.tests or (["tests/test_stage385_pg_recovery_live.py"] if args.suite == "recovery" else [])
             if not nodes:
@@ -475,8 +476,8 @@ def run_isolated(args, parser, lifetime, lease=None):
                     code = 1
                 summary["results"]["recovery-result"] = code
                 persist()
-        live_verified = not any(summary["results"].values())
-        return int(not live_verified)
+            live_verified = not any(summary["results"].values())
+        return int(any(summary["results"].values()))
     finally:
         signal.signal(signal.SIGTERM, prior)
         ids = subprocess.check_output([*compose, "ps", "-a", "-q"], text=True).split()
