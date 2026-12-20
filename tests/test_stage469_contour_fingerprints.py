@@ -8,6 +8,7 @@ import pytest
 
 from scripts import offline_gate_manifest as gate
 from scripts.real_group_gate import validate_shard
+from scripts.train_handoff_core import applicable_gates
 
 
 @pytest.fixture
@@ -159,6 +160,11 @@ def test_explain_inputs_tracks_both_sides_without_exposing_contents(source_tree,
     shutil.copytree(source_tree, linked, dirs_exist_ok=True, symlinks=True)
     (linked / leaf).write_text("assert True\n")
     changes = contour_input_changes(source_tree, linked, {leaf})
+    before = gate.contour_input_reasons(source_tree)
+    after = gate.contour_input_reasons(linked)
+    memberships = [{contour: {path.relative_to(root).as_posix() for path in reasons[contour]}
+                    for contour in gate.CONTOURS} for root, reasons in ((source_tree, before), (linked, after))]
+    assert gate.CONTOURS <= applicable_gates({leaf}, *memberships, "local", changes=changes["contours"])
     for selected in (*changes["contours"].values(), changes["real_runtime"]):
         for alias in (direct, indirect):
             assert selected[alias]["before"]["resolved_input"] == leaf

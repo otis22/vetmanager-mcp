@@ -131,6 +131,28 @@ def test_observed_container_cannot_overlay_collected_tests(tmp_path, monkeypatch
         capture._check_bound_checkout(tmp_path, [*root, "-v", "/tmp/synthetic:/app/tests:ro", *command], "a" * 40)
 
 
+def test_browser_collection_rejects_effective_pytest_filter(tmp_path, monkeypatch):
+    from scripts import capture_train_handoff as capture
+    from scripts.train_handoff_core import EvidenceError
+
+    environment = {"PYTEST_ADDOPTS": "-k synthetic_subset"}
+    command = ["docker", "compose", "--profile", "test", "run", "--rm", "test", "python", "-m", "pytest"]
+
+    def effective(argv, **_):
+        if argv[1:3] == ["image", "inspect"]:
+            return b"[]\n"
+        service = {"image": "synthetic", "working_dir": "/app", "environment": environment,
+                   "volumes": [{"type": "bind", "source": str(tmp_path), "target": "/app"}]}
+        return json.dumps({"services": {"test": service}}).encode()
+
+    monkeypatch.setattr(capture.subprocess, "check_output", effective)
+    with pytest.raises(EvidenceError, match="pytest selection"):
+        capture._check_bound_checkout(tmp_path, command, "a" * 40, role="collect.browser")
+    environment.clear()
+    receipt = capture._check_bound_checkout(tmp_path, command, "a" * 40, role="collect.browser")
+    assert receipt["pytest_selection"] == "unfiltered"
+
+
 def test_aggregate_observation_does_not_publish_success_when_child_changes(tmp_path, monkeypatch):
     from scripts import capture_train_handoff as capture
     from scripts.train_handoff_core import EvidenceError
@@ -192,12 +214,40 @@ def test_cli_applies_scope_without_claiming_release(mode, paths, expected, tmp_p
 
     monkeypatch.setattr(handoff, "git_output", fake_git)
     monkeypatch.setattr(handoff, "verify_version", lambda *args: "provisional" if args[-1] == "prepare" else "verified")
-    monkeypatch.setattr(handoff, "contour_input_paths", lambda *_: [])
+    (tmp_path / ".env").write_text("SYNTHETIC=true\n")
+    (tmp_path / "docker-compose.override.yml").write_text("services: {}\n")
+    monkeypatch.setattr(handoff, "tracked_input_details", lambda *_: ({contour: {} for contour in (*sets, "real_runtime")}, {}))
     monkeypatch.setattr(handoff, "changed_paths", lambda *_: paths)
     args = ["--repo", str(tmp_path), "--evidence", str(evidence), "--index", "index.json", "--generation", "1",
             "--checkpoint-sha256", digest, "--base", base, "--tree", tree, "--head", head, "--purpose", mode, "--stages", "534"]
     assert handoff.main(args) == expected[0]
     assert json.loads(capsys.readouterr().out)["status"] == expected[1]
+
+
+def test_browser_authenticates_the_default_producer(tmp_path, monkeypatch):
+    from scripts import train_handoff as handoff
+
+    files = {"junit": "default.xml", "manifest": "default.json", "coverage": "coverage.xml",
+             "collection": "browser.nodes"}
+    hashes = {name: name for name in files.values()}
+    image = "sha256:" + "1" * 64
+    result = {"exit": 0, "argv": ["docker", "compose", "--profile", "test", "run", "--rm", "test"],
+              "image_id": image, "ending_image_id": image,
+              "outputs": {name: hashes[name] for name in files.values() if name != "browser.nodes"},
+              "effective": {"outputs": {label: str(tmp_path / name) for label, name in files.items()
+                                        if label != "collection"}}}
+
+    def observe(_store, _hashes, name, *, role, **_):
+        assert name == "default.execution.json" and role == "run.default"
+        return result
+
+    monkeypatch.setattr(handoff, "_observed", observe)
+    for name in files.values():
+        (tmp_path / name).touch()
+    run = {"tree": "a" * 40, "execution": "default.execution.json", "runner": handoff.RUNNERS["browser"],
+           "files": files}
+    assert handoff._bind_observation(handoff.ArtifactStore(tmp_path), hashes, "browser", run,
+                                     {"image_id": image}, tmp_path) == result
 
 
 @pytest.mark.parametrize("mutation, diagnostic", [

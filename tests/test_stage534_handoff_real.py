@@ -111,3 +111,21 @@ def test_real_aggregate_uses_the_nested_attempt_root(tmp_path, real_bundle):
     top = {f"real/{key}": digest for key, digest in hashes.items()}
     assert check_real(ArtifactStore(tmp_path), top, manifest, expected, {}, "real/" + name,
                       attempts_path="real/attempts.jsonl", collection_path="real/collection.log") == 1
+def test_manifest_listed_shared_runtime_change_requires_every_group(tmp_path, monkeypatch):
+    from scripts import train_handoff as handoff
+
+    changed = "tests/test_group_one.py"
+    manifest = {"groups": {"one": [changed + "::test_one"], "two": ["tests/test_group_two.py::test_two"]}}
+    snapshot = {"tree": "b" * 40, "real_attempts": "real/attempts.jsonl", "real_groups": ["one", "two"],
+                "contours": {"real": {"auth": {}}}}
+    window = {"snapshot": "snapshot.json", "tree": snapshot["tree"]}
+    checkpoint = {"files": {}, "real_roots": {"534": "real"}}
+    monkeypatch.setattr(handoff, "_json_file", lambda *_: snapshot)
+    monkeypatch.setattr(handoff, "_check_environment_observations", lambda *_: None)
+    monkeypatch.setattr(handoff, "git_blob", lambda *_: json.dumps(manifest).encode())
+    monkeypatch.setattr(handoff, "configured_manifest", lambda *_: (manifest, []))
+    monkeypatch.setattr(handoff, "_verify_test_result", lambda **_: 2)
+    changes = {"real": {changed: {}}, "real_runtime": {changed: {}}}
+    rows = handoff._verify_window(tmp_path, None, checkpoint, {"534": {"real": "run.json"}}, window,
+                                  "534", {"real"}, False, {changed}, changes)
+    assert rows == [{"scope": "534", "gate": "real", "status": "verified", "count": 2}]

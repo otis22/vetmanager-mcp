@@ -114,9 +114,13 @@ class ArtifactStore:
             raise EvidenceError("initial checkpoint has an unexpected predecessor")
 
 
+def _git_command(root: Path, args: tuple[str, ...]) -> list[str]:
+    return ["git", "-C", str(root), "--no-replace-objects", "--no-optional-locks", "-c", "core.fsmonitor=false", *args]
+
+
 def run_git(root: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["git", "-C", str(root), "--no-optional-locks", "-c", "core.fsmonitor=false", *args],
+        _git_command(root, args),
         check=False, capture_output=True, text=True, encoding="utf-8",
     )
 
@@ -129,7 +133,7 @@ def git_output(root: Path, *args: str) -> str:
 
 
 def git_blob(root: Path, tree: str, path: str) -> bytes:
-    result = subprocess.run(["git", "-C", str(root), "--no-optional-locks", "show", f"{tree}:{path}"],
+    result = subprocess.run(_git_command(root, ("show", f"{tree}:{path}")),
                             capture_output=True, check=False)
     if result.returncode:
         raise EvidenceError("Git could not read the reviewed document")
@@ -192,25 +196,28 @@ def container_command(argv: list[str]) -> tuple[str | None, list[str]]:
 
 
 def applicable_gates(paths: set[str], before: dict, after: dict, purpose: str,
-                     gaps: list[str] | None = None) -> set[str]:
+                     gaps: list[str] | None = None, *, changes: dict | None = None) -> set[str]:
     contour_names = {"default", "postgres", "real"}
     inputs = {name: set(before.get(name, ())) | set(after.get(name, ())) for name in contour_names}
     owned = set().union(*inputs.values())
-    gates = {name for name, members in inputs.items() if paths & members}
+    effective = {name: paths & members if changes is None else set(changes[name])
+                 for name, members in inputs.items()}
+    gates = {name for name, affected in effective.items() if affected}
     for path in paths - owned:
         if path in DOC_FILES or (path.startswith(("docs/", "PRD/")) and path.endswith(".md")):
             continue
         if gaps is None:
             raise ManualRequired("unclassified changed path requires applicability review")
         gaps.append(path)
+    affected_paths = paths.union(*effective.values())
+    if any(path.startswith("scripts/") and path.endswith(".sh") for path in affected_paths):
+        gates.add("shell")
+    if any(path.startswith("tools/") and path.endswith(".py") for path in affected_paths):
+        gates.add("live")
+    if any(path.startswith(("web_", "auth_web", "web/", "templates/", "static/", "landing_page")) for path in affected_paths):
+        gates.update(("default", "browser", "visual"))
     if "default" in gates:
         gates.update(("focused", "owning", "fast"))
-    if any(path.startswith("scripts/") and path.endswith(".sh") for path in paths):
-        gates.add("shell")
-    if any(path.startswith("tools/") and path.endswith(".py") for path in paths):
-        gates.add("live")
-    if any(path.startswith(("web_", "auth_web", "web/", "templates/", "static/", "landing_page")) for path in paths):
-        gates.update(("browser", "visual"))
     if purpose == "release":
         gates.add("real")
     return gates

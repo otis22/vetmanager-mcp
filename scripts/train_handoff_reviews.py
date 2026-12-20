@@ -100,7 +100,8 @@ def check_review_history(kind: str, attempts: list[dict], subject: dict, *, reta
             raise EvidenceError("reviewed object files do not match the subject")
         if role == "astra" and (target not in scouts or scouts[target] > start):
             exception = subject.get("spark_exception")
-            if not (valid["spark"] == 3 and isinstance(exception, str) and exception.strip()):
+            exhausted = sequence["spark"] == 3 and role_finished["spark"] <= start
+            if not (sequence["astra"] > 1 and exhausted and isinstance(exception, str) and exception.strip()):
                 raise EvidenceError("Astra lacks preceding Spark for the reviewed object")
         if last_start is not None and start < last_start:
             raise EvidenceError("review journal is out of chronological order")

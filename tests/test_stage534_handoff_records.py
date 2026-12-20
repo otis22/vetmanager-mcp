@@ -22,24 +22,28 @@ TREE = "2" * 40
 HEAD = "3" * 40
 
 
-def fake_git(monkeypatch, core, *, dirty=False, committed=False):
+def fake_git(monkeypatch, core, *, dirty=False, committed=False, head_tree=TREE):
     responses = {
         ("rev-parse", "--verify", f"{BASE}^{{commit}}"): (0, BASE),
         ("rev-parse", "--verify", f"{TREE}^{{tree}}"): (0, TREE),
         ("rev-parse", "HEAD"): (0, HEAD if committed else BASE),
-        ("rev-parse", "HEAD^{tree}"): (0, TREE),
+        ("rev-parse", "HEAD^{tree}"): (0, head_tree),
         ("merge-base", "--is-ancestor", BASE, HEAD if committed else BASE): (0, ""),
         ("diff", "--no-ext-diff", "--quiet", "--"): (int(dirty), ""),
         ("diff", "--cached", "--no-ext-diff", "--quiet", TREE, "--"): (0, ""),
         ("ls-files", "--others", "--exclude-standard", "-z"): (0, ""),
         ("ls-files", "-v", "-z"): (0, "H input.py\0"),
+        ("show", f"{TREE}:input.py"): (0, "synthetic\n"),
     }
 
-    def run(_root: Path, *args: str):
+    def run(command, *, text=False, **_kwargs):
+        assert command[:2] == ["git", "-C"]
+        assert command[3:7] == ["--no-replace-objects", "--no-optional-locks", "-c", "core.fsmonitor=false"]
+        args = tuple(command[7:])
         code, output = responses[args]
-        return CompletedProcess(args, code, output, "")
+        return CompletedProcess(command, code, output if text else output.encode(), "")
 
-    monkeypatch.setattr(core, "run_git", run)
+    monkeypatch.setattr(core.subprocess, "run", run)
 
 
 def test_exact_tree_requires_committed_handoff(tmp_path, monkeypatch):
@@ -51,6 +55,10 @@ def test_exact_tree_requires_committed_handoff(tmp_path, monkeypatch):
         core.verify_version(tmp_path, BASE, TREE, None, "local")
     fake_git(monkeypatch, core, committed=True)
     assert core.verify_version(tmp_path, BASE, TREE, HEAD, "local") == "verified"
+    assert core.git_blob(tmp_path, TREE, "input.py") == b"synthetic\n"
+    fake_git(monkeypatch, core, committed=True, head_tree="4" * 40)
+    with pytest.raises(core.EvidenceError, match="committed SHA or tree differs"):
+        core.verify_version(tmp_path, BASE, TREE, HEAD, "release")
 
 
 def test_verified_index_does_not_cover_dirty_workspace(tmp_path, monkeypatch):

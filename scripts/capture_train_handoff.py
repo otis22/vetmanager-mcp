@@ -219,7 +219,20 @@ def _check_bound_checkout(cwd: Path, argv: list[str], tree: str | None,
         if output not in {path.resolve() for path in watched.values()}:
             raise EvidenceError("effective JUnit destination differs from the watched fresh file")
         destinations[junit] = str(output)
-    return {"cwd": destination, "command": command, "mounts": mounted, "outputs": destinations}
+    effective = {"cwd": destination, "command": command, "mounts": mounted, "outputs": destinations}
+    if role == "collect.browser":
+        if argv[:2] == ["docker", "run"] and any(
+                flag in ("-e", "--env") or flag.startswith("--env=") for flag in flags):
+            raise EvidenceError("browser collection overrides effective pytest selection inputs")
+        image_environment = json.loads(subprocess.check_output(
+            ["docker", "image", "inspect", "--format", "{{json .Config.Env}}", image])) or []
+        effective_environment = dict(item.split("=", 1) for item in image_environment)
+        effective_environment.update(environment)
+        if any(value for name, value in effective_environment.items()
+               if name.startswith("PYTEST_") or name in ("PYTHONHOME", "PYTHONPATH")):
+            raise EvidenceError("browser collection overrides effective pytest selection inputs")
+        effective["pytest_selection"] = "unfiltered"
+    return effective
 
 
 def _sample_inputs(cwd: Path, image: str | None, contour: str | None) -> dict:
@@ -491,8 +504,19 @@ def _relative_input_reasons(root: Path) -> tuple[dict, dict[str, tuple[str, str]
 
 def contour_input_changes(before_root: Path, after_root: Path, changed: set[str]) -> dict:
     """Explain changed tracked inputs without serializing source bytes."""
-    before, before_contents = _relative_input_reasons(before_root)
-    after, after_contents = _relative_input_reasons(after_root)
+    return compare_input_details(_relative_input_reasons(before_root), _relative_input_reasons(after_root), changed)
+
+
+def tracked_input_details(repo: Path, tree: str) -> tuple[dict, dict[str, tuple[str, str]]]:
+    """Read tracked memberships and effective input bytes from one Git tree."""
+    with _git_tree(repo, tree) as root:
+        return _relative_input_reasons(root)
+
+
+def compare_input_details(previous: tuple, candidate: tuple, changed: set[str]) -> dict:
+    """Compare tracked memberships and content, including unchanged aliases."""
+    before, before_contents = previous
+    after, after_contents = candidate
     affected = changed | {path for path in before_contents.keys() & after_contents.keys()
                           if before_contents[path][1] != after_contents[path][1]}
     deltas = {}
@@ -502,15 +526,15 @@ def contour_input_changes(before_root: Path, after_root: Path, changed: set[str]
         paths = (affected & relevant) | (old.keys() ^ new.keys())
         deltas[contour] = {path: {"before": old.get(path), "after": new.get(path)} for path in sorted(paths)}
     gaps = []
-    applicable_gates(changed, before, after, "local", gaps)
+    applicable_gates(changed, before, after, "local", gaps, changes=deltas)
     return {"contours": {name: deltas[name] for name in sorted(CONTOURS)},
             "real_runtime": deltas["real_runtime"], "unclassified_paths": sorted(gaps)}
 
 
 def explain_inputs(repo: Path, before: str, after: str) -> dict:
     """Explain one exact tree comparison, independently of the checkout."""
-    with _git_tree(repo, before) as previous, _git_tree(repo, after) as candidate:
-        result = contour_input_changes(previous, candidate, changed_paths(repo, before, after))
+    result = compare_input_details(tracked_input_details(repo, before), tracked_input_details(repo, after),
+                                   changed_paths(repo, before, after))
     return {"scope": "tracked-git-inputs", "base_tree": before, "tree": after, **result}
 
 

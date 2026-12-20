@@ -5,13 +5,15 @@ from __future__ import annotations
 import argparse
 import ast
 from datetime import datetime
+from functools import cache
 from importlib.util import find_spec
 import json
 from pathlib import Path
 import re
 from xml.etree import ElementTree as ET
 
-from scripts.offline_gate_manifest import CONTOURS, MARKERS, contour_input_paths, inventory, junit_nodes
+from scripts.capture_train_handoff import compare_input_details, tracked_input_details
+from scripts.offline_gate_manifest import CONTOURS, MARKERS, inventory, junit_nodes
 from scripts.real_group_gate import configured_manifest
 from scripts.train_handoff_core import (
     ArtifactStore, EvidenceError, ManualRequired, applicable_gates, changed_paths,
@@ -127,7 +129,8 @@ def _argv_includes(argv: list[str], runner: list[str]) -> bool:
 
 def _bind_observation(store, hashes, gate, run, inputs, repo) -> dict:
     sample = inputs if gate in ("default", "postgres", "focused", "owning", "fast", "browser", "visual") else None
-    observed = _observed(store, hashes, run["execution"], role=f"run.{gate}", repo=repo, tree=run["tree"], inputs=sample)
+    producer = "default" if gate == "browser" else gate
+    observed = _observed(store, hashes, run["execution"], role=f"run.{producer}", repo=repo, tree=run["tree"], inputs=sample)
     runner = run["runner"]
     default_compose = gate in ("default", "browser") and observed["argv"] == [
         "docker", "compose", "--profile", "test", "run", "--rm", "test",
@@ -157,6 +160,8 @@ def _independent_collect(store, hashes, snapshot, gate, expected, inputs, repo, 
     if not isinstance(source, dict):
         raise EvidenceError(f"missing independent {gate} collection")
     recorded = _observed(store, hashes, source["execution"], role=f"collect.{gate}", repo=repo, tree=tree, inputs=inputs)
+    if gate == "browser" and recorded["effective"].get("pytest_selection") != "unfiltered":
+        raise EvidenceError("browser collection lacks verified effective pytest selection")
     filename = source["output"]
     image = inputs["image_id"]
     if (recorded["exit"] != 0 or recorded.get("image_id") != image
@@ -193,15 +198,8 @@ def _run_binding(run: dict, inputs: dict, tree: str, gate: str) -> None:
     require_success(run.get("exits"), "test")
 
 
-def _browser_result(store, hashes, repo, tree, files, expected, inputs) -> int:
-    collection = store.read(files["collection"], hashes.get(files["collection"])).decode()
-    nodes = [line.strip() for line in collection.splitlines() if line.startswith("tests/") and "::" in line]
-    if len(set(nodes)) != len(nodes) or sorted(nodes) != sorted(expected):
-        raise EvidenceError("browser collection differs from the required nodes")
+def _browser_result(store, hashes, repo, tree, files, expected) -> int:
     inventory = json_object(git_blob(repo, tree, "scripts/default_node_inventory.json"))
-    check_offline("default", inventory, _json_file(store, hashes, files["manifest"]),
-                  _file(store, hashes, files["junit"]), inputs["fingerprint"],
-                  coverage=_file(store, hashes, files["coverage"]))
     observed = junit_nodes(_file(store, hashes, files["junit"]), set(inventory))
     if not set(expected) <= set(observed):
         raise EvidenceError("browser JUnit omitted required nodes")
@@ -389,7 +387,9 @@ def _verify_test_result(store, hashes, repo, gate, run, snapshot, tree) -> int:
         raise ManualRequired(f"missing authoritative {gate} node selection")
     if gate == "browser":
         _independent_collect(store, hashes, snapshot, gate, expected, inputs, repo, tree)
-        return _browser_result(store, hashes, repo, tree, files, expected, inputs)
+        if files.get("collection") != snapshot["collections"][gate]["output"]:
+            raise EvidenceError("browser report is not linked to its independent collection")
+        return _browser_result(store, hashes, repo, tree, files, expected)
     if gate in ("focused", "owning") and run.get("selection") != expected:
         raise EvidenceError("recorded invocation omitted required nodes")
     if gate == "focused":
@@ -399,7 +399,12 @@ def _verify_test_result(store, hashes, repo, gate, run, snapshot, tree) -> int:
     return check_junit(_file(store, hashes, files["junit"]), expected)
 
 
-def _check_stage_boundaries(repo, windows, stages, base, head, tree, store, hashes) -> None:
+def _tracked_paths(details) -> dict:
+    reasons, _ = details
+    return {contour: sorted(reasons[contour]) for contour in CONTOURS}
+
+
+def _check_stage_boundaries(repo, windows, stages, base, head, tree, store, hashes, details) -> None:
     if [window.get("stage") for window in windows] != stages or len(stages) != len(set(stages)):
         raise EvidenceError("stage boundaries omit, repeat or reorder an expected stage")
     lower = base
@@ -418,7 +423,8 @@ def _check_stage_boundaries(repo, windows, stages, base, head, tree, store, hash
             if receipt["exit"] != 0 or not _argv_includes(receipt["argv"], observer) or receipt["argv"][-1] != identity:
                 raise EvidenceError("Git boundary membership was not independently captured")
             proof = _json_file(store, hashes, entry + ".log")
-            if proof.get("tree") != identity or proof.get("paths") != window.get(side):
+            if (proof.get("tree") != identity or proof.get("paths") != window.get(side)
+                    or proof["paths"] != _tracked_paths(details(identity))):
                 raise EvidenceError("contour membership proof disagrees with stage Git boundary")
         upper = window.get("head")
         if upper is None:
@@ -451,11 +457,24 @@ def _review_content(repo, kind: str, target: dict, base: str, tree: str) -> list
         raise EvidenceError("reviewed file list does not cover the complete Git range")
     fragments = []
     for path in paths:
-        diff = run_git(repo, "-c", "core.quotepath=false", "diff", "--no-ext-diff", base, tree, "--", path)
+        diff = run_git(repo, "--no-replace-objects", "-c", "core.quotepath=false", "diff", "--no-ext-diff",
+                       "--no-textconv", "--binary", "--no-full-index", base, tree, "--", path)
         if diff.returncode or not diff.stdout:
             raise EvidenceError("Git could not reproduce the reviewed material")
         fragments.append(f"=== {path} ===\n" + diff.stdout)
     return fragments
+
+
+def _check_committed_prompt(repo, base, head, prompt) -> None:
+    if not isinstance(head, str) or not re.fullmatch(r"[0-9a-f]{40}", head):
+        raise EvidenceError("invalid reviewed commit identity")
+    if git_output(repo, "--no-replace-objects", "rev-parse", "--verify", f"{head}^{{commit}}") != head:
+        raise EvidenceError("reviewed object is not the expected commit")
+    git_output(repo, "--no-replace-objects", "merge-base", "--is-ancestor", base, head)
+    tree = git_output(repo, "--no-replace-objects", "rev-parse", f"{head}^{{tree}}")
+    subject = f"Exact committed candidate {head}, tree {tree}, trusted base {base}."
+    if [line for line in prompt.splitlines() if line.startswith("Exact committed candidate ")] != [subject]:
+        raise EvidenceError("delivered committed range differs from the review identity")
 
 
 def _review_transcript(store, hashes, attempt, prompt, result) -> datetime | None:
@@ -486,13 +505,22 @@ def _review_transcript(store, hashes, attempt, prompt, result) -> datetime | Non
         return datetime.fromisoformat(process["finished"]) if process and not validation and attempt["validator_exit"] else None
     verified = None
     if process is not None and validation:
-        validator_input = attempt.get("validator_input", attempt.get("result_file"))
+        result_file = attempt.get("result_file")
+        validator_input = attempt.get("validator_input", result_file)
         verified = _observed(store, hashes, validation, role=f"validate.{attempt['role']}", stdin_digest=hashes[validator_input])
         expected = ["python3", "scripts/validate_review_result.py", "--plain"]
         if (not _argv_includes(verified["argv"], expected) or len(_inner_argv(verified["argv"])) != len(expected)
                 or verified["exit"] != attempt["validator_exit"] or attempt["validation"] != validation + ".log"
                 or datetime.fromisoformat(verified["started"]) < datetime.fromisoformat(process["finished"])):
             raise EvidenceError("validator invocation, exit or time differs from the review evidence")
+        if attempt["role"] == "astra":
+            if hashes[validator_input] != hashes.get(result_file):
+                raise EvidenceError("validator consumed a different Astra result")
+        else:
+            delivered = result if result is not None else _json_file(store, hashes, result_file)
+            paired = _json_file(store, hashes, validator_input)
+            if "findings" not in delivered or paired != {"findings": delivered["findings"]}:
+                raise EvidenceError("validator consumed different findings")
     if attempt["validator_exit"]:
         return datetime.fromisoformat(verified["finished"]) if verified else None
     transcript = store.read(attempt["transcript"], hashes.get(attempt["transcript"])).decode()
@@ -515,8 +543,6 @@ def _review_transcript(store, hashes, attempt, prompt, result) -> datetime | Non
         raise EvidenceError("recorded validator output differs from the verdict")
     if verified is None:
         return None
-    if _json_file(store, hashes, validator_input) != {"findings": result["findings"]}:
-        raise EvidenceError("validator consumed different findings")
     return datetime.fromisoformat(verified["finished"])
 
 
@@ -572,11 +598,17 @@ def _check_reviews(repo, store, checkpoint, targets, prefix, required, base, tre
             prompt = store.read(attempt["prompt"], hashes.get(attempt["prompt"])).decode()
             if any(f"=== {path} ===" not in prompt for path in attempt["files"]):
                 raise EvidenceError("review prompt lacks the stated object files")
+            if kind == "committed":
+                _check_committed_prompt(repo, base, attempt.get("target"), prompt)
             if attempt.get("target") == target["target"]:
                 if any(fragment not in prompt for fragment in material):
                     raise EvidenceError("review prompt differs from the complete reviewed material")
                 if kind == "visual" and attempt.get("role") in ("astra", "closure"):
                     _review_attachments(store, hashes, attempt, target, prompt)
+            elif kind == "committed":
+                historical = _review_content(repo, kind, attempt, base, attempt["target"])
+                if any(fragment not in prompt for fragment in historical):
+                    raise EvidenceError("historical commit review differs from the complete reviewed material")
             elif retained and attempt.get("target") == retained and attempt.get("role") == "astra":
                 historical = {**target, "target": retained, "files": attempt["files"]}
                 version = attempt.get("object_tree")
@@ -616,7 +648,11 @@ def _check_reviews(repo, store, checkpoint, targets, prefix, required, base, tre
                     note = disposition.get(identity)
                     if not isinstance(note, str) or not note.strip() or f"- Review finding {identity} — {note}" not in recorded:
                         proof.append(False)
-        verdicts.append({"gate": f"{prefix}:{kind}", "findings": len(findings), "astra_attempts": report_attempts,
+        public_attempts = [{"ordinal": item["ordinal"], "target": item["target"], "exit": item["exit"],
+                            "validator_exit": item["validator_exit"],
+                            "finding_count": None if item["findings"] is None else len(item["findings"])}
+                           for item in report_attempts]
+        verdicts.append({"gate": f"{prefix}:{kind}", "findings": len(findings), "astra_attempts": public_attempts,
                          "status": "verified" if proof and all(proof) else "manual-required"})
         if retained_target:
             verdicts[-1]["retained_astra_target"] = retained_target
@@ -667,6 +703,8 @@ def _changed_tool_names(repo: Path, base: str, tree: str, paths: set) -> set[str
             raise ManualRequired("live tool scope requires the existing change review") from exc
         selection = run_git(repo, "diff", "--unified=0", base, tree, "--", path)
         hunks = re.findall(r"^@@ [^ ]+ \+(\d+)(?:,(\d+))? @@", selection.stdout, re.M)
+        if not hunks:
+            raise ManualRequired("live scope includes indirect changes and needs a manual selection")
         tools = []
         for node in ast.walk(source):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -684,7 +722,7 @@ def _changed_tool_names(repo: Path, base: str, tree: str, paths: set) -> set[str
     return names
 
 
-def _verify_window(repo, store, checkpoint, index, window, scope, gates, current, paths) -> list:
+def _verify_window(repo, store, checkpoint, index, window, scope, gates, current, paths, changes) -> list:
     snapshot = _json_file(store, checkpoint["files"], window["snapshot"])
     if current:
         check_snapshot(snapshot, checkpoint["generation"], window["tree"], checkpoint["started"], checkpoint["sealed"])
@@ -693,7 +731,7 @@ def _verify_window(repo, store, checkpoint, index, window, scope, gates, current
     _check_environment_observations(store, checkpoint["files"], snapshot, gates, checkpoint["started"] if current else None)
     if "owning" in gates:
         inventory = json_object(git_blob(repo, window["tree"], "scripts/default_node_inventory.json"))
-        owners = paths & inventory.keys()
+        owners = (paths | changes["default"].keys()) & inventory.keys()
         observed_owners = {node.split("::", 1)[0] for node in snapshot.get("expected", {}).get("owning", ())}
         if not owners <= observed_owners:
             raise EvidenceError("owning selection omitted a changed default suite")
@@ -729,7 +767,7 @@ def _verify_window(repo, store, checkpoint, index, window, scope, gates, current
             raise EvidenceError("required shell file list differs from the candidate Git tree")
     if "live" in gates:
         try:
-            names = _changed_tool_names(repo, window["base"], window["tree"], paths)
+            names = _changed_tool_names(repo, window["base"], window["tree"], paths.union(*changes.values()))
             if not names or set(snapshot.get("expected", {}).get("live", ())) != names:
                 raise ManualRequired("live tool selection requires the existing § 6.1 confirmation")
         except ManualRequired as exc:
@@ -743,8 +781,8 @@ def _verify_window(repo, store, checkpoint, index, window, scope, gates, current
         selected, exclusions = configured_manifest(manifest, snapshot["contours"]["real"]["auth"])
         group_paths = {group: {node.split("::", 1)[0] for node in nodes} for group, nodes in selected["groups"].items()}
         known = {node.split("::", 1)[0] for nodes in manifest["groups"].values() for node in nodes}
-        real_paths = paths & (set(window.get("before", {}).get("real", ())) | set(window.get("after", {}).get("real", ())))
-        if scope == "release" or real_paths - known or not real_paths:
+        real_paths = set(changes["real"])
+        if scope == "release" or changes["real_runtime"] or real_paths - known or not real_paths:
             groups = sorted(group_paths)
         else:
             groups = sorted(group for group, members in group_paths.items() if members & real_paths)
@@ -754,7 +792,7 @@ def _verify_window(repo, store, checkpoint, index, window, scope, gates, current
             summary.append({"scope": scope, "gate": "real", "status": "manual-required",
                             "reason": "auth configuration excludes the changed real nodes", "excluded_nodes": sorted(exclusions)})
             gates = gates - {"real"}
-    for gate in sorted(gates):
+    for gate in sorted(gates, key=lambda name: (name == "browser", name)):
         try:
             selected = index.get(scope, {}).get(gate)
             if selected is None:
@@ -763,10 +801,13 @@ def _verify_window(repo, store, checkpoint, index, window, scope, gates, current
                 raise EvidenceError(f"missing {gate} result")
             run = _json_file(store, checkpoint["files"], selected)
             if gate == "browser":
-                default_name = index.get(scope, {}).get("default")
-                default_run = _json_file(store, checkpoint["files"], default_name)
-                if run["files"].get("junit") != default_run["files"].get("junit"):
-                    raise EvidenceError("browser report is not the verified default JUnit")
+                if not any(item["gate"] == "default" and item["status"] == "verified" for item in summary):
+                    raise EvidenceError("browser requires a verified default run")
+                default_run = _json_file(store, checkpoint["files"], index[scope]["default"])
+                if (run["execution"] != default_run["execution"] or run["tree"] != default_run["tree"]
+                        or any(run["files"][name] != default_run["files"][name]
+                               for name in ("junit", "manifest", "coverage"))):
+                    raise EvidenceError("browser report is not the verified default output")
             count = _verify_test_result(repo=repo, store=store, hashes=checkpoint["files"],
                                         gate=gate, run=run, snapshot=snapshot, tree=window["tree"])
             summary.append({"scope": scope, "gate": gate, "status": "verified", "count": count})
@@ -788,27 +829,34 @@ def verify(repo, store, index_name, generation, checkpoint_hash, base, tree, hea
     index = json_object(store.path(index_name).read_bytes())
     if index.get("schema_version") != 1 or not isinstance(index.get("runs"), dict):
         raise EvidenceError("invalid result selection index")
+
+    @cache
+    def details(identity):
+        return tracked_input_details(repo, identity)
+
     windows = checkpoint["windows"]
-    _check_stage_boundaries(repo, windows, stages, base, head, tree, store, checkpoint["files"])
+    _check_stage_boundaries(repo, windows, stages, base, head, tree, store, checkpoint["files"], details)
     allowed_keys = {f"{stage}:{kind}" for stage in stages for kind in ("prd", "working", "visual")}
     allowed_keys |= {"release:committed", "release:visual"}
     if not set(checkpoint.get("review_journal", {})) <= allowed_keys:
         raise EvidenceError("unknown or split budget key in complete review journal")
-    actual_inputs = {contour: sorted(path.relative_to(repo).as_posix() for path in contour_input_paths(repo, contour))
-                     for contour in CONTOURS}
-    if windows[-1].get("after") != actual_inputs:
-        raise EvidenceError("saved applicability differs from the current contour inputs")
     summary = []
     reviews = []
+    base_tree = git_output(repo, "rev-parse", f"{base}^{{tree}}")
+    previous_tree = base_tree
     for window in windows:
         scope = str(window["stage"])
         paths = changed_paths(repo, window["base"], window.get("head") or window["tree"])
+        comparison = compare_input_details(details(previous_tree), details(window["tree"]), paths)
+        changes = {**comparison["contours"], "real_runtime": comparison["real_runtime"]}
+        previous_tree = window["tree"]
         gaps = []
-        gates = applicable_gates(paths, window["before"], window["after"], "local", gaps)
+        gates = applicable_gates(paths, window["before"], window["after"], "local", gaps, changes=changes)
         if gaps:
             summary.append({"scope": scope, "gate": "applicability", "status": "manual-required", "tree": window["tree"],
                             "reason": "unclassified changed paths", "paths": sorted(gaps)})
-        window_checks = _verify_window(repo, store, checkpoint, index["runs"], window, scope, gates, window is windows[-1], paths)
+        window_checks = _verify_window(repo, store, checkpoint, index["runs"], window, scope, gates,
+                                       window is windows[-1], paths, changes)
         summary.extend(window_checks)
         required = {"prd", "working"} if gates else set()
         targets = window.get("reviews", {})
@@ -844,17 +892,19 @@ def verify(repo, store, index_name, generation, checkpoint_hash, base, tree, hea
         final = checkpoint.get("release")
         if not isinstance(final, dict):
             raise EvidenceError("missing authenticated release record")
-        if final.get("tree") != tree or final.get("head") != head or final.get("after") != actual_inputs:
+        if final.get("tree") != tree or final.get("head") != head or final.get("after") != _tracked_paths(details(tree)):
             raise EvidenceError("release record differs from the outgoing commit")
         paths = changed_paths(repo, base, head)
+        comparison = compare_input_details(details(base_tree), details(tree), paths)
+        changes = {**comparison["contours"], "real_runtime": comparison["real_runtime"]}
         gaps = []
-        gates = applicable_gates(paths, windows[0]["before"], final["after"], purpose, gaps)
+        gates = applicable_gates(paths, windows[0]["before"], final["after"], purpose, gaps, changes=changes)
         if gaps:
             summary.append({"scope": "release", "gate": "applicability", "status": "manual-required", "tree": tree,
                             "reason": "unclassified changed paths", "paths": sorted(gaps)})
         gates &= {"default", "postgres", "real", "browser", "visual", "live", "shell"}
         final = {**final, "base": base}
-        final_checks = _verify_window(repo, store, checkpoint, index["runs"], final, "release", gates, True, paths)
+        final_checks = _verify_window(repo, store, checkpoint, index["runs"], final, "release", gates, True, paths, changes)
         summary.extend(final_checks)
         target = final["reviews"].get("committed", {})
         if target.get("target") != head:

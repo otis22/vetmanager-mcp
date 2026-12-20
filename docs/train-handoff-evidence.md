@@ -73,6 +73,12 @@ python3 -m scripts.train_handoff --help
 Для рабочего diff используют дерево,
 для committed diff SHA кандидата. `review_journal` содержит полный список
 попыток по ключу `<stage>:<kind>` либо `release:committed`.
+В доставленном prompt committed diff указывают отдельную строку
+`Exact committed candidate HEAD, tree TREE, trusted base BASE.` с полными
+Git ID и полный патч этого диапазона, включая содержимое бинарных патчей.
+Это относится и к старым попыткам
+журнала. Выход проверки содержит число findings каждой попытки. Поля её
+файлов и причин доступны внутри закрытого доказательства.
 Запись ревью указывает на фактическую трассу CLI `transcript`, входной
 prompt, `metadata` запуска, результат и `validation` валидатора.
 `execution` и `validation_execution` связывают эти файлы с запусками
@@ -85,7 +91,10 @@ PNG как аргументы `-i`.
 
 Снимок `snapshot` содержит `generation`, `tree`, `captured_at`,
 `contours`, `observations` и `expected`. В `contours` хранятся входы default, PostgreSQL
-и real. В `expected` хранятся точные узлы focused, owning, fast или browser
+и real, включая применимые локальные настройки через эффективные отпечатки.
+Границы `before` и `after` берутся из сырых Git-деревьев. При сравнении
+учитывается изменение содержимого выбранных входов через внутренние ссылки.
+В `expected` хранятся точные узлы focused, owning, fast или browser
 и перечни файлов shell, если они обязательны. `collections` задаёт
 наблюдаемое выполнение независимого сбора узлов и точный выход.
 `focused_plan` связывает карту контрольных сценариев и узлов с хешем PRD.
@@ -103,6 +112,10 @@ Owning и browser
 также `summary` и `cleanup`. Для real указывают `aggregate`, `attempts`
 и `collection`. Полный append-only индекс попыток и дочерние результаты
 real должны входить в заверенный набор.
+Browser использует тот же `run.default` и его `manifest`, `junit` и `coverage`.
+Его `collection` указывает на выход отдельного наблюдаемого `collect.browser`.
+Захват `collect.browser` подтверждает выборку без дополнительных параметров
+pytest из окружения и использует штатный маркер браузера.
 `real_roots` закрепляет текущий относительный каталог каждой применимой
 области. `real-inputs` связывает настроенную среду с текущим журналом
 этого каталога. Для отдельных real-групп запись также указывает на
