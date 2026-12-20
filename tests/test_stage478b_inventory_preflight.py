@@ -42,7 +42,7 @@ def test_preflight_cli_fails_closed_on_missing_or_invalid_inventory(monkeypatch,
     assert gate.main() == 1
 
 
-def test_default_runner_rejects_drift_before_running_any_suite(monkeypatch):
+def test_default_runner_rejects_drift_before_running_any_suite(monkeypatch, tmp_path):
     from scripts import run_default_test_suite as runner
 
     calls = []
@@ -51,10 +51,15 @@ def test_default_runner_rejects_drift_before_running_any_suite(monkeypatch):
         calls.append(contour)
         raise ValueError("collected nodes differ from versioned inventory")
 
+    manifest = tmp_path / ".stage465-default-gate.json"
+    manifest.write_text('{"complete": true}')
+    monkeypatch.setattr(runner, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setenv("DEFAULT_JUNIT_XML", str(tmp_path / "default.xml"))
     monkeypatch.setattr(runner, "check_inventory", reject)
     monkeypatch.setattr(runner.subprocess, "run", lambda *a, **kw: pytest.fail("suite started before preflight"))
     assert runner.main() == 1
     assert calls == ["default"]
+    assert manifest.read_bytes() == b""
 
 
 def test_ci_preflight_blocks_default_postgres_and_validated_tree():

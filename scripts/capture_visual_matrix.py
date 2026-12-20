@@ -30,6 +30,13 @@ SCENE_STATES = {
     "ready_oauth_other": "ready",
 }
 EXTRA_SCENES = ("issued", "landing", "inventory_issuance", "feedback_pending", "feedback_answered")
+EXTRA_READY = {
+    "issued": "#issued-token-panel",
+    "landing": "#examples",
+    "inventory_issuance": '[data-testid="token-manual-form"]',
+    "feedback_pending": '[data-feedback-id="41"]',
+    "feedback_answered": '[data-feedback-id="42"]',
+}
 VIEWPORTS = {"desktop": (1440, 900), "phone": (390, 844)}
 
 
@@ -140,6 +147,11 @@ def open_visual_scene(page, scene: str) -> None:
         for selector in ('[data-testid="token-section"]',
                          '[data-testid="token-manual-form"]'):
             page.locator(selector).evaluate("element => element.open = true")
+    if scene in SCENE_STATES:
+        ready = f'[data-activation-state="{SCENE_STATES[scene]}"]'
+    else:
+        ready = EXTRA_READY[scene]
+    page.locator(ready).wait_for(state="visible")
 
 
 def capture(output_dir: Path) -> list[dict[str, str]]:
@@ -158,7 +170,6 @@ def capture(output_dir: Path) -> list[dict[str, str]]:
                     page = context.new_page()
                     page.set_content(html, wait_until="domcontentloaded")
                     open_visual_scene(page, scene)
-                    page.wait_for_timeout(150)
                     modes = ("full", "first") if device == "phone" else ("full",)
                     for mode in modes:
                         key = f"{scene}:{theme}:{device}-{mode}"
