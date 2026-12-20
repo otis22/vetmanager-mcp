@@ -4,6 +4,19 @@
 
 ## Этап 535. Точные зависимости тестовых контуров — 20.12.2026
 
+- 20.12 этап 535 и подзадачи 535.1–535.4 закрыты после зелёного
+  [PR №133](https://github.com/otis22/vetmanager-mcp/pull/133) на SHA
+  `e619ceb47c56a5e2ab1dabe0b0d4ffc054593c78`. Прошли [Tests](https://github.com/otis22/vetmanager-mcp/actions/runs/50602628052) с полным
+  продуктовым контуром и publication-fixtures, [Docs Check](https://github.com/otis22/vetmanager-mcp/actions/runs/50602627892)
+  и [Tracked source](https://github.com/otis22/vetmanager-mcp/actions/runs/50602627895).
+  [Incoming commits](https://github.com/otis22/vetmanager-mcp/actions/runs/50602627965/job/156140790594) подтвердил
+  `SCAN_BASE=444df758a6440731a486bd1a7ff869b9217958fc` и тот же `SCAN_HEAD`.
+  Закрывающий Codex Spark по пакету исправлений дал 0 findings на
+  дереве `952c5f8e63e898327665c1a0cb75a82a93e6bb48`. Локальные отчёты подтверждают
+  fast 4 325, default 5 862, browser 25 в том же JUnit, PostgreSQL 8 и
+  real 149 в восьми группах. Статусный коммит меняет Roadmap и журнал
+  решений. Итоговая сдача требует зелёного CI на его собственном SHA.
+
 - Для PRD выполнены три запуска Spark. Первый вернул непригодные имена
   `files_read`, два следующих прошли валидатор. Последний Spark проверил
   то же дерево, что и первое сильное ревью. Astra подтвердила два важных
