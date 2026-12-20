@@ -5,6 +5,12 @@ description: Review vetmanager-mcp changes with Spark candidate passes, Astra ve
 
 # Super Review
 
+An explicit request for this command produces a
+[supplemental review](../../../docs/workflow-authority.md#факультативный-обзор).
+If a stage also needs a mandatory gate, use its separate review journal,
+model contract, exact subject and validator result under AGENTS.
+Report flags apply only to the report. They never discharge a gate.
+
 Use this skill when the user asks for super-review, deep review, Spark scout review, or cross-model arbitration in this repository. `AGENTS.md` and `.cursor/rules/agent-workflow.mdc` are the current source of truth for review gates, budgets, CI and the release train.
 
 ## Scope and output
@@ -13,7 +19,7 @@ Use this skill when the user asks for super-review, deep review, Spark scout rev
 - Exploratory report flags `--no-spark` and `--no-arbitration` may be used only when the user explicitly requests a reduced report. They never satisfy a mandatory PRD, visual or committed diff gate; a gate always requires Spark or its documented exhausted-budget rationale and a strong Astra verdict.
 - Report: `artifacts/review/{YYYY-MM-DD}-{scope_slug}-stage-{N}.md`, unless the user requests a different destination.
 - Candidate findings: YAML with `severity`, `reviewer`, `category`, `file`, `lines`, `problem`, `why_it_matters`, `suggested_fix`, `confidence`. Record dismissed recurring findings in `artifacts/review/inadequate-findings-index.md` when writing a super-review report.
-- If this skill is used as a workflow gate, its final gate verdict is the schema-valid `findings` JSON from Astra. A Markdown report or YAML candidate list alone is not a gate verdict.
+- Run mandatory workflow gates separately under AGENTS. Their final gate verdict is the schema-valid `findings` JSON from Astra. A Markdown report or YAML candidate list alone is not a gate verdict.
 
 ## Multi-role report coverage
 

@@ -1599,6 +1599,10 @@
     "count": 25,
     "sha256": "60098ae2fe1cccb21b7c29758c47420a5ae7ed16479fd122b2d890c21d14ba7e"
   },
+  "tests/test_stage537_workflow_contract.py": {
+    "count": 38,
+    "sha256": "b87bc7b24ffcd46790588143538d6c91e8547ce6ba5dfc55089cf19e164ebb1e"
+  },
   "tests/test_stage87_post_migration.py": {
     "count": 8,
     "sha256": "a57d9b48d50ed35aa08ce1052d8bc74eed75f38064f72945d09ccdb804e83967"
