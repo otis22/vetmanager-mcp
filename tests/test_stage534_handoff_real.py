@@ -1,0 +1,113 @@
+"""Exercise native real aggregates, exact pointers and private child bindings."""
+
+import hashlib
+import json
+import time
+
+import pytest
+
+from scripts.real_group_gate import manifest_hash
+
+
+NODE = "tests/test_article.py::test_read"
+GROUP = "read"
+ATTEMPT = "read-123456789abc"
+
+
+@pytest.fixture
+def real_bundle(tmp_path):
+    root = tmp_path / "private"
+    root.mkdir(mode=0o700)
+    directory = root / ATTEMPT
+    directory.mkdir()
+    hashes = {}
+
+    def write(path, content):
+        raw = content if isinstance(content, str) else json.dumps(content)
+        (root / path).write_text(raw)
+        hashes[path] = hashlib.sha256(raw.encode()).hexdigest()
+
+    manifest = {
+        "schema_version": 1, "marker_expression": "real_api or real_browser",
+        "groups": {GROUP: [NODE]}, "required_nodes": [NODE], "shared_helpers": [],
+    }
+    configured = {**manifest, "not_configured": {}}
+    runtime = {
+        "manifest_hash": manifest_hash(configured), "runtime_fingerprint": "runtime",
+        "test_fingerprint": "tests", "dependency_fingerprint": "dependencies",
+        "contour_identity": "contour", "image_id": "sha256:synthetic"
+    }
+    counts = {"passed": 1, "failed": 0, "skipped-not-configured": 0, "skipped-error": 0}
+    write("collection.log", NODE + "\n")
+    write("attempts.jsonl", json.dumps({"group": GROUP, "directory": ATTEMPT}) + "\n")
+    write(f"{ATTEMPT}/shard.json", {**runtime, "group": GROUP, "nodes": [NODE],
+                                    "created_at": time.time(), "results": {"test": 0, "cleanup": 0}})
+    write(f"{ATTEMPT}/summary.json", {"results": {"cleanup": 0}})
+    write(f"{ATTEMPT}/cleanup.log", "synthetic cleanup\n")
+    write(f"{ATTEMPT}/{GROUP}.xml", '<testsuite><testcase classname="tests.test_article" name="test_read"/></testsuite>')
+    write(f"{ATTEMPT}/{GROUP}.outcome.json", {"collected": 1, "nodes": {NODE: "passed"}, "counts": counts})
+    write("aggregate-chosen.json", {"status": "passed", "not_configured": {}, "groups": {GROUP: {
+        "nodes": [NODE], "test_exit": 0, "cleanup_exit": 0, "runtime_fingerprint": "runtime",
+        "test_fingerprint": "tests", "outcome": counts, "evidence_dir": str(directory),
+    }}})
+    write("aggregate-newer.json", {"status": "passed", "not_configured": {}, "groups": {GROUP: {
+        "nodes": [NODE], "test_exit": 0, "cleanup_exit": 0, "runtime_fingerprint": "earlier runtime",
+        "test_fingerprint": "tests", "outcome": counts, "evidence_dir": str(directory),
+    }}})
+    return root, manifest, {GROUP: runtime}, hashes, write
+
+
+@pytest.mark.parametrize("mutation, diagnostic", [
+    (None, None), ("other-aggregate", "different attempt"), ("extra-collected", "collection"),
+    ("new-attempt", "latest"), ("substituted-child", "digest"), ("bad-cleanup", "cleanup"),
+    ("stale-inputs", "runtime_fingerprint"), ("stale-age", "stale or future"), ("auth-exclusion", "auth"),
+])
+def test_exact_real_aggregate_and_current_collection(real_bundle, mutation, diagnostic):
+    from scripts.train_handoff_core import ArtifactStore, EvidenceError
+    from scripts.train_handoff_results import check_real
+
+    root, manifest, expected, hashes, write = real_bundle
+    aggregate = "aggregate-chosen.json"
+    if mutation == "other-aggregate":
+        aggregate = "aggregate-newer.json"
+    if mutation == "extra-collected":
+        write("collection.log", NODE + "\ntests/test_new.py::test_new\n")
+    if mutation == "new-attempt":
+        write("attempts.jsonl", (root / "attempts.jsonl").read_text()
+              + json.dumps({"group": GROUP, "directory": "read-123456789abd"}) + "\n")
+    if mutation == "substituted-child":
+        (root / f"{ATTEMPT}/{GROUP}.xml").write_text("<testsuite/>")
+    if mutation == "bad-cleanup":
+        write(f"{ATTEMPT}/summary.json", {"results": {"cleanup": 1}})
+    if mutation == "stale-inputs":
+        expected[GROUP]["runtime_fingerprint"] = "different runtime"
+    if mutation == "stale-age":
+        name = f"{ATTEMPT}/shard.json"
+        write(name, dict(json.loads((root / name).read_text()), created_at=time.time() - 86401))
+    if mutation == "auth-exclusion":
+        payload = json.loads((root / aggregate).read_text())
+        write(aggregate, dict(payload, not_configured={NODE: "user-token"}))
+    if diagnostic:
+        with pytest.raises(EvidenceError, match=diagnostic):
+            check_real(ArtifactStore(root), hashes, manifest, expected, {}, aggregate)
+    else:
+        assert check_real(ArtifactStore(root), hashes, manifest, expected, {}, aggregate) == 1
+
+
+def test_real_aggregate_uses_the_nested_attempt_root(tmp_path, real_bundle):
+    from scripts.train_handoff_core import ArtifactStore
+    from scripts.train_handoff_results import check_real
+
+    root, manifest, expected, hashes, write = real_bundle
+    assert root.parent == tmp_path
+    root.rename(tmp_path / "real")
+    bundle = tmp_path / "real"
+    name = "aggregate-chosen.json"
+    data = json.loads((bundle / name).read_text())
+    data["groups"][GROUP]["evidence_dir"] = str(bundle / ATTEMPT)
+    raw = json.dumps(data)
+    (bundle / name).write_text(raw)
+    hashes[name] = hashlib.sha256(raw.encode()).hexdigest()
+    top = {f"real/{key}": digest for key, digest in hashes.items()}
+    assert check_real(ArtifactStore(tmp_path), top, manifest, expected, {}, "real/" + name,
+                      attempts_path="real/attempts.jsonl", collection_path="real/collection.log") == 1

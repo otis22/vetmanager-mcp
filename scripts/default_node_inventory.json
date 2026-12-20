@@ -1579,6 +1579,22 @@
     "count": 74,
     "sha256": "c9e793b2a72282cb8f43df111ead8cf03529290a703371a77c65b1ecb500401d"
   },
+  "tests/test_stage534_handoff_capture.py": {
+    "count": 21,
+    "sha256": "0e65fa6189b2c458f39a15cc5c676c72378de113201164de4bd2e4103cc484b2"
+  },
+  "tests/test_stage534_handoff_real.py": {
+    "count": 10,
+    "sha256": "a29f6bec00455ae1740e25984b530723b3f43d381121f63142cb136a797ed47d"
+  },
+  "tests/test_stage534_handoff_records.py": {
+    "count": 13,
+    "sha256": "4f207c95c050f86c3a08844e46493c4bd7312a04c96e380f9611fef3d1340d7e"
+  },
+  "tests/test_stage534_handoff_reviews.py": {
+    "count": 15,
+    "sha256": "058ba664918e02540373a7829ccea50f79cc50538d8dd72d5a17a212a80b21de"
+  },
   "tests/test_stage87_post_migration.py": {
     "count": 8,
     "sha256": "a57d9b48d50ed35aa08ce1052d8bc74eed75f38064f72945d09ccdb804e83967"
