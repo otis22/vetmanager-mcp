@@ -91,7 +91,7 @@ def owned_container(container_id, project, service="pg"):
     return info["Id"]
 
 
-def supervise(command, compose, project, hook, log_path):
+def supervise(command, compose, project, hook, log_path, *, pass_fds=()):
     """Run pytest, stopping PostgreSQL only after its upstream write returned."""
     hook = Path(hook)
     assert hook.is_dir() and not any(hook.iterdir())
@@ -100,22 +100,23 @@ def supervise(command, compose, project, hook, log_path):
     stopped = False
     released = False
     deadline = None
+    inherited = {"pass_fds": pass_fds} if pass_fds else {}
     with Path(log_path).open("w") as log:
-        process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
+        process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, **inherited)
         try:
             while process.poll() is None:
                 if not released and (hook / "entered").exists():
                     owned_container(pg_id, project)
                     stopped = True
                     subprocess.run(["docker", "stop", "-t", "3", pg_id], check=True,
-                                   stdout=log, stderr=log)
+                                   stdout=log, stderr=log, **inherited)
                     released = True
                     (hook / "release").touch()
                     deadline = time.monotonic() + 60
                 if stopped and (hook / "write_done").exists():
                     owned_container(pg_id, project)
                     subprocess.run([*compose, "up", "-d", "--wait", "pg"], check=True,
-                                   stdout=log, stderr=log)
+                                   stdout=log, stderr=log, **inherited)
                     stopped = False
                     (hook / "restored").touch()
                 if stopped and time.monotonic() > deadline:
@@ -127,7 +128,7 @@ def supervise(command, compose, project, hook, log_path):
                 if stopped:
                     owned_container(pg_id, project)
                     subprocess.run([*compose, "up", "-d", "--wait", "pg"], check=True,
-                                   stdout=log, stderr=log)
+                                   stdout=log, stderr=log, **inherited)
                     (hook / "restored").touch()
             finally:
                 if process.poll() is None:

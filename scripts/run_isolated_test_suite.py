@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -21,7 +22,8 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.real_group_gate import (MANIFEST, digest_files, manifest_hash, runtime_files,
                                      test_files, validate_aggregate, validate_manifest, load_latest_attempts,
-                                     validate_shard, configured_manifest)
+                                     latest_attempt_directories, validate_shard, configured_manifest)
+from scripts.isolated_run_state import real_lease, write_record
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.test_recovery_supervisor import (
@@ -140,12 +142,53 @@ def main():
     parser.add_argument("--evidence-dir", type=Path)
     parser.add_argument("--build", action="store_true")
     parser.add_argument("--suite", choices=("all", "default", "real", "postgres", "recovery", "focus"), default="all")
-    parser.add_argument("--group")
-    parser.add_argument("--list-groups", action="store_true")
-    parser.add_argument("--validate-manifest", action="store_true")
-    parser.add_argument("--aggregate", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--group")
+    mode.add_argument("--list-groups", action="store_true")
+    mode.add_argument("--validate-manifest", action="store_true")
+    mode.add_argument("--aggregate", action="store_true")
+    mode.add_argument("--reconcile-real", type=Path)
     parser.add_argument("tests", nargs="*")
     args = parser.parse_args()
+    if args.reconcile_real is not None:
+        with real_lease(recovery=True) as lease:
+            lease.reconcile(json.loads(args.reconcile_real.read_text()))
+        return 0
+    with ExitStack() as lifetime:
+        lease = None
+        if args.group or (not (args.list_groups or args.aggregate or args.validate_manifest)
+                          and args.suite in ("all", "real", "recovery", "focus")):
+            lease = lifetime.enter_context(real_lease())
+        return run_isolated(args, parser, lifetime, lease)
+
+
+def _check_group_retry(root, latest, group, *, preparation_reconciled=False):
+    if group not in latest:
+        return
+    try:
+        path = root / latest[group] / "summary.json"
+        if preparation_reconciled and not path.exists():
+            return
+        summary = json.loads(path.read_text())
+        steps = summary["steps"]
+        if (not isinstance(steps, dict) or {"auth", "real-group"} & steps.keys()
+                or not (preparation_reconciled or summary["results"]["cleanup"] == 0)):
+            raise ValueError("incomplete preparation or external step")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError("Previous group attempt cannot be repeated from its saved state") from exc
+
+
+def _publish_group_cleanup(manifest, evidence):
+    path = evidence / "shard.json"
+    shard = json.loads(path.read_text())
+    shard["results"]["cleanup"] = 0
+    expected = {key: shard[key] for key in (
+        "manifest_hash", "runtime_fingerprint", "test_fingerprint", "dependency_fingerprint", "contour_identity")}
+    validate_shard(manifest, shard, evidence, expected)
+    write_record(path, shard)
+
+
+def run_isolated(args, parser, lifetime, lease=None):
     manifest = json.loads(MANIFEST.read_text())
     if args.list_groups:
         for name, nodes in manifest["groups"].items():
@@ -157,20 +200,20 @@ def main():
         manifest, not_configured = configured_manifest(manifest, resolved_group_environment(args.env_file))
     if args.aggregate:
         if args.evidence_dir is None:
-            parser.error("aggregate requires --evidence-dir")
+            raise ValueError("aggregate requires --evidence-dir")
         root = args.evidence_dir.resolve()
         if root == ROOT or ROOT in root.parents or not root.is_dir() or root.stat().st_mode & 0o077:
             raise ValueError("aggregate evidence root must be private and outside repository")
+        lock = lifetime.enter_context((root / "run.lock").open("a"))
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise ValueError("group run is still active") from exc
         validation = root / ("aggregate-collect-" + uuid.uuid4().hex[:12])
         subprocess.run([sys.executable, str(Path(__file__)), "--validate-manifest",
                         "--evidence-dir", str(validation),
                         *(item for path in args.env_file for item in ("--env-file", path))],
                        cwd=ROOT, check=True)
-        lock = (root / "run.lock").open("a")
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
-            raise ValueError("group run is still active") from exc
         attempts = load_latest_attempts(root)
         env_paths = args.env_file or ([str(ROOT / ".env")] if (ROOT / ".env").exists() else [])
         environment = dict(os.environ)
@@ -204,45 +247,44 @@ def main():
     if args.group and args.group not in manifest["groups"]:
         parser.error("unknown real group")
     if args.group and args.evidence_dir is None:
-        parser.error("group requires --evidence-dir")
+        raise ValueError("group requires --evidence-dir")
+    live_fingerprint = digest_files(runtime_files()) if lease is not None else None
+    if lease is not None:
+        lease.check_scope(live_fingerprint, args.group or "*")
     evidence_root = args.evidence_dir.resolve() if args.group else None
     if args.group:
         if evidence_root == ROOT or ROOT in evidence_root.parents:
-            parser.error("evidence must be outside repository")
+            raise ValueError("evidence must be outside repository")
         evidence_root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        initial_runtime = digest_files(runtime_files())
+        initial_runtime = live_fingerprint
         initial_tests = digest_files(test_files(manifest, args.group))
         if evidence_root.stat().st_mode & 0o077:
-            parser.error("evidence root is accessible to other users")
-        run_lock = (evidence_root / "run.lock").open("a")
+            raise ValueError("evidence root is accessible to other users")
+        run_lock = lifetime.enter_context((evidence_root / "run.lock").open("a"))
         try:
             fcntl.flock(run_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise ValueError("another group is using this upstream guard") from exc
         index_path = evidence_root / "attempts.jsonl"
         args.build = group_image_build_required(evidence_root, requested=args.build)
-        if index_path.exists() and args.group != "write-restore":
-            latest_write = None
-            for line in index_path.read_text().splitlines():
-                entry = json.loads(line)
-                if entry["group"] == "write-restore":
-                    latest_write = entry
-            if latest_write is not None:
-                path = evidence_root / latest_write["directory"] / "shard.json"
-                if not path.is_file() or json.loads(path.read_text()).get("results") != {"test": 0, "cleanup": 0}:
-                    raise ValueError("unfinished write/restore group blocks later groups")
+        latest = latest_attempt_directories(evidence_root) if index_path.exists() else {}
+        preparation_reconciled = args.group in latest and lease.was_reconciled(
+            evidence_root / latest[args.group], args.group, "preparation")
+        _check_group_retry(evidence_root, latest, args.group, preparation_reconciled=preparation_reconciled)
+        if args.group != "write-restore" and "write-restore" in latest:
+            attempt = evidence_root / latest["write-restore"]
+            path = attempt / "shard.json"
+            resolved = lease.was_reconciled(attempt, "write-restore", "live")
+            if not resolved and (not path.is_file() or json.loads(path.read_text()).get("results") != {"test": 0, "cleanup": 0}):
+                raise ValueError("unfinished write/restore group blocks later groups")
         evidence = evidence_root / (args.group + "-" + uuid.uuid4().hex[:12])
-        with index_path.open("a") as stream:
-            fcntl.flock(stream, fcntl.LOCK_EX)
-            stream.write(json.dumps({"group": args.group, "directory": evidence.name}) + "\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-            fcntl.flock(stream, fcntl.LOCK_UN)
     else:
         evidence = (args.evidence_dir or Path(tempfile.mkdtemp(prefix="vetmanager-tests-"))).resolve()
     if evidence == ROOT or ROOT in evidence.parents:
-        parser.error("Evidence and generated credentials must be outside the repository")
-    evidence.mkdir(parents=True, exist_ok=True)
+        raise ValueError("Evidence and generated credentials must be outside the repository")
+    evidence.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if evidence.stat().st_mode & 0o077:
+        raise ValueError("Evidence directory must be private")
     if (evidence / "summary.json").exists():
         parser.error("Use a new evidence directory for each run")
     hook = evidence / "pg-hook"
@@ -279,16 +321,24 @@ def main():
     compose += ["--env-file", str(runtime), "--env-file", str(auth),
                 "-f", str(ROOT / "docker-compose.test.yml"), "-f", str(override)]
     summary = {"project": project, "sha": subprocess.check_output(
-        ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(), "results": {}}
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(), "results": {}, "steps": {}}
+    pass_fds = lease.pass_fds if lease is not None else ()
+
+    def persist():
+        write_record(evidence / "summary.json", summary)
 
     def run(name, command, recovery=False):
+        if lease is not None and name in ("auth", "real-group", "real", "focus"):
+            lease.mark_live()
+        summary["steps"][name] = None
+        persist()
         print(f"Running {name}; evidence: {evidence / (name + '.log')}", flush=True)
         if recovery:
-            code = supervise(command, compose, project, hook, evidence / (name + ".log"))
+            code = supervise(command, compose, project, hook, evidence / (name + ".log"), pass_fds=pass_fds)
         else:
             with (evidence / (name + ".log")).open("w") as log:
                 process = subprocess.Popen(command, cwd=ROOT, stdout=log,
-                                           stderr=subprocess.STDOUT, start_new_session=True)
+                                           stderr=subprocess.STDOUT, start_new_session=True, pass_fds=pass_fds)
                 try:
                     code = process.wait()
                 except BaseException:
@@ -300,7 +350,8 @@ def main():
                         process.wait(timeout=5)
                     raise
         summary["results"][name] = code
-        (evidence / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+        summary["steps"][name] = code
+        persist()
         print(f"{name}: exit {code}", flush=True)
         return code
 
@@ -315,14 +366,23 @@ def main():
     def terminate(_sig, _frame):
         raise KeyboardInterrupt
 
+    live_verified = False
+    if lease is not None:
+        lease.claim(project, live_fingerprint, args.group or "*", evidence)
     prior = signal.signal(signal.SIGTERM, terminate)
     try:
+        if args.group:
+            persist()
+            with index_path.open("a") as stream:
+                fcntl.flock(stream, fcntl.LOCK_EX)
+                stream.write(json.dumps({"group": args.group, "directory": evidence.name}) + "\n")
+                stream.flush()
+                os.fsync(stream.fileno())
         if args.build and run("build", [*compose, "build", "test"]):
             return 1
-        if not (args.group or args.validate_manifest) and args.suite in ("postgres", "all"):
-            summary["test_image_id"] = resolve_test_image_id(compose)
+        summary["test_image_id"] = resolve_test_image_id(compose)
         if args.group:
-            pin_group_image(evidence_root, resolve_test_image_id(compose))
+            pin_group_image(evidence_root, summary["test_image_id"])
         if run("startup", [*compose, "up", "-d", "--wait", "pg", "redis"]):
             return 1
         for database in ("stage385", "stage400", "stage408"):
@@ -369,10 +429,11 @@ def main():
                      "test_fingerprint": tests_before, "dependency_fingerprint": hashlib.sha256(dependency.encode()).hexdigest(),
                      "contour_identity": contour, "image_id": image_id,
                      "results": {"test": summary["results"]["real-group"], "cleanup": 1}}
-            (evidence / "shard.json").write_text(json.dumps(shard, indent=2) + "\n")
+            write_record(evidence / "shard.json", shard)
             if before != digest_files(runtime_files()) or tests_before != digest_files(test_files(manifest, args.group)):
                 raise ValueError("sources changed during group run")
-            return 0
+            live_verified = shard["results"]["test"] == 0
+            return int(not live_verified)
         if args.suite in ("default", "all"):
             run("default", test_command("python", "scripts/run_default_test_suite.py"))
         if args.suite in ("postgres", "all"):
@@ -392,11 +453,11 @@ def main():
             except (OSError, ValueError):
                 real_junit_code = 1
             summary["results"]["real-junit-result"] = real_junit_code
-            (evidence / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+            persist()
         if args.suite in ("focus", "recovery"):
             nodes = args.tests or (["tests/test_stage385_pg_recovery_live.py"] if args.suite == "recovery" else [])
             if not nodes:
-                parser.error("focus requires explicit pytest node IDs")
+                raise ValueError("focus requires explicit pytest node IDs")
             run("focus", test_command("python", "-W", "error", "-m", "pytest", "-v", "-rs",
                 "--junitxml=/evidence/focus.xml", *nodes, real=True), recovery=True)
             try:
@@ -405,7 +466,7 @@ def main():
             except (OSError, ValueError):
                 focus_code = 1
             summary["results"]["focus-result"] = focus_code
-            (evidence / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+            persist()
             if args.suite == "recovery":
                 try:
                     validate_recovery_result(evidence / "focus.xml")
@@ -413,8 +474,9 @@ def main():
                 except (OSError, ValueError):
                     code = 1
                 summary["results"]["recovery-result"] = code
-                (evidence / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-        return int(any(summary["results"].values()))
+                persist()
+        live_verified = not any(summary["results"].values())
+        return int(not live_verified)
     finally:
         signal.signal(signal.SIGTERM, prior)
         ids = subprocess.check_output([*compose, "ps", "-a", "-q"], text=True).split()
@@ -422,14 +484,11 @@ def main():
             owned_container(container, project, service=None)
         if run("cleanup", [*compose, "down", "-v", "--remove-orphans"]):
             raise RuntimeError("Isolated test cleanup failed")
-        if args.group and (evidence / "shard.json").exists():
-            shard = json.loads((evidence / "shard.json").read_text())
-            shard["results"]["cleanup"] = 0
-            (evidence / "shard.json").write_text(json.dumps(shard, indent=2) + "\n")
-            validate_shard(manifest, shard, evidence, {key: shard[key] for key in (
-                "manifest_hash", "runtime_fingerprint", "test_fingerprint", "dependency_fingerprint", "contour_identity")})
-        if args.group:
-            run_lock.close()
+        if lease is not None and (live_verified or lease.owner["phase"] == "preparation"):
+            publish = None
+            if args.group and live_verified:
+                publish = lambda: _publish_group_cleanup(manifest, evidence)
+            lease.complete(publish=publish)
 
 
 if __name__ == "__main__":

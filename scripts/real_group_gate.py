@@ -149,8 +149,8 @@ def validate_aggregate(manifest, attempts, directory, expected_by_group):
     return True
 
 
-def load_latest_attempts(root):
-    """Keep the append-only index, but load evidence only for each latest attempt."""
+def latest_attempt_directories(root):
+    """Read the latest directory of each indexed attempt, including unfinished ones."""
     root = Path(root)
     latest = {}
     try:
@@ -165,8 +165,17 @@ def load_latest_attempts(root):
             latest[entry["group"]] = entry["directory"]
         if not latest:
             raise ValueError("empty attempt index")
+        return latest
+    except (OSError, json.JSONDecodeError, TypeError) as exc:
+        raise ValueError("missing or invalid latest real attempt index") from exc
+
+
+def load_latest_attempts(root):
+    """Keep the append-only index, but load evidence only for each latest attempt."""
+    root = Path(root)
+    try:
         attempts = {}
-        for group, directory in latest.items():
+        for group, directory in latest_attempt_directories(root).items():
             path = root / directory
             shard = json.loads((path / "shard.json").read_text())
             if not isinstance(shard, dict) or shard.get("group") != group:
