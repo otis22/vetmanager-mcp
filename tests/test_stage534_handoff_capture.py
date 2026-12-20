@@ -224,6 +224,43 @@ def test_cli_applies_scope_without_claiming_release(mode, paths, expected, tmp_p
     assert json.loads(capsys.readouterr().out)["status"] == expected[1]
 
 
+def test_focused_plan_can_precede_the_implementation_tree(tmp_path, monkeypatch):
+    from scripts import train_handoff as handoff
+
+    early_tree, final_tree = "a" * 40, "b" * 40
+    prd_path = "PRD/synthetic.md"
+    prd = b"### 534.1 Synthetic control\n"
+    prd_digest = handoff.sha256(prd)
+    nodes = ["tests/test_example.py::test_example"]
+    receipt = {"checkout": {"tree": early_tree, "cwd": str(tmp_path)}, "exit": 0,
+               "argv": ["python3", "-m", "scripts.capture_train_handoff", "focused-plan", "synthetic.json"]}
+    snapshot = {"tree": final_tree, "expected": {"focused": nodes, "owning": nodes},
+                "focused_plan": "plan.json.log", "focus_plan_execution": "plan.json"}
+    files = {"snapshot.json": snapshot, "plan.json": receipt, "plan.json.log":
+             {"prd_sha256": prd_digest, "controls": {"534.1": {"nodes": nodes}}}}
+    window = {"snapshot": "snapshot.json", "tree": final_tree,
+              "reviews": {"prd": {"path": prd_path, "target": prd_digest}}}
+
+    def observe(_store, _hashes, name, *, role, repo, tree):
+        assert role == "plan.focused" and repo == tmp_path
+        if tree != early_tree:
+            raise handoff.EvidenceError("observed execution checkout or tree differs")
+        return files[name]
+
+    contents = {early_tree: prd, final_tree: prd}
+    monkeypatch.setattr(handoff, "_observed", observe)
+    monkeypatch.setattr(handoff, "_json_file", lambda _store, _hashes, name: files[name])
+    monkeypatch.setattr(handoff, "git_blob", lambda _repo, tree, _path: contents[tree])
+    monkeypatch.setattr(handoff, "_check_environment_observations", lambda *_: None)
+    monkeypatch.setattr(handoff, "_verify_test_result", lambda **_: len(nodes))
+    args = (tmp_path, None, {"files": {}}, {"534": {"focused": "plan.json"}}, window,
+            "534", {"focused"}, False, set(), {})
+    assert handoff._verify_window(*args) == [{"scope": "534", "gate": "focused", "status": "verified", "count": 1}]
+    contents[early_tree] = b"### 534.1 Different PRD\n"
+    with pytest.raises(handoff.EvidenceError, match="PRD"):
+        handoff._verify_window(*args)
+
+
 def test_browser_authenticates_the_default_producer(tmp_path, monkeypatch):
     from scripts import train_handoff as handoff
 

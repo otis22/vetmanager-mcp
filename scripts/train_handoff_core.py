@@ -203,6 +203,8 @@ def applicable_gates(paths: set[str], before: dict, after: dict, purpose: str,
     effective = {name: paths & members if changes is None else set(changes[name])
                  for name, members in inputs.items()}
     gates = {name for name, affected in effective.items() if affected}
+    if changes and changes.get("real_runtime"):
+        gates.add("real")
     for path in paths - owned:
         if path in DOC_FILES or (path.startswith(("docs/", "PRD/")) and path.endswith(".md")):
             continue
@@ -216,6 +218,8 @@ def applicable_gates(paths: set[str], before: dict, after: dict, purpose: str,
         gates.add("live")
     if any(path.startswith(("web_", "auth_web", "web/", "templates/", "static/", "landing_page")) for path in affected_paths):
         gates.update(("default", "browser", "visual"))
+    if affected_paths & {"scripts/capture_visual_matrix.py", "tests/account_page_fixtures.py"}:
+        gates.add("visual")
     if "default" in gates:
         gates.update(("focused", "owning", "fast"))
     if purpose == "release":

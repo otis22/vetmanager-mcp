@@ -26,7 +26,7 @@ def attempt(role, ordinal, *, target=OBJECT, failed=False, kind="prd", second=0)
 
 @pytest.mark.parametrize("mutation, diagnostic", [
     ("wrong-model", "model"), ("order", "preceding Spark"), ("different-target", "preceding Spark"),
-    ("architecture-split", "attempt sequence"), ("bad-cli", "version"), ("missing-files", "files_read"),
+    ("architecture-split", "attempt sequence"), ("bad-cli", "version"), ("missing-files", "preceding Spark"),
     ("empty-result", "findings"), (None, None),
 ])
 def test_exact_review_requires_valid_role_and_same_subject(mutation, diagnostic):
@@ -94,13 +94,16 @@ def test_failed_spark_starts_cannot_reset_preflight_budget():
         check_review_history("prd", entries, REVIEWED)
 
 
-def test_spark_exhaustion_uses_finished_attempts_for_astra_retry():
+@pytest.mark.parametrize("findings_only_validation", [False, True])
+def test_spark_exhaustion_uses_finished_attempts_for_astra_retry(findings_only_validation):
     from scripts.train_handoff_core import EvidenceError
     from scripts.train_handoff_reviews import check_review_history
 
     older = "e" * 64
     invalid = attempt("spark", 1, target=older, failed=True)
     invalid["exit"] = 0
+    if findings_only_validation:
+        invalid.update(validator_exit=0, result={"findings": [], "files_read": ["not-a-repository-file"]})
     first = attempt("astra", 1, target=older, second=4)
     third = attempt("spark", 3, target=older, second=6)
     retry = attempt("astra", 2, second=8)

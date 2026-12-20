@@ -1580,20 +1580,20 @@
     "sha256": "c9e793b2a72282cb8f43df111ead8cf03529290a703371a77c65b1ecb500401d"
   },
   "tests/test_stage534_handoff_capture.py": {
-    "count": 23,
-    "sha256": "8f982c4b6dbd78ab9b28f62e8fe3bd8890860c725f6ab95b25b30291647bb264"
+    "count": 24,
+    "sha256": "52600b5db050666b18313ef6191c2e7983c0b903bdcc988a33e02f0deec5119d"
   },
   "tests/test_stage534_handoff_real.py": {
-    "count": 11,
-    "sha256": "cd0f5bb470cc8122ab08764051be3e8fc9575b341ec50191f71add692a599cfc"
+    "count": 12,
+    "sha256": "4a0575deaa4c55cf270d9154cacde7bed13f7607eddfb2237489a81fd22c573a"
   },
   "tests/test_stage534_handoff_records.py": {
-    "count": 13,
-    "sha256": "4f207c95c050f86c3a08844e46493c4bd7312a04c96e380f9611fef3d1340d7e"
+    "count": 16,
+    "sha256": "29fa7c466115d694b0736d716a15db20b5a35715a31aa50c4018802355faa220"
   },
   "tests/test_stage534_handoff_reviews.py": {
-    "count": 21,
-    "sha256": "63189f34c1009f941dd37411314c58bf32820b32c078c3c47bf1a71ad29d6dcd"
+    "count": 22,
+    "sha256": "8590810ab27dee7c6b3391018e47904dbb35f75e6d7947055b6797b054742c81"
   },
   "tests/test_stage87_post_migration.py": {
     "count": 8,

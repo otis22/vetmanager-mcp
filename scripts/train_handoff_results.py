@@ -9,7 +9,7 @@ from xml.etree import ElementTree as ET
 
 from scripts.check_stage424_postgres_results import validate_results
 from scripts.offline_gate_manifest import inventory, junit_nodes, validate_record
-from scripts.real_group_gate import configured_manifest, load_latest_attempts, manifest_hash, validate_aggregate, validate_manifest, validate_shard
+from scripts.real_group_gate import configured_manifest, manifest_hash, validate_aggregate, validate_manifest, validate_shard
 from scripts.train_handoff_core import ArtifactStore, EvidenceError
 
 
@@ -86,29 +86,39 @@ def _validate_real_collection(store: ArtifactStore, hashes: dict, path: str, man
         raise EvidenceError("real collection differs from the original manifest") from exc
 
 
-def _real_attempts(store: ArtifactStore, hashes: dict, path: str, selected: dict) -> dict:
+def _real_attempts(store: ArtifactStore, hashes: dict, path: str, selected: dict, required_group: str | None) -> dict:
     lines = store.read(path, hashes.get(path)).splitlines()
     root = Path(path).parent
     latest = {}
     for line in lines:
         try:
             item = json.loads(line)
+            if not isinstance(item, dict) or set(item) != {"group", "directory"}:
+                raise ValueError("unexpected attempt fields")
             group, directory = item["group"], item["directory"]
             if group not in selected["groups"] or not re.fullmatch(rf"{re.escape(group)}-[0-9a-f]{{12}}", directory):
                 raise ValueError("unexpected group or directory")
         except (ValueError, KeyError, TypeError) as exc:
             raise EvidenceError("invalid real attempt index") from exc
         latest[group] = directory
-    for group, directory in latest.items():
-        for name in ("shard.json", "summary.json", "cleanup.log", f"{group}.xml", f"{group}.outcome.json"):
-            entry = (root / directory / name).as_posix()
-            if entry not in hashes:
-                raise EvidenceError("missing authenticated latest real attempt files")
+    groups = {required_group} if required_group is not None else set(latest)
+    if not groups or not groups <= latest.keys():
+        raise EvidenceError("missing latest real attempt")
+    attempts = {}
+    for group in sorted(groups):
+        directory = root / latest[group]
+        shard_path = (directory / "shard.json").as_posix()
+        children = [(directory / name).as_posix() for name in
+                    ("summary.json", "cleanup.log", f"{group}.xml", f"{group}.outcome.json")]
+        if any(name not in hashes for name in [shard_path, *children]):
+            raise EvidenceError("missing authenticated latest real attempt files")
+        shard = store.json(shard_path, hashes[shard_path])
+        if shard.get("group") != group:
+            raise EvidenceError("latest real attempt shard disagrees with index")
+        for entry in children:
             store.read(entry, hashes[entry])
-    try:
-        return load_latest_attempts(store.path(path).parent)
-    except ValueError as exc:
-        raise EvidenceError("missing or invalid latest real attempt") from exc
+        attempts[group] = [{**shard, "evidence_dir": str(store.path(shard_path).parent)}]
+    return attempts
 
 
 def _check_aggregate_summary(store, hashes, aggregate, selected, excluded, attempts) -> None:
@@ -147,7 +157,7 @@ def check_real(store: ArtifactStore, hashes: dict, manifest: dict, expected: dic
         or group.get("manifest_hash") != manifest_hash(selected) for group in expected.values()
     ):
         raise EvidenceError("incomplete current real inputs")
-    attempts = _real_attempts(store, hashes, attempts_path, selected)
+    attempts = _real_attempts(store, hashes, attempts_path, selected, required_group)
     evidence_root = store.path(attempts_path).parent
     try:
         if required_group is None:

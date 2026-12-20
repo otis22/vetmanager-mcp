@@ -740,14 +740,20 @@ def _verify_window(repo, store, checkpoint, index, window, scope, gates, current
         if not expected.get("focused") or not set(expected["focused"]) <= set(expected.get("owning", ())):
             raise EvidenceError("focused selection is missing or outside the owning controls")
         plan = _json_file(store, checkpoint["files"], snapshot["focused_plan"])
-        planned = _observed(store, checkpoint["files"], snapshot["focus_plan_execution"], role="plan.focused",
-                            repo=repo, tree=window["tree"])
+        execution = snapshot["focus_plan_execution"]
+        plan_tree = _json_file(store, checkpoint["files"], execution)["checkout"].get("tree")
+        if not isinstance(plan_tree, str) or not re.fullmatch(r"[0-9a-f]{40}", plan_tree):
+            raise EvidenceError("focused plan lacks its observed Git tree")
+        planned = _observed(store, checkpoint["files"], execution, role="plan.focused", repo=repo, tree=plan_tree)
         runner = ["python3", "-m", "scripts.capture_train_handoff", "focused-plan"]
         if (planned["exit"] != 0 or not _argv_includes(planned["argv"], runner)
-                or snapshot["focused_plan"] != snapshot["focus_plan_execution"] + ".log"):
+                or snapshot["focused_plan"] != execution + ".log"):
             raise EvidenceError("focused plan was not independently pinned before execution")
         target = window.get("reviews", {}).get("prd", {})
-        content = git_blob(repo, window["tree"], target["path"]).decode()
+        prd = git_blob(repo, window["tree"], target["path"])
+        if sha256(prd) != target.get("target") or git_blob(repo, plan_tree, target["path"]) != prd:
+            raise EvidenceError("focused plan tree does not contain the reviewed PRD")
+        content = prd.decode()
         section = content.partition("## Независимые контрольные сценарии")[2]
         if section:
             required = set(re.findall(r"^\|\s+(\d+\.\d+[a-z]?)\s", section, re.M))

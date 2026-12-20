@@ -86,6 +86,26 @@ def test_contour_membership_takes_precedence_over_docs_only():
     }
 
 
+def test_real_runtime_membership_change_adds_real_gate():
+    from scripts.train_handoff_core import applicable_gates
+
+    inventory = "scripts/postgres_node_inventory.json"
+    shared = "tests/test_shared.py"
+    before = {"default": {shared}, "postgres": {inventory}, "real": {shared}}
+    after = {**before, "postgres": {inventory, shared}}
+    changes = {"default": {}, "postgres": {inventory: {}, shared: {}}, "real": {}, "real_runtime": {shared: {}}}
+    assert applicable_gates({inventory}, before, after, "local", changes=changes) == {"postgres", "real"}
+
+
+@pytest.mark.parametrize("path", ["scripts/capture_visual_matrix.py", "tests/account_page_fixtures.py"])
+def test_visual_inputs_require_the_matrix(path):
+    from scripts.train_handoff_core import applicable_gates
+
+    inputs = {"default": {path}}
+    for purpose in ("local", "release"):
+        assert "visual" in applicable_gates({path}, inputs, inputs, purpose)
+
+
 def test_current_checkpoint_supersedes_intact_old_checkpoint(tmp_path):
     from scripts.train_handoff_core import ArtifactStore, EvidenceError
 

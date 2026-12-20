@@ -111,6 +111,32 @@ def test_real_aggregate_uses_the_nested_attempt_root(tmp_path, real_bundle):
     top = {f"real/{key}": digest for key, digest in hashes.items()}
     assert check_real(ArtifactStore(tmp_path), top, manifest, expected, {}, "real/" + name,
                       attempts_path="real/attempts.jsonl", collection_path="real/collection.log") == 1
+
+
+def test_partial_real_only_loads_selected_latest_attempt(real_bundle):
+    from scripts.train_handoff_core import ArtifactStore, EvidenceError
+    from scripts.train_handoff_results import check_real
+
+    root, manifest, expected, hashes, write = real_bundle
+    other_node = "tests/test_other.py::test_other"
+    manifest["groups"]["other"] = [other_node]
+    runtime = {**expected[GROUP], "manifest_hash": manifest_hash({**manifest, "not_configured": {}})}
+    expected = {GROUP: runtime, "other": runtime}
+    write("collection.log", NODE + "\n" + other_node + "\n")
+    journal = (root / "attempts.jsonl").read_text()
+    journal += json.dumps({"group": "other", "directory": "other-123456789abc"}) + "\n"
+    write("attempts.jsonl", journal)
+    shard = f"{ATTEMPT}/shard.json"
+    write(shard, {**json.loads((root / shard).read_text()), **runtime})
+    store = ArtifactStore(root)
+    assert check_real(store, hashes, manifest, expected, {}, None, required_group=GROUP) == 1
+    with pytest.raises(EvidenceError, match="latest"):
+        check_real(store, hashes, manifest, expected, {}, "aggregate-chosen.json")
+    write("attempts.jsonl", journal + json.dumps({"group": GROUP, "directory": "read-123456789abd"}) + "\n")
+    with pytest.raises(EvidenceError, match="latest"):
+        check_real(store, hashes, manifest, expected, {}, None, required_group=GROUP)
+
+
 def test_manifest_listed_shared_runtime_change_requires_every_group(tmp_path, monkeypatch):
     from scripts import train_handoff as handoff
 

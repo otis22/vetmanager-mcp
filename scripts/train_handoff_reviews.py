@@ -46,22 +46,25 @@ def _metadata(attempt: dict, role: str) -> tuple[datetime, datetime]:
     return start, finish
 
 
-def _findings(attempt: dict, role: str) -> list:
+def _findings(attempt: dict, role: str) -> list | None:
     result = attempt.get("result")
+    valid_reads = True
     if role != "astra":
         if not isinstance(result, dict) or set(result) != {"files_read", "findings"}:
             raise EvidenceError("Spark has no valid files_read and findings")
         files_read = result["files_read"]
         files = attempt.get("files")
-        if (not isinstance(files, list) or not files or not isinstance(files_read, list) or not files_read
-                or any(not isinstance(path, str) or path not in files for path in files_read)
-                or len(files_read) != len(set(files_read))):
+        valid_reads = (isinstance(files, list) and bool(files) and isinstance(files_read, list) and bool(files_read)
+                       and all(isinstance(path, str) and path in files for path in files_read)
+                       and len(files_read) == len(set(files_read)))
+        if not valid_reads and role == "closure":
             raise EvidenceError("Spark files_read differs from supplied files")
         result = {"findings": result["findings"]}
     try:
-        return validate_review(result, strict_severity=True)["findings"]
+        findings = validate_review(result, strict_severity=True)["findings"]
     except ValueError as exc:
         raise EvidenceError("invalid reviewer findings") from exc
+    return findings if valid_reads else None
 
 
 def check_review_history(kind: str, attempts: list[dict], subject: dict, *, retained_target: str | None = None) -> list:
@@ -118,6 +121,8 @@ def check_review_history(kind: str, attempts: list[dict], subject: dict, *, reta
             failed_astra += int(role == "astra")
             continue
         findings = _findings(attempt, role)
+        if findings is None:
+            continue
         valid[role] += 1
         if role == "spark":
             scouts[target] = accepted
