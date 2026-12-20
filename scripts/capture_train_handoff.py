@@ -6,20 +6,23 @@ import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
+import io
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
-import tarfile
 import tempfile
 import time
 
-from scripts.offline_gate_manifest import CONTOURS, contour_input_paths, source_fingerprint
+from scripts.offline_gate_manifest import CONTOURS, contour_input_paths, contour_input_reasons, source_fingerprint
 from scripts.real_group_gate import MANIFEST, configured_manifest
 from scripts.run_isolated_test_suite import real_input_snapshot, resolve_test_image_id, resolved_group_environment
 from scripts.split_default_gate import collected_fast_nodes
-from scripts.train_handoff_core import ArtifactStore, EvidenceError, container_command, git_output, json_object, sha256, verify_version
+from scripts.train_handoff_core import (
+    ArtifactStore, EvidenceError, applicable_gates, changed_paths, container_command, git_output,
+    json_object, sha256, verify_version,
+)
 
 
 def _now() -> str:
@@ -377,22 +380,138 @@ def offline_inputs(root: Path, contours: list[str], actual_image: str | None = N
             for contour in contours}
 
 
-def boundary_inputs(repo: Path, tree: str) -> dict:
+def _git_tree_entries(git: list[str], tree: str) -> dict[Path, tuple[bytes, bytes]]:
+    raw = subprocess.check_output([*git, "ls-tree", "-r", "--full-tree", "-z", tree], stderr=subprocess.PIPE)
+    records = raw.split(b"\0")
+    if records.pop():
+        raise EvidenceError("invalid Git tree listing")
+    entries = {}
+    for record in records:
+        descriptor, _, name = record.partition(b"\t")
+        blob = re.fullmatch(rb"(100644|100755|120000) blob ([a-f0-9]{40})", descriptor)
+        if blob is None:
+            raise EvidenceError("unsupported Git tree entry type")
+        if any(part.lower() in (b"", b".", b"..", b".git") for part in name.split(b"/")) or b"\\" in name:
+            raise EvidenceError("unsafe Git tree path")
+        path = Path(os.fsdecode(name))
+        if path in entries:
+            raise EvidenceError("duplicate Git tree path")
+        entries[path] = blob.groups()
+    return entries
+
+
+def _git_blob_bytes(git: list[str], objects: list[bytes]) -> dict[bytes, bytes]:
+    request = b"".join(oid + b"\n" for oid in objects)
+    raw = subprocess.check_output([*git, "cat-file", "--batch"], input=request, stderr=subprocess.PIPE)
+    stream = io.BytesIO(raw)
+    contents = {}
+    for oid in objects:
+        header = re.fullmatch(rb"([a-f0-9]{40}) blob ([0-9]+)\n", stream.readline())
+        if header is None or header[1] != oid:
+            raise EvidenceError("Git did not return the requested blob")
+        size = int(header[2])
+        data = stream.read(size)
+        if len(data) != size or stream.read(1) != b"\n":
+            raise EvidenceError("incomplete Git blob")
+        contents[oid] = data
+    if stream.read(1):
+        raise EvidenceError("unexpected Git blob data")
+    return contents
+
+
+def _materialize_tree(root: Path, entries: dict[Path, tuple[bytes, bytes]], blobs: dict[bytes, bytes]) -> None:
+    links = []
+    for path, (mode, oid) in entries.items():
+        target = root / path
+        if any(parent.is_symlink() for parent in target.parents if parent.is_relative_to(root)):
+            raise EvidenceError("Git tree path crosses a symbolic link")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if mode == b"120000":
+            link = os.fsdecode(blobs[oid])
+            if Path(link).is_absolute():
+                raise EvidenceError("Git tree link escapes the snapshot")
+            target.symlink_to(link)
+            links.append(target)
+        else:
+            with target.open("xb") as output:
+                output.write(blobs[oid])
+            target.chmod(0o700 if mode == b"100755" else 0o600)
+    for link in links:
+        try:
+            resolved = link.resolve()
+        except RuntimeError as exc:
+            raise EvidenceError("Git tree contains a symbolic link loop") from exc
+        if not resolved.is_relative_to(root):
+            raise EvidenceError("Git tree link escapes the snapshot")
+
+
+@contextmanager
+def _git_tree(repo: Path, tree: str):
     if not re.fullmatch(r"[0-9a-f]{40}", tree):
         raise EvidenceError("boundary requires a full Git tree ID")
-    exact = subprocess.check_output(["git", "-C", str(repo), "rev-parse", f"{tree}^{{tree}}"], text=True).strip()
+    git = ["git", "--no-replace-objects", "-C", str(repo)]
+    exact = subprocess.check_output([*git, "rev-parse", f"{tree}^{{tree}}"], stderr=subprocess.PIPE, text=True).strip()
     if exact != tree:
         raise EvidenceError("boundary is not a Git tree")
+    entries = _git_tree_entries(git, tree)
+    blobs = _git_blob_bytes(git, list(dict.fromkeys(oid for _, oid in entries.values())))
     with tempfile.TemporaryDirectory(prefix="train-boundary-") as temp:
-        root = Path(temp)
-        archive = subprocess.check_output(["git", "-C", str(repo), "archive", "--format=tar", tree])
-        package = root / "git-tree.tar"
-        package.write_bytes(archive)
-        with tarfile.open(package) as source:
-            source.extractall(root, filter="data")
+        root = Path(temp).resolve()
+        _materialize_tree(root, entries, blobs)
+        yield root
+
+
+def boundary_inputs(repo: Path, tree: str) -> dict:
+    with _git_tree(repo, tree) as root:
         return {"tree": tree, "paths": {contour: sorted(path.relative_to(root).as_posix()
                                                         for path in contour_input_paths(root, contour))
                                         for contour in CONTOURS}}
+
+
+def _relative_input_reasons(root: Path) -> tuple[dict, dict[str, tuple[str, str]]]:
+    root = root.resolve()
+    result = {}
+    contents = {}
+    for contour, inputs in contour_input_reasons(root).items():
+        records = {}
+        for path, (kind, chain) in inputs.items():
+            name = path.relative_to(root).as_posix()
+            if name not in contents:
+                if not path.is_file():
+                    raise EvidenceError(f"missing fingerprint input: {name}")
+                contents[name] = (path.resolve().relative_to(root).as_posix(), sha256(path.read_bytes()))
+            resolved, _ = contents[name]
+            record = {"kind": kind, "chain": [item.relative_to(root).as_posix() for item in chain]}
+            if resolved != name:
+                record["resolved_input"] = resolved
+            records[name] = record
+        result[contour] = records
+    return result, contents
+
+
+def contour_input_changes(before_root: Path, after_root: Path, changed: set[str]) -> dict:
+    """Explain changed tracked inputs without serializing source bytes."""
+    before, before_contents = _relative_input_reasons(before_root)
+    after, after_contents = _relative_input_reasons(after_root)
+    affected = changed | {path for path in before_contents.keys() & after_contents.keys()
+                          if before_contents[path][1] != after_contents[path][1]}
+    deltas = {}
+    for contour, old in before.items():
+        new = after[contour]
+        relevant = old.keys() | new.keys()
+        paths = (affected & relevant) | (old.keys() ^ new.keys())
+        deltas[contour] = {path: {"before": old.get(path), "after": new.get(path)} for path in sorted(paths)}
+    gaps = []
+    applicable_gates(changed, before, after, "local", gaps)
+    return {"contours": {name: deltas[name] for name in sorted(CONTOURS)},
+            "real_runtime": deltas["real_runtime"], "unclassified_paths": sorted(gaps)}
+
+
+def explain_inputs(repo: Path, before: str, after: str) -> dict:
+    """Explain one exact tree comparison, independently of the checkout."""
+    with _git_tree(repo, before) as previous, _git_tree(repo, after) as candidate:
+        result = contour_input_changes(previous, candidate, changed_paths(repo, before, after))
+    return {"scope": "tracked-git-inputs", "base_tree": before, "tree": after, **result}
 
 
 def real_inputs(root: Path, environment_paths: list[str]) -> dict:
@@ -430,6 +549,10 @@ def main() -> int:
     boundary = commands.add_parser("boundary-inputs")
     boundary.add_argument("repo", type=Path)
     boundary.add_argument("tree")
+    explain = commands.add_parser("explain-inputs")
+    explain.add_argument("repo", type=Path)
+    explain.add_argument("base_tree")
+    explain.add_argument("tree")
     commands.add_parser("collect-fast")
     focus = commands.add_parser("focused-plan")
     focus.add_argument("plan", type=Path)
@@ -460,6 +583,8 @@ def main() -> int:
             print(json.dumps(offline_inputs(args.root.resolve(), args.contours, args.image_id), sort_keys=True))
         elif args.action == "boundary-inputs":
             print(json.dumps(boundary_inputs(args.repo.resolve(), args.tree), sort_keys=True))
+        elif args.action == "explain-inputs":
+            print(json.dumps(explain_inputs(args.repo.resolve(), args.base_tree, args.tree), sort_keys=True))
         elif args.action == "collect-fast":
             print(json.dumps(collected_fast_nodes()))
         elif args.action == "focused-plan":

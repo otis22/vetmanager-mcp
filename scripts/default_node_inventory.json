@@ -1456,8 +1456,8 @@
     "sha256": "b9772f3b31ca4422ecd921d1f52bf036b23a777b575037b7d643ef856b24a9b7"
   },
   "tests/test_stage469_contour_fingerprints.py": {
-    "count": 31,
-    "sha256": "42f2cfbf61ddf34c67b516b4356d4b110e8aaf4612d25ff642b3883ee838be9e"
+    "count": 34,
+    "sha256": "9121d6febe6e3fd151f3405b00acb3803847da64048f2cc39ddc6896fc3bee7e"
   },
   "tests/test_stage470_workflow_docs.py": {
     "count": 5,

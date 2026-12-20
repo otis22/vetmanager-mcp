@@ -2,6 +2,7 @@
 
 import json
 import hashlib
+import shutil
 
 import pytest
 
@@ -76,6 +77,112 @@ def test_unknown_test_file_invalidates_every_contour(source_tree):
     before = fingerprints(source_tree)
     (source_tree / "tests/test_unclassified.py").write_text("new")
     assert all(before[name] != after for name, after in fingerprints(source_tree).items())
+
+
+def test_web_auth_assertions_are_default_only():
+    assertions = {gate.ROOT / name for name in (
+        "tests/test_web_auth.py", "tests/test_stage197_token_quick_issue.py",
+    )}
+    inputs = gate.contour_input_reasons(gate.ROOT)
+    for contour in sorted(gate.CONTOURS):
+        assert inputs[contour].keys() & assertions == (assertions if contour == "default" else set())
+    assert inputs["real_runtime"].keys().isdisjoint(assertions)
+    visual = gate.ROOT / "scripts/capture_visual_matrix.py"
+    assert gate.test_imports(gate.ROOT, visual) == {gate.ROOT / "tests/account_page_fixtures.py"}
+
+
+def test_explicit_shared_test_propagates_through_two_default_tests(source_tree, monkeypatch):
+    names = ("tests/test_shared.py", "tests/test_intermediate.py", "tests/test_default.py")
+    shared, intermediate, leaf = (source_tree / name for name in names)
+    monkeypatch.setattr(gate, "SHARED_TEST_HELPERS", (*gate.SHARED_TEST_HELPERS, names[0]))
+    path = source_tree / "scripts/default_node_inventory.json"
+    path.write_text(json.dumps({name: {} for name in names}))
+    shared.write_text("from tests import test_intermediate\n")
+    intermediate.write_text("from tests import test_default\n")
+    before = fingerprints(source_tree)
+    leaf.write_text("assert True\n")
+    after = fingerprints(source_tree)
+    assert all(before[name] != after[name] for name in gate.CONTOURS)
+    assert {intermediate, leaf} <= set(gate.contour_input_paths(source_tree, "real", shared_only=True))
+    shared.write_text("pass\n")
+    assert {intermediate, leaf} <= set(gate.contour_input_paths(source_tree, "default"))
+    for name in ("postgres", "real"):
+        assert {intermediate, leaf}.isdisjoint(gate.contour_input_paths(source_tree, name))
+
+
+def test_explain_inputs_tracks_both_sides_without_exposing_contents(source_tree, tmp_path_factory):
+    from scripts.capture_train_handoff import contour_input_changes
+
+    entry = "scripts/run_opt_in_real_test_suite.py"
+    bridge, leaf = "tests/test_intermediate.py", "tests/test_default.py"
+    (source_tree / bridge).write_text("from tests import test_default\n")
+    (source_tree / "scripts/default_node_inventory.json").write_text(json.dumps({bridge: {}, leaf: {}}))
+    (source_tree / "deleted_input.py").write_text("pass\n")
+    after_root = tmp_path_factory.mktemp("stage535-tree")
+    shutil.copytree(source_tree, after_root, dirs_exist_ok=True)
+    (after_root / entry).write_text("from tests import test_intermediate\n")
+    (after_root / "app.py").rename(after_root / "moved_input.py")
+    (after_root / "deleted_input.py").unlink()
+    (after_root / "new_input.py").write_text("pass\n")
+    (after_root / "unclassified.file").write_text("synthetic unclassified content")
+    (after_root / "docker-compose.test.yml").write_text("synthetic configuration content")
+    changed = {entry, "app.py", "deleted_input.py", "moved_input.py", "new_input.py", "unclassified.file",
+               "docker-compose.test.yml"}
+
+    forward = contour_input_changes(source_tree, after_root, changed)
+    assert forward["unclassified_paths"] == ["unclassified.file"]
+    assert "synthetic configuration content" not in json.dumps(forward)
+    chain = {"kind": "import", "chain": [entry, bridge, leaf]}
+    assert forward["contours"]["real"][leaf] == {"before": None, "after": chain}
+    assert forward["contours"]["postgres"][leaf] == {"before": None, "after": chain}
+    for changes in forward["contours"].values():
+        assert changes["app.py"]["after"] is None
+        assert changes["deleted_input.py"]["after"] is None
+        assert changes["moved_input.py"]["before"] is None
+        assert changes["new_input.py"]["before"] is None
+    reverse = contour_input_changes(after_root, source_tree, changed)
+    assert reverse["contours"]["real"][leaf] == {"before": chain, "after": None}
+    for root, side in ((source_tree, "before"), (after_root, "after")):
+        for contour, changes in forward["contours"].items():
+            inputs = {path.relative_to(root).as_posix() for path in gate.contour_input_paths(root, contour)}
+            assert all((name in inputs) == (reason[side] is not None) for name, reason in changes.items())
+    old, new = fingerprints(source_tree), fingerprints(after_root)
+    assert all(old[name] != new[name] for name in gate.CONTOURS)
+    with pytest.raises(ValueError, match="stale or mixed"):
+        gate.validate_record({"nodes": [leaf], "complete": True, "fingerprint": old["real"]},
+                             expected_nodes=[leaf], current_fingerprint=new["real"])
+
+    direct, indirect = "scripts/linked_input.py", "scripts/indirect_input.py"
+    (source_tree / direct).symlink_to("../" + leaf)
+    (source_tree / indirect).symlink_to("linked_input.py")
+    linked = tmp_path_factory.mktemp("stage535-links")
+    shutil.copytree(source_tree, linked, dirs_exist_ok=True, symlinks=True)
+    (linked / leaf).write_text("assert True\n")
+    changes = contour_input_changes(source_tree, linked, {leaf})
+    for selected in (*changes["contours"].values(), changes["real_runtime"]):
+        for alias in (direct, indirect):
+            assert selected[alias]["before"]["resolved_input"] == leaf
+            assert selected[alias]["after"]["resolved_input"] == leaf
+    old, new = fingerprints(source_tree), fingerprints(linked)
+    assert all(old[name] != new[name] for name in gate.CONTOURS)
+
+    workflows = source_tree / ".github/workflows"
+    target_folder = source_tree / "workflow_inputs"
+    workflows.rename(target_folder)
+    workflows.symlink_to("../workflow_inputs", target_is_directory=True)
+    target = "workflow_inputs/another.yml"
+    (source_tree / target).write_text("name: before\n")
+    nested = tmp_path_factory.mktemp("stage535-directory-link")
+    shutil.copytree(source_tree, nested, dirs_exist_ok=True, symlinks=True)
+    (nested / target).write_text("name: synthetic changed workflow\n")
+    workflow_alias = ".github/workflows/another.yml"
+    changes = contour_input_changes(source_tree, nested, {target})
+    for selected in (*changes["contours"].values(), changes["real_runtime"]):
+        assert selected[workflow_alias]["before"]["resolved_input"] == target
+        assert selected[workflow_alias]["after"]["resolved_input"] == target
+    assert "synthetic changed workflow" not in json.dumps(changes)
+    old, new = fingerprints(source_tree), fingerprints(nested)
+    assert all(old[name] != new[name] for name in gate.CONTOURS)
 
 
 def test_missing_required_inventory_fails_closed(source_tree):

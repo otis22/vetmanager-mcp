@@ -12,9 +12,9 @@ from auth_audit import TOKEN_EVENT_AUTH_SUCCEEDED
 from bearer_auth import resolve_bearer_auth_context
 from bearer_token_manager import generate_bearer_token
 from storage_models import OAuthAccessToken, OAuthGrant, ServiceBearerToken, TokenUsageLog
-from tests.test_stage197_token_quick_issue import _account_page, _app_client, _token_view
+from tests.account_page_fixtures import _account_page, _token_view
 from tests.test_stage260_oauth_activity_consumers import _seed_oauth_only_account, TEST_ENCRYPTION_KEY
-from tests.test_web_auth import _prepare_web_db
+from tests.web_auth_fixtures import _app_client, _prepare_web_db
 from web_auth import SESSION_COOKIE_NAME, create_account_session_token
 
 

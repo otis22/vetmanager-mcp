@@ -7,95 +7,28 @@ instructions at needs_client_use, and the activation-status polling endpoint.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import httpx
 import pytest
 import respx
 from sqlalchemy import select
 
 import storage
-from server import mcp
 from service_metrics import snapshot_service_metrics
 from storage_models import Account, ServiceBearerToken
-from web_html import QUICK_TOKEN_NAME, render_account_page
+from web_html import QUICK_TOKEN_NAME
 
-from tests.test_web_auth import (
+from tests.account_page_fixtures import NOW, _account_page, _token_view
+from tests.web_auth_fixtures import (
+    TEST_ACCOUNT_PASSWORD,
+    TEST_ENCRYPTION_KEY,
+    _app_client,
+    _login_client,
     _mock_active_connection_health,
     _post_with_csrf,
     _prepare_web_db,
     _register_account_with_active_connection,
 )
-
-
-NOW = datetime(2026, 7, 10, 12, 0, tzinfo=timezone.utc)
-
-
-class _Connection:
-    auth_mode = "domain_api_key"
-    domain = "clinic"
-    status = "active"
-
-
-def _token_view(**overrides) -> dict[str, object]:
-    token = {
-        "id": 10,
-        "name": "ops",
-        "token_prefix": "vm_st_safe",
-        "access_label": "Analytics",
-        "privacy_label": "Depersonalized",
-        "status": "active",
-        "ip_mask": "*.*.*.*",
-        "expires_at_raw": NOW + timedelta(days=21),
-        "expires_at": "2026-07-31 12:00 UTC",
-        "last_used_at_raw": None,
-        "last_used_at": "Не использовался",
-        "request_count": 0,
-    }
-    token.update(overrides)
-    if token["request_count"] and "last_used_at_raw" not in overrides and "last_used_at" not in overrides:
-        token["last_used_at_raw"] = NOW
-        token["last_used_at"] = "2026-07-10 12:00 UTC"
-    return token
-
-
-def _account_page(**overrides) -> str:
-    account = Account(id=1, email="owner@example.org", status="active")
-    kwargs = dict(
-        csrf_token="csrf-token",
-        script_nonce="nonce",
-        active_connection_count=1,
-        bearer_token_count=0,
-        active_connection=_Connection(),
-        integration_health_status="active",
-        integration_health_reason="ok",
-        bearer_tokens=[],
-        oauth_grants=[],
-        activation_now=NOW,
-    )
-    kwargs.update(overrides)
-    if "bearer_tokens" in overrides and "bearer_token_count" not in overrides:
-        kwargs["bearer_token_count"] = len(overrides["bearer_tokens"])
-    return render_account_page(account, **kwargs)
-
-
-async def _login_client(client: httpx.AsyncClient, email: str) -> None:
-    await _post_with_csrf(
-        client,
-        "/login",
-        data={"email": email, "password": "Integration-Pass-123"},
-    )
-
-
-def _app_client() -> httpx.AsyncClient:
-    app = mcp.http_app(path="/mcp", transport="streamable-http")
-    transport = httpx.ASGITransport(app=app)
-    return httpx.AsyncClient(
-        transport=transport, base_url="http://testserver", follow_redirects=True
-    )
-
-
 
 
 def test_quick_issue_panel_shown_only_at_needs_token() -> None:
@@ -137,7 +70,7 @@ async def test_quick_issue_any_ip_stores_wildcard_and_defaults(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     engine = await _prepare_web_db(tmp_path, monkeypatch)
-    monkeypatch.setenv("STORAGE_ENCRYPTION_KEY", "2M4BZ-HQ_z5oz8OnVwvj4zNQoBL8e50cdjOMoGlWifA=")
+    monkeypatch.setenv("STORAGE_ENCRYPTION_KEY", TEST_ENCRYPTION_KEY)
     await _register_account_with_active_connection(email="quick-any@example.com")
     _mock_active_connection_health("clinic")
 
@@ -175,7 +108,7 @@ async def test_quick_issue_current_ip_binds_to_request_ip(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     engine = await _prepare_web_db(tmp_path, monkeypatch)
-    monkeypatch.setenv("STORAGE_ENCRYPTION_KEY", "2M4BZ-HQ_z5oz8OnVwvj4zNQoBL8e50cdjOMoGlWifA=")
+    monkeypatch.setenv("STORAGE_ENCRYPTION_KEY", TEST_ENCRYPTION_KEY)
     await _register_account_with_active_connection(email="quick-current@example.com")
     _mock_active_connection_health("clinic")
 
@@ -212,7 +145,7 @@ async def test_quick_issue_current_ip_rejects_unknown_request_ip(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     engine = await _prepare_web_db(tmp_path, monkeypatch)
-    monkeypatch.setenv("STORAGE_ENCRYPTION_KEY", "2M4BZ-HQ_z5oz8OnVwvj4zNQoBL8e50cdjOMoGlWifA=")
+    monkeypatch.setenv("STORAGE_ENCRYPTION_KEY", TEST_ENCRYPTION_KEY)
     monkeypatch.setattr("web_routes_account.get_request_ip", lambda _request: "unknown")
     await _register_account_with_active_connection(email="quick-current-unknown@example.com")
     _mock_active_connection_health("clinic")
@@ -287,7 +220,7 @@ async def test_token_copied_endpoint_records_business_event(
 
     async with storage.get_session_factory()() as session:
         await register_account(
-            session, email="copied@example.com", password="Integration-Pass-123"
+            session, email="copied@example.com", password=TEST_ACCOUNT_PASSWORD
         )
 
     before = snapshot_service_metrics()["business_events_total"].get("token_copied", 0)
@@ -317,7 +250,7 @@ async def test_token_copied_endpoint_requires_session_and_csrf(
 
     async with storage.get_session_factory()() as session:
         await register_account(
-            session, email="copied-sec@example.com", password="Integration-Pass-123"
+            session, email="copied-sec@example.com", password=TEST_ACCOUNT_PASSWORD
         )
 
     async with _app_client() as client:
@@ -344,12 +277,12 @@ async def test_activation_status_endpoint_reports_current_state(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     engine = await _prepare_web_db(tmp_path, monkeypatch)
-    monkeypatch.setenv("STORAGE_ENCRYPTION_KEY", "2M4BZ-HQ_z5oz8OnVwvj4zNQoBL8e50cdjOMoGlWifA=")
+    monkeypatch.setenv("STORAGE_ENCRYPTION_KEY", TEST_ENCRYPTION_KEY)
     from web_auth import register_account
 
     async with storage.get_session_factory()() as session:
         await register_account(
-            session, email="poll@example.com", password="Integration-Pass-123"
+            session, email="poll@example.com", password=TEST_ACCOUNT_PASSWORD
         )
 
     async with _app_client() as client:

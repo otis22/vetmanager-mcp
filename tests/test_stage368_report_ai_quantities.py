@@ -9,6 +9,7 @@ from report_export import build_export_csv
 from server import mcp
 from tests.test_stage170_report_ai_tools import BASE, bearer_runtime_patch, billing_mock
 from token_scopes import SCOPE_ANALYTICS_READ
+from tests.account_page_fixtures import _account_page
 
 
 @pytest.mark.asyncio
@@ -118,7 +119,6 @@ def test_quick_issue_and_oauth_hint_do_not_promise_zero_personal_data() -> None:
 
 
 def test_existing_non_chatgpt_oauth_is_not_described_as_claude_or_cursor() -> None:
-    from tests.test_stage197_token_quick_issue import _account_page
     from tests.test_stage345_account_copy import _oauth
 
     grant = {**_oauth(used=False), "client_name": "Manus"}
@@ -128,7 +128,6 @@ def test_existing_non_chatgpt_oauth_is_not_described_as_claude_or_cursor() -> No
 
 
 def test_privacy_labels_describe_processing_without_absolute_promise() -> None:
-    from tests.test_stage197_token_quick_issue import _account_page
     from tests.test_stage345_account_copy import _oauth
     from web_html import render_oauth_consent_page
 

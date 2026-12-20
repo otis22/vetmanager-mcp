@@ -11,8 +11,16 @@ from alembic import command
 import storage
 from landing_page import render_landing_page
 from storage_models import ActivationEvent, VetmanagerConnection
-from tests.test_stage197_token_quick_issue import _account_page, _app_client, _login_client, _token_view
-from tests.test_web_auth import _extract_csrf_token, _post_with_csrf, _prepare_web_db, register_account
+from tests.account_page_fixtures import _account_page, _token_view
+from tests.web_auth_fixtures import (
+    TEST_ACCOUNT_PASSWORD,
+    _app_client,
+    _extract_csrf_token,
+    _login_client,
+    _post_with_csrf,
+    _prepare_web_db,
+)
+from web_auth import register_account
 from tests.test_migrations import _make_alembic_config
 
 
@@ -69,7 +77,7 @@ async def test_activation_events_record_copy_and_auth_mode_without_question_or_t
 ) -> None:
     engine = await _prepare_web_db(tmp_path, monkeypatch)
     async with storage.get_session_factory()() as session:
-        await register_account(session, email="stage341@example.com", password="Integration-Pass-123")
+        await register_account(session, email="stage341@example.com", password=TEST_ACCOUNT_PASSWORD)
     async with _app_client() as client:
         await _login_client(client, "stage341@example.com")
         for path, kind in (("/account/telemetry/token-copied", "token"), ("/account/telemetry/motivator-shown", ""), ("/account/telemetry/example-copied", "")):
@@ -94,7 +102,7 @@ async def test_copy_auth_mode_comes_from_active_connection(
 ) -> None:
     engine = await _prepare_web_db(tmp_path, monkeypatch)
     async with storage.get_session_factory()() as session:
-        account = await register_account(session, email="stage341-mode@example.com", password="Integration-Pass-123")
+        account = await register_account(session, email="stage341-mode@example.com", password=TEST_ACCOUNT_PASSWORD)
         account_id = account.id
     async with _app_client() as client:
         await _login_client(client, "stage341-mode@example.com")

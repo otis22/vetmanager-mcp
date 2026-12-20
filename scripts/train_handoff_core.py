@@ -165,7 +165,7 @@ def verify_version(root: Path, base: str, tree: str, head: str | None, purpose: 
 
 
 def changed_paths(root: Path, base: str, end: str) -> set[str]:
-    raw = run_git(root, "diff", "--no-renames", "--name-only", "-z", base, end, "--")
+    raw = run_git(root, "--no-replace-objects", "diff", "--no-renames", "--name-only", "-z", base, end, "--")
     if raw.returncode:
         raise EvidenceError("Git could not enumerate the changed paths")
     raw = raw.stdout
