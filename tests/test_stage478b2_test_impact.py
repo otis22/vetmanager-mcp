@@ -150,7 +150,9 @@ def test_measured_expensive_fast_files_get_clean_processes():
                "tests/test_stage114b_simplicity_followup.py::test_one",
                "tests/test_stage362_fresh_expected_value.py::test_one",
                "tests/test_stage156_activation_telemetry.py::test_one"]
-    nodes = regular + env + hint + scanner + tls + heavy + balance
+    visual = "tests/test_stage345_visual_matrix.py::test_one"
+    regressions = "tests/test_stage244_245_247_248_250_regressions.py::test_one"
+    nodes = regular + env + hint + scanner + tls + heavy + balance + [visual, regressions]
     shards = split.ci_fast_shards(nodes)
     assert len(shards) == 12
     assert sorted(node for shard in shards for node in shard) == sorted(nodes)
@@ -165,6 +167,8 @@ def test_measured_expensive_fast_files_get_clean_processes():
     assert balance[3] in shards[1]
     assert balance[4] in shards[6]
     assert balance[5] in shards[7]
+    assert visual in shards[1]
+    assert regressions in shards[0]
     with pytest.raises(ValueError, match="missing fast shard file"):
         split.ci_fast_shards([node for node in nodes if node != balance[0]])
 
