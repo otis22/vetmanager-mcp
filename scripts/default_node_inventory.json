@@ -1603,6 +1603,10 @@
     "count": 38,
     "sha256": "b87bc7b24ffcd46790588143538d6c91e8547ce6ba5dfc55089cf19e164ebb1e"
   },
+  "tests/test_stage538_admission_date_boundary.py": {
+    "count": 10,
+    "sha256": "4c4950dd1f45943a4c553523591a795bb466622fa6bad30a70b8b0a1f41f0906"
+  },
   "tests/test_stage87_post_migration.py": {
     "count": 8,
     "sha256": "a57d9b48d50ed35aa08ce1052d8bc74eed75f38064f72945d09ccdb804e83967"

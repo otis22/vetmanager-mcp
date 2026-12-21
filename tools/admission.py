@@ -18,7 +18,7 @@ from validators import (
     parse_date_param,
     validate_list_params,
 )
-from vm_datetime import normalize_vm_datetime
+from vm_datetime import next_day_start, normalize_vm_datetime
 from clinic_timezone import clinic_local_today
 
 
@@ -32,6 +32,13 @@ _VALID_ADMISSION_STATUSES = {
     "in_treatment",
     "not_confirmed",
 }
+
+
+def _admission_exclusive_day_end(day: str, parameter: str) -> str:
+    try:
+        return next_day_start(day)
+    except OverflowError:
+        raise ToolInputError(f"{parameter} must be on or before 9999-12-30") from None
 
 
 def _unwrap_admission_list_response(resp: dict | list | None) -> tuple[list[dict], int]:
@@ -117,11 +124,8 @@ def register(mcp: FastMCP) -> None:
                 _filter_gte("admission_date", f"{effective_from} 00:00:00")
             )
         if effective_to:
-            parsed = _date.fromisoformat(effective_to)
-            next_day = (parsed + _td(days=1)).isoformat()
-            combined_filters.append(
-                _filter_lt("admission_date", f"{next_day} 00:00:00")
-            )
+            upper_bound = _admission_exclusive_day_end(effective_to, "date" if date else "date_to")
+            combined_filters.append(_filter_lt("admission_date", upper_bound))
         if doctor_id:
             combined_filters.append(_filter_eq("user_id", doctor_id))
         if pet_id:
@@ -172,10 +176,9 @@ def register(mcp: FastMCP) -> None:
         )
         if not resolved:
             raise ToolInputError("date is required")
-        next_day = (_date.fromisoformat(resolved) + _td(days=1)).isoformat()
         filters = [
             _filter_gte("admission_date", f"{resolved} 00:00:00"),
-            _filter_lt("admission_date", f"{next_day} 00:00:00"),
+            _filter_lt("admission_date", _admission_exclusive_day_end(resolved, "date")),
         ]
         if clinic_id:
             filters.append(_filter_eq("clinic_id", clinic_id))
