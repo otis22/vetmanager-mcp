@@ -30,12 +30,15 @@
 > a regression in an affected scenario. Name the affected scenario and
 > observed failure when reporting a regression. A regression in a shared
 > dependency belongs here when the reviewed change affects it.
-> For working diff before commit, committed diff and status commit,
-> report only deployment blockers under CLAUDE § 4.3. A severity label
-> alone does not establish a blocker. Cite the applicable mandatory gate,
-> affected acceptance criterion or deployment, data or rollback risk,
-> with concrete evidence on the reviewed object. Record other observations
-> separately for Backlog and keep them out of the verdict.
+> For working diff before commit, report only deployment blockers under
+> the pre-commit rule in CLAUDE § 4.3. Cite the applicable mandatory gate,
+> affected acceptance criterion or deployment, data or rollback risk with
+> concrete evidence on the reviewed tree. A severity label alone does not
+> establish a blocker.
+> For committed diff and status commit, use the release-blocker criteria
+> in CLAUDE § 4.3 and check the exact SHA.
+> Record other observations separately for Backlog and keep them out of the
+> verdict.
 > Report none as an empty findings array.
 
 ## Spark
