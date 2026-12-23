@@ -14,6 +14,9 @@
 - Исполнитель автономен внутри Roadmap/PRD и действующих гейтов: сам запускает команды, read-only снимки и diagnostics, промежуточных разрешений не просит.
 - Куратор назначает одного ведущего общей ветки. Ведущий отвечает за интеграцию, закрытие подзадач, гейты, commit, push и передачу результата. Куратор принимает evidence, открывает PR, делает merge, deploy и monitoring. Команды не согласует, диагностику не дублирует, upstream jobs не создаёт.
 - Параллельность внутри этапа, локальный переход между этапами и передача ветки и обязательное ревью коммита статусов описаны в [шаблоне сдачи](docs/stage-workflow-template.md).
+- Новый ведущий начинает с корня чистой ветки и закрытой ссылки куратора
+  на [контрольную точку поезда](docs/stage-workflow-template.md#контрольная-точка-поезда).
+  Он сверяет базу, SHA, правила и первый открытый гейт до запусков.
 - Attestation — один раз на сессию: базовый SHA и версия правил. Resume без их изменения attestation не повторяет. Новая сессия после attestation продолжает с текущего шага по PRD, `AssumptionLog.md` и evidence без перепланирования.
 - Upstream report jobs: после успешного StartReport retry повторяет только failed poll/download по существующему `file_id`; новый StartReport на retry запрещён. При rate limit — ждать окно, серию jobs не создавать.
 - Эскалация — только при противоречии задачи правилам, изменении границ риска или продуктовом решении.
@@ -183,24 +186,18 @@ python3 scripts/check_source_comments.py
 красная обязательная проверка запрещает commit и push.
 
 - **Лестница:** focused red → каждый ранее красный node отдельно до зелёного →
-  owning file/suite → fast → аудит → полное pre-review рабочего diff
-  (Spark → Astra). Каждый pre-freeze strong review, включая повтор после
-  исправлений, охватывает весь актуальный diff; closure-only не заменяет полный
-  проход. Правки накапливаются пакетом, затем focused + fast повторяются один
-  раз. После заморозки кода — полный default при изменении его входов; по применимости PostgreSQL,
-  browser, живой вызов и real aggregate → commit → committed-diff review
-  **только блокеры релиза**. Полный suite/real/browser/PostgreSQL ради red не
+  owning file/suite и зависимости → аудит → полное pre-review рабочего diff
+  (Spark → Astra). Один пакет исправлений — один вердикт Astra по дельте
+  без Scout. На всех этапах ищи доказанные блокеры по CLAUDE § 4.3.
+  Остальные замечания — в Backlog. Остался блокер — решение за куратором.
+  После заморозки кода — применимый fast один раз, затем полный default при изменении его входов; по применимости PostgreSQL,
+  browser и живой вызов изменённого инструмента. Перед push обязателен
+  полный real по действующему гейту выпуска и проверка точного SHA по § 4.3 — **только блокеры релиза**. Полный suite/real/browser/PostgreSQL ради red не
   запускать.
-- **Debug после широкого failure:** сохранить failing nodes/evidence,
-  классифицировать product/harness/flaky, широкие прогоны остановить; один
-  causal class на изменение; красные nodes по одному → owning suite → только
-  инвалидированные fast и полные контуры; `--maxfail=1` — только в широком
-  debug-прогоне.
-- **Заморозка и release-review:** блокируют critical/high и findings любого
-  severity, нарушающие acceptance, корректность нового поведения,
-  security/privacy, права/fail-closed или обязательный regression guard.
-  non-blocking findings фиксируются в Roadmap без правок текущей ветки. Блокер
-  повторяет focused/owning/fast и только инвалидированные полные контуры.
+- **Debug:** после широкого сбоя останови широкие прогоны, сохрани failing
+  nodes и следуй [§ 4.3 CLAUDE](CLAUDE.md#43-слои-проверок-итерация-финиш-этапа-финиш-поезда).
+- **Заморозка и release-review:** применяй единый критерий блокера из § 4.3.
+  Остальные находки `non-blocking` уходят в Roadmap/Backlog.
 - **Инвалидация по контурам:** runtime/shared fixtures/dependencies повторяют
   focused + fast, полный default и связанные PostgreSQL/real; default-only test —
   focused + fast/default; PostgreSQL-only test — focused + PostgreSQL;
@@ -208,10 +205,8 @@ python3 scripts/check_source_comments.py
   docs-only — suites не повторяет. Контурный fingerprint
   `scripts/offline_gate_manifest.py` остаётся обязательным fail-closed gate;
   его mismatch не игнорировать.
-- **Диагностика:** read-only снимки и diagnostics делает исполнитель, адресно на
-  failing node; scoped mode — `scripts/run_scoped_diagnostic.py`. Один
-  инструментированный JUnit-профиль допустим, если даёт новую информацию;
-  повтор без новой информации запрещён; профиль не заменяет release gate.
+- **Диагностика:** исполнитель работает адресно по
+  [§ 4.3 CLAUDE](CLAUDE.md#43-слои-проверок-итерация-финиш-этапа-финиш-поезда).
 - **Стоп-правила:** никаких skip/xfail, suppression warnings, скрытых timeout или
   повторов ради зелёного; `-W error`, ownership, security/privacy и live gates
   сохраняются. Real stop-loss — две причинные попытки на класс; счётчик 7/10
@@ -219,7 +214,7 @@ python3 scripts/check_source_comments.py
   нестабильный тест не удалять. Real на общем devtr6 и группы с общими
   upstream resources — последовательно.
 - Этап с ожидаемыми двумя раундами сильного ревью планируется в два хода:
-  реализация до коммита в первом, ревью + push + CI во втором.
+  реализация и раннее ревью в первом, завершение гейтов и выпуск во втором.
 
 Guard-скрипты и миграции production-данных:
 
@@ -232,22 +227,22 @@ Guard-скрипты и миграции production-данных:
   памяти или по тексту отказа предыдущего запуска запрещено.
 
 Дополнение к workflow:
-- Перед `commit`/`push` — аудит изменений; если он изменил runtime/tests, снова focused + fast, затем один полный default.
+- Перед `commit`/`push` — аудит изменений. Если аудит изменил runtime/tests, повторить focused и owning, затем ревью и инвалидированные финальные проверки по CLAUDE § 4.3.
 - Команда попадает в процессную документацию только после запуска в точно записанном виде с проверкой реального exit code; эквивалентная команда не заменяет эту проверку.
 - Перед Spark — детерминированная проверка inventory/count/fingerprints (`scripts/offline_gate_manifest.py`, `scripts/check_roadmap_structure.py`, валидатор review). Spark candidate-only: finding, опровергнутый такой проверкой, отклоняется одной строкой rationale в AssumptionLog и не блокирует; принимаются только важные и проверяемые замечания.
-- Spark-review prompt узкий: объект (PRD, uncommitted или committed diff), severity, формат, запрет правок.
+- Spark и Astra получают узкий предмет по [шаблонам промптов](docs/review-prompts.md). Каждое замечание ссылается на diff, критерий приёмки или регрессию затронутого сценария. Посторонние замечания передай куратору для дедупликации в Tasks Backlog и продуктовой сортировки. Общий аудит выполняй отдельно.
 - Вызов Spark-review из Codex runtime (`-s read-only` не читает репозиторий): `timeout 1200 codex exec -m gpt-6.2-sol -c model_reasoning_effort=low -s danger-full-access -C "$PWD" -` с prompt `Review only. Do not edit files. Do not run write commands.` и обязательным `files_read`; `[]` без прочитанных файлов невалиден и слот не расходует. Fallback — только при явной model/provider failure. Итог Spark — в AssumptionLog.
 
 <!-- stage-343-model-contract:start -->
-Постоянная схема моделей (обновление 18.12.2026): исполнитель этапа Codex `gpt-6.2-sol`; Spark/scout `gpt-6.2-sol` с `model_reasoning_effort=low` (candidate-only); сильное ревью — `gpt-6.3-astra`. Требуется Codex CLI ≥ 0.155. Отдельной Luna 6.2 в каталоге исполнителя нет.
+Рабочие роли куратора, ведущего и помощника используют Codex `gpt-6.2-sol`.
+Постоянная схема моделей (обновление 23.12.2026): исполнитель этапа Codex `gpt-6.2-sol`; Spark/scout `gpt-6.2-sol` с `model_reasoning_effort=low` (candidate-only); сильное ревью — `gpt-6.3-astra`. Требуется Codex CLI ≥ 0.155. Отдельной Luna 6.2 в каталоге исполнителя нет.
 
-- Перед каждым сильным PRD, Architecture Critique, визуальным и committed diff гейтом выполнить Spark-review; затем запустить Astra в независимой сессии и проверить verdict. Spark-бюджет — не более 3 запусков перед конкретным гейтом; если он исчерпан, повтор сильного ревью допускается с записанным rationale без четвёртого Spark. Scout для проверки правок после сильного бюджета не тратит предгейтовый Spark-бюджет.
+- Для первого прохода сильного гейта выполнить Spark-review; затем запустить Astra в независимой сессии и проверить verdict. Spark-бюджет — не более 3 запусков перед конкретным гейтом; если он исчерпан, повтор сильного ревью допускается с записанным rationale без четвёртого Spark. Пакет исправлений code/diff проверяет только Astra по § 4.3.
 - У Astra 2 валидных запуска на каждый гейт и не более 3 infrastructure attempts. Architecture Critique делит PRD-бюджет, визуальный гейт имеет отдельный бюджет. Валидный запуск — разбираемый verdict `findings` (включая `[]`). Невалидный ответ не тратит валидный слот. Если Astra не дала валидного ответа после трёх неуспешных попыток, гейт blocked и push запрещён.
 - Astra: `timeout 1800 codex exec -m gpt-6.3-astra -s danger-full-access -C "$PWD" --output-schema <findings-schema> -o <evidence>/astra-<gate>-attempt-N-of-3.result.json -` с review-only prompt. Сохранять prompt, result, stderr и metadata: модель, объект и reviewed SHA для diff, версия CLI, время начала/конца, exit и validator exit. Проверять результат командой `scripts/validate_review_result.py --plain` с stdin из result; этот режим принимает severity `critical`/`high`/`medium`.
 
 - На визуальном гейте Astra получает скриншоты флагом `-i` и даёт решающее визуальное ревью. Перед передачей PNG удалить PII, токены, идентификаторы сессий и данные клиник; подтверждение очистки включить в metadata. Без валидного визуального вердикта Astra гейт blocked.
-- Свести findings в `AssumptionLog.md` по гейту: что нашла Astra, что принято/отклонено и почему; приложить пути evidence и время. Неустранённые critical/high блокируют выпуск. Если после исчерпания бюджетов сильного ревью в код внесена любая правка, проверить её Spark (`gpt-6.2-sol` с `model_reasoning_effort=low` как отдельный scout) и тестами и отметить отдельной строкой в `AssumptionLog.md`; push разрешён при закрытых critical/high и валидном verdict Astra. Это не замена неуспешному сильному гейту без валидного verdict.
-- Если исполнитель — Claude-агент, внешнее сильное ревью делает Codex `gpt-6.3-astra`.
+- Свести findings в `AssumptionLog.md` с обоснованием и evidence. Исчерпан бюджет или остался блокер после ревью пакета — передай решение куратору по § 4.3.
 <!-- stage-343-model-contract:end -->
 
 <!-- stage-345-visual-contract:start -->
