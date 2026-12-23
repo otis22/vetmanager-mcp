@@ -322,18 +322,22 @@ def _attachment_digests(argv: list[str]) -> dict:
     return {name: sha256(Path(name).read_bytes()) for name in names}
 
 
-def _sample_profile_inputs(cwd, argv, identity, root, watched, *, register=False):
+def _register_profile_observation(argv, root, watched):
     options = profile_command(argv)
     attempt = options["--attempt"]
     evidence = Path(options["--evidence-dir"]).resolve()
     expected_files = {evidence / attempt / name for name in ("operations.json", "profile.xml", "result.json")}
-    if (not evidence.is_relative_to(root.resolve()) or {path.resolve() for path in watched.values()} != expected_files
-            or identity.get("tree") != options["--tree"]
+    if not evidence.is_relative_to(root.resolve()) or {path.resolve() for path in watched.values()} != expected_files:
+        raise EvidenceError("release profile observation does not bind the fresh outputs")
+    with real_lease(recovery=True):
+        append_profile_attempt(evidence, attempt)
+    return options
+
+
+def _sample_profile_inputs(cwd, argv, identity, options):
+    if (identity.get("tree") != options["--tree"]
             or ("--head" in options and identity.get("head") != options["--head"])):
-        raise EvidenceError("release profile observation does not bind the checkout and fresh outputs")
-    if register:
-        with real_lease(recovery=True):
-            append_profile_attempt(evidence, attempt)
+        raise EvidenceError("release profile observation does not bind the checkout")
     output = subprocess.check_output([*argv, "--profile-inputs"], cwd=cwd)
     return json_object(output)
 
@@ -358,10 +362,11 @@ def observe(root: Path, cwd: Path, argv: list[str], outputs: list[str], receipt:
         watched[name] = path
     target = root / receipt
     with target.open("x", encoding="utf-8") as evidence, (root / (receipt + ".log")).open("xb") as log:
+        profile_options = _register_profile_observation(argv, root, watched) if role == "run.real-profile" else None
         before_image = _execution_image(argv, image)
         identity = _checkout(cwd, tree)
         effective = _check_bound_checkout(cwd, argv, tree, watched, role)
-        before_inputs = (_sample_profile_inputs(cwd, argv, identity, root, watched, register=True) if role == "run.real-profile"
+        before_inputs = (_sample_profile_inputs(cwd, argv, identity, profile_options) if profile_options is not None
                          else _sample_inputs(cwd, before_image, contour))
         input_bytes = stdin.read_bytes() if stdin is not None else None
         attachments = _attachment_digests(argv)
@@ -374,7 +379,7 @@ def observe(root: Path, cwd: Path, argv: list[str], outputs: list[str], receipt:
         after_image = _execution_image(argv, image)
         after_identity = _checkout(cwd, tree)
         after_effective = _check_bound_checkout(cwd, argv, tree, watched, role)
-        after_inputs = (_sample_profile_inputs(cwd, argv, after_identity, root, watched) if role == "run.real-profile"
+        after_inputs = (_sample_profile_inputs(cwd, argv, after_identity, profile_options) if profile_options is not None
                         else _sample_inputs(cwd, after_image, contour))
         digests = {name: sha256(path.read_bytes()) for name, path in watched.items()
                    if path.is_file() and not path.is_symlink() and path.stat().st_size

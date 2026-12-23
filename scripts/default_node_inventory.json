@@ -1608,8 +1608,8 @@
     "sha256": "4c4950dd1f45943a4c553523591a795bb466622fa6bad30a70b8b0a1f41f0906"
   },
   "tests/test_stage557_release_profile.py": {
-    "count": 27,
-    "sha256": "7bfa6ba6ffc611120e5eac10f46aa16aadd0c4ea7bc06f383089678f5f1c4f91"
+    "count": 30,
+    "sha256": "0619f8d346fe9bb12b5e2d02370d659c9409ec5db425e3f92ea805595b610640"
   },
   "tests/test_stage87_post_migration.py": {
     "count": 8,

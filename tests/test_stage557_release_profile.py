@@ -161,11 +161,23 @@ def test_release_accepts_only_the_latest_observed_profile(tmp_path, damage):
 @pytest.mark.parametrize("bad_body", [
     {"success": False, "data": {"totalCount": 3, "admission": []}},
     {"success": True, "data": {"admission": []}},
+    pytest.param(
+        {"success": True, "data": {"totalCount": 3, "admission": [{"admission_date": "2026-12-23 09:00:00", "id": 1.5}]}},
+        id="fractional-id",
+    ),
+    pytest.param(
+        {"success": True, "data": {"totalCount": 3, "admission": [{"admission_date": "2026-12-23 09:00:00", "id": True}]}},
+        id="boolean-id",
+    ),
+    pytest.param(
+        {"success": True, "data": {"totalCount": 3.0, "admission": [{"admission_date": "2026-12-23 09:00:00", "id": 1}]}},
+        id="float-count",
+    ),
 ])
 def test_schedule_rejects_bad_upstream_envelope(bad_body):
     from scripts.schedule_release_probe import check_schedule_envelope
 
-    expected = [["2026-12-23 09:00:00", 10], ["2026-12-23 09:00:00", 11], ["2026-12-23 10:00:00", 9]]
+    expected = [["2026-12-23 09:00:00", 1], ["2026-12-23 09:00:00", 2], ["2026-12-23 10:00:00", 3]]
     with pytest.raises(ValueError, match="upstream schedule envelope"):
         check_schedule_envelope(bad_body, [1, 0], expected)
 
@@ -265,6 +277,18 @@ def test_observed_preflight_failure_supersedes_the_previous_attempt(tmp_path, mo
     with pytest.raises(subprocess.CalledProcessError):
         capture_train_handoff.observe(tmp_path, ROOT, argv, outputs, "execution.json", tree=tree, role="run.real-profile")
     assert json.loads(journal.read_text().splitlines()[-1]) == {"attempt": attempt}
+
+    checkout_attempt = "schedule-get-012345abcded"
+    argv[-1] = checkout_attempt
+    outputs = [f"real/{checkout_attempt}/{name}" for name in ("profile.xml", "operations.json", "result.json")]
+
+    def refuse_checkout(*_args):
+        raise capture_train_handoff.EvidenceError("working tree differs from the verified index")
+
+    monkeypatch.setattr(capture_train_handoff, "_checkout", refuse_checkout)
+    with pytest.raises(capture_train_handoff.EvidenceError, match="working tree differs"):
+        capture_train_handoff.observe(tmp_path, ROOT, argv, outputs, "checkout.json", tree=tree, role="run.real-profile")
+    assert json.loads(journal.read_text().splitlines()[-1]) == {"attempt": checkout_attempt}
 
 
 @pytest.mark.parametrize("damage", ["module-and-record", "sourceless-bytecode"])

@@ -47,14 +47,21 @@ def _filters(config):
 
 
 def _pairs(rows):
-    return [[row["admission_date"], int(row["id"])] for row in rows]
+    pairs = []
+    for row in rows:
+        admission_id = row["id"]
+        if type(admission_id) is not int:
+            raise ValueError("schedule admission ID must be an integer")
+        pairs.append([row["admission_date"], admission_id])
+    return pairs
 
 
 def check_schedule_envelope(body, page, expected):
     limit, offset = page
     try:
         payload = body["data"]
-        good = (body.get("success") is True and payload.get("totalCount") == len(expected)
+        total_count = payload.get("totalCount")
+        good = (body.get("success") is True and type(total_count) is int and total_count == len(expected)
                 and _pairs(payload["admission"]) == expected[offset:offset + limit])
     except (AttributeError, KeyError, TypeError, ValueError):
         good = False
