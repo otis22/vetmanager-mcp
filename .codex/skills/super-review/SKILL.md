@@ -16,7 +16,7 @@ Use this skill when the user asks for super-review, deep review, Spark scout rev
 ## Scope and output
 
 - Scopes: `changed` (default), `related`, `full`, `stage:N`.
-- Exploratory report flags `--no-spark` and `--no-arbitration` may be used only when the user explicitly requests a reduced report. They never satisfy a mandatory PRD, visual or committed diff gate; a gate always requires Spark or its documented exhausted-budget rationale and a strong Astra verdict.
+- Exploratory report flags `--no-spark` and `--no-arbitration` apply only when the user requests a reduced report. For workflow gates use the CLAUDE § 4.3 route. A correction package requires its own valid Astra verdict within the existing budget.
 - Report: `artifacts/review/{YYYY-MM-DD}-{scope_slug}-stage-{N}.md`, unless the user requests a different destination.
 - Candidate findings: YAML with `severity`, `reviewer`, `category`, `file`, `lines`, `problem`, `why_it_matters`, `suggested_fix`, `confidence`. Record dismissed recurring findings in `artifacts/review/inadequate-findings-index.md` when writing a super-review report.
 - Run mandatory workflow gates separately under AGENTS. Their final gate verdict is the schema-valid `findings` JSON from Astra. A Markdown report or YAML candidate list alone is not a gate verdict.
@@ -39,14 +39,14 @@ Aggregate candidates across roles: deduplicate, verify line references, reject s
 
 - Astra has 2 valid verdict slots per gate and 3 independent infrastructure attempts. A schema-valid `findings` array, including `[]`, spends a valid slot. Empty, malformed, auth/provider/model or runtime failure is infrastructure failure: record `N/3`, do not count it as a verdict or spend a valid slot. Changing prompt/schema does not reset the count. After 3 failures, the gate is `blocked` and push is forbidden.
 - Architecture Critique shares the PRD budget. Visual review has its own budget; Astra receives screenshots with `-i`. Screenshots must be scrubbed of PII, tokens, session identifiers and clinic data before transmission; record the check in metadata. An Astra verdict is required for every applicable gate.
-- Merge Astra findings in `AssumptionLog.md`: accepted/rejected with rationale, evidence paths and time. After valid budgets are spent, any further code fix gets a separate Spark scout and tests before push.
-- Working-diff review before commit runs before long gates and reports only evidenced deployment blockers under CLAUDE § 4.3. Route other observations to Backlog without changing the branch. After code freeze, committed-diff review passes **только блокеры релиза**: critical/high and any finding that breaks acceptance, new behavior correctness, security/privacy, access/fail-closed rules or a required regression guard. non-blocking findings go to Roadmap without changing the current branch. A blocker repeats focused/owning/fast and only invalidated full contours.
+- Record Astra verdict and evidence in `AssumptionLog.md`. A correction package gets one valid Astra verdict without Spark or Scout. If a blocker remains or the budget is spent, return the decision to the curator.
+- Apply CLAUDE § 4.3 at every workflow gate: only evidenced release blockers within scope. Route non-blocking findings to Roadmap/Backlog. An Astra verdict for the exact publication SHA can cover both the correction and final gates under § 4.3.
 
 ## Workflow
 
 1. Read Roadmap, PRD, canonical rules and relevant source files. Choose scope and capture changed/related file list.
    For VM API findings, use verified inline API facts and source documents; do not substitute model memory for the contract.
-2. Run Spark, check `files_read`, reject speculative or low-impact candidates. Run Astra independently and validate the verdict.
+2. Use the applicable CLAUDE § 4.3 route. On initial review, run Spark and validate `files_read`, then run Astra independently. On a correction package, use only Astra.
 3. Dedupe findings, verify line references and severity against evidence. Do not turn infrastructure failure into `[]` or substitute a lower model for a required strong verdict.
 4. Write the requested report and inadequate-findings memory. If this is a PRD, working-diff or committed diff gate, record verdicts and evidence in `AssumptionLog.md`; for committed diff, separate release blockers from Roadmap-only non-blocking findings.
 5. Before returning, check that no reviewer process from this run remains. Review only: do not auto-fix findings, commit reports or push unless the user explicitly requests those actions. If a later implementation task uses this review, its release train remains the assigned `dev/roadmap-<этапы>` branch; the supervisor merges after green branch CI and full mock+real suite on the final SHA.

@@ -6,14 +6,11 @@
 зависимости и доказательство неизменности остального по CLAUDE § 4.3.
 При неизвестном влиянии верни полный актуальный предмет гейта.
 
-В PRD и Architecture Critique предметом служит постановка и заявленные
-сценарии. В рабочем ревью до коммита ищи только блокеры выкладки в изменении
-и затронутых зависимостях. Подтверди нарушение обязательного гейта,
-критерия приёмки либо безопасности выкладки, данных или отката.
-Остальные наблюдения передай отдельно в Backlog без правок ветки.
-В визуальном гейте проверь предусмотренные матрицей состояния и весь
-видимый текст на переданных страницах. В committed diff и ревью коммита
-статусов проверь применимые блокеры выпуска на точном SHA.
+На всех этапах ищи доказанные блокеры публикации по CLAUDE § 4.3.
+На PRD и Architecture Critique проверяй постановку и заявленные сценарии.
+На визуальном гейте проверяй состояния из матрицы и видимый текст.
+На diff проверяй конкретное изменение и затронутые зависимости.
+Неблокирующие наблюдения передавай в Backlog.
 
 ## Общая часть обоих промптов
 
@@ -30,13 +27,11 @@
 > a regression in an affected scenario. Name the affected scenario and
 > observed failure when reporting a regression. A regression in a shared
 > dependency belongs here when the reviewed change affects it.
-> For working diff before commit, report only deployment blockers under
-> the pre-commit rule in CLAUDE § 4.3. Cite the applicable mandatory gate,
-> affected acceptance criterion or deployment, data or rollback risk with
-> concrete evidence on the reviewed tree. A severity label alone does not
-> establish a blocker.
-> For committed diff and status commit, use the release-blocker criteria
-> in CLAUDE § 4.3 and check the exact SHA.
+> Apply the same release-blocker standard from CLAUDE § 4.3 at every
+> review gate. Cite a mandatory check, affected acceptance behavior,
+> security/privacy/access requirement, deployment or rollback risk.
+> Give concrete evidence from the reviewed object. A severity label
+> alone does not establish a blocker. Bind committed review to the exact SHA.
 > Record other observations separately for Backlog and keep them out of the
 > verdict.
 > Report none as an empty findings array.
@@ -57,6 +52,22 @@
 > Each finding contains `severity` (critical, high or medium), `file`,
 > `line` and `reason`. Put the supporting diff, criterion or scenario
 > reference in `reason`.
+
+## Пакет исправлений
+
+Заполни один запрос Astra на весь пакет по § 4.3. Приложи адресные
+тесты, аудит, прежний вердикт и точную дельту. Отдельный Spark или Scout
+для пакета не нужен. Если это кандидат на push, укажи точный SHA
+и доказательство покрытия остального состава.
+
+> {Common part, Astra schema}
+> Prior accepted blockers: {IDs and evidence}.
+> Correction package: {reviewed base, exact delta, affected dependencies,
+> evidence of unchanged remainder, focused test and audit results}.
+> Check closure of the previous blockers and new release blockers caused
+> by this delta. State the concrete cause and scenario on the reviewed
+> object. For the final publication gate, bind the verdict to {exact SHA}
+> and verify the prior accepted coverage of the remaining changes.
 
 ## Передача замечаний
 
