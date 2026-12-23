@@ -73,7 +73,7 @@ Tasks Backlog и продуктовой сортировки. Общий ауд�
   - инварианты, которые должны остаться истинными после реализации;
   - rollback/fallback, если решение окажется неверным или upstream поведение изменится.
 - Для задач, которые затрагивают auth, storage, public/API/MCP contract, production behavior, performance/load limits или cross-module ownership boundary, выполнить отдельный `Architecture Critique` gate через стороннюю сильную модель до обычного PRD-review.
-- PRD-review → детерминированная проверка → Spark → PRD-review сторонней моделью; устранять адекватные findings, повтор после существенных правок в пределах бюджета
+- PRD-review → детерминированная проверка → Spark → PRD-review сторонней моделью; устранять доказанные блокеры по CLAUDE § 4.3, повтор после существенных правок в пределах бюджета
 - Оценка PRD на простоту; после правок PRD повторить PRD-review gates
 
 Ограничения:
