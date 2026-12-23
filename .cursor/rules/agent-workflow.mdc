@@ -154,7 +154,7 @@ Prompt: `Review only. Do not edit files. Do not run write commands.` и обяз
 9. При изменении `scripts/*.sh`: `find scripts/ -name '*.sh' -type f -print0 | xargs -0 docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.9.0 --severity=warning` и `find scripts/ -name '*.sh' -type f -print0 | while IFS= read -r -d '' f; do bash -n "$f"; done`
    - Команда попадает в процессную документацию только после запуска ровно в записанном виде с проверкой реального exit code; эквивалентная команда не считается проверкой.
 10. Аудит изменений: legacy-паттерны, дублирование, рассинхрон с контрактом; если аудит изменил runtime/tests — повторить шаг 8
-11. Полное pre-review рабочего diff: детерминированная проверка → Spark → Astra. Пакеты исправлений проверять адресно и ревьюировать по дельте согласно CLAUDE § 4.3.
+11. Полное pre-review рабочего diff: детерминированная проверка → Spark → Astra, только блокеры выкладки по CLAUDE § 4.3. Пакеты исправлений проверять адресно и ревьюировать по дельте согласно CLAUDE § 4.3.
 12. Заморозка кода → финальные проверки: применимый fast, затем полный default при изменении его входов; по применимости PostgreSQL, browser, живой вызов изменённого инструмента; real aggregate — на финише поезда
 13. Обновить `Roadmap.md` и `AssumptionLog.md` с evidence
 14. Строго по порядку `python3 scripts/archive_roadmap.py`, затем `python3 scripts/check_roadmap_structure.py`; оба exit code 0

@@ -7,7 +7,10 @@
 При неизвестном влиянии верни полный актуальный предмет гейта.
 
 В PRD и Architecture Critique предметом служит постановка и заявленные
-сценарии. В рабочем ревью проверь изменение и затронутые зависимости.
+сценарии. В рабочем ревью до коммита ищи только блокеры выкладки в изменении
+и затронутых зависимостях. Подтверди нарушение обязательного гейта,
+критерия приёмки либо безопасности выкладки, данных или отката.
+Остальные наблюдения передай отдельно в Backlog без правок ветки.
 В визуальном гейте проверь предусмотренные матрицей состояния и весь
 видимый текст на переданных страницах. В committed diff и ревью коммита
 статусов проверь применимые блокеры выпуска на точном SHA.
@@ -27,8 +30,12 @@
 > a regression in an affected scenario. Name the affected scenario and
 > observed failure when reporting a regression. A regression in a shared
 > dependency belongs here when the reviewed change affects it.
-> For committed and status review, report only release blockers defined
-> in CLAUDE § 4.3. Keep unrelated observations out of the verdict.
+> For working diff before commit, committed diff and status commit,
+> report only deployment blockers under CLAUDE § 4.3. A severity label
+> alone does not establish a blocker. Cite the applicable mandatory gate,
+> affected acceptance criterion or deployment, data or rollback risk,
+> with concrete evidence on the reviewed object. Record other observations
+> separately for Backlog and keep them out of the verdict.
 > Report none as an empty findings array.
 
 ## Spark
