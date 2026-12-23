@@ -62,7 +62,6 @@
       "tests/test_e2e_real.py::test_real_get_message_reports",
       "tests/test_stage223_live_inactive_completeness.py::test_real_lapsed_clients_carry_a_window_total",
       "tests/test_stage223_live_inactive_completeness.py::test_real_lapsed_pets_say_whether_the_list_is_cut",
-      "tests/test_stage354_live_empty_preview.py::test_live_zero_preview_guidance",
       "tests/test_stage361_live_phone_groups.py::test_summary_never_prints_upstream_description_or_response_data",
       "tests/test_stage361_live_phone_groups.py::test_summary_handles_put_without_card_body",
       "tests/test_stage361_live_phone_groups.py::test_live_medical_card_numeric_row_and_marked_phone",
@@ -137,7 +136,8 @@
       "tests/test_stage408_live.py::test_live_rate_with_and_without_placeholder",
       "tests/test_stage409_live.py::test_stage409_live_reminder_before_and_after_rating",
       "tests/test_stage413_live.py::test_stage413_report_ai_prompt_live",
-      "tests/test_stage449_451_live.py::test_report_ai_read_error_is_safe_on_test_rest"
+      "tests/test_stage449_451_live.py::test_report_ai_read_error_is_safe_on_test_rest",
+      "tests/test_stage354_live_empty_preview.py::test_live_zero_preview_guidance"
     ],
     "report-ai-420": [
       "tests/test_stage420_live.py::test_stage420_live_create_poll_save_data_rate",
@@ -195,5 +195,88 @@
     "tests/test_e2e_real.py::test_real_validate_user_token_connection_from_login_password_exchange": "login-password",
     "tests/test_e2e_real.py::test_real_save_user_login_password_connection_uses_real_user_token_contract": "login-password",
     "tests/test_browser_real_opt_in.py::test_real_browser_user_token_flow_can_issue_bearer_and_call_mcp": "login-password"
+  },
+  "release_profiles": {
+    "schedule-get": {
+      "stage": 543,
+      "baseline": "94ad1c19b11f826c0e6911c9348da0ed408e958a",
+      "nodes": [
+        "scripts/schedule_release_case.py::test_get_daily_schedule"
+      ],
+      "auth": [
+        "TEST_DOMAIN",
+        "TEST_API_KEY"
+      ],
+      "fixture": "existing-ru-synthetic-day",
+      "cleanup": "local-process-only",
+      "discovery": {
+        "method": "GET",
+        "hosts": [
+          "billing-api.vetmanager.cloud",
+          "billing-api.vetmanager.ru"
+        ],
+        "path": "/host/{domain}"
+      },
+      "schedule": {
+        "method": "GET",
+        "path": "/rest/api/admission",
+        "sort": [
+          "admission_date",
+          "id"
+        ],
+        "pages": [
+          [
+            100,
+            0
+          ],
+          [
+            1,
+            0
+          ],
+          [
+            1,
+            1
+          ],
+          [
+            1,
+            2
+          ],
+          [
+            2,
+            0
+          ],
+          [
+            2,
+            2
+          ]
+        ]
+      },
+      "blobs": {
+        "tools/admission.py": [
+          "99758c1a4bb3359bb99b753932a2ccbe6ea24c63",
+          "19de10f32f3db634f7674ab61fae13d9f5736c01"
+        ],
+        "tests/test_convenience_tools.py": [
+          "7bee6ea141f0bae2f9d2696efc33786e24d8ae6b",
+          "b8105095268d282e1463ea1166ad718fffa1d622"
+        ],
+        "tests/test_tools_list_schema.py": [
+          "e8429419c073a36d0ecd54ba1514cc60fe3a3b74",
+          "eb1f064cfdb663ca2fe7a1f0d2535cd9063b4514"
+        ]
+      },
+      "inventory": {
+        "path": "scripts/default_node_inventory.json",
+        "key": "tests/test_convenience_tools.py",
+        "before": {
+          "count": 18,
+          "sha256": "09222582132628eccca6cdb4b78a32ffc4de1529a1b2bf63a3eb883170edf40e"
+        },
+        "after": {
+          "count": 46,
+          "sha256": "670fcda4ccef38c36814a9a5b2eb33a7cd2db2799dad46f9be3765a0fadd2fbb"
+        }
+      }
+    }
   }
 }

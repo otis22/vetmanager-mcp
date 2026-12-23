@@ -14,7 +14,10 @@ from xml.etree import ElementTree as ET
 
 from scripts.capture_train_handoff import compare_input_details, tracked_input_details
 from scripts.offline_gate_manifest import CONTOURS, MARKERS, inventory, junit_nodes
-from scripts.real_group_gate import configured_manifest
+from scripts.real_group_gate import (
+    SCHEDULE_PROFILE, configured_manifest, manifest_hash, select_release_profile, validate_profile_result,
+)
+from scripts.run_opt_in_real_test_suite import profile_command
 from scripts.train_handoff_core import (
     ArtifactStore, EvidenceError, ManualRequired, applicable_gates, changed_paths,
     container_command, git_blob, git_output, json_object, run_git, sha256, verify_version,
@@ -722,12 +725,64 @@ def _changed_tool_names(repo: Path, base: str, tree: str, paths: set) -> set[str
     return names
 
 
+def _verify_schedule_profile(repo, store, hashes, checkpoint, index, window, scope, profile):
+    run = _json_file(store, hashes, index[scope]["real"])
+    if run.get("profile") != SCHEDULE_PROFILE:
+        raise EvidenceError("expected the exact schedule GET release profile")
+    tree, base = window["tree"], window["base"]
+    head = window.get("head")
+    inputs = run["inputs"]
+    identity = {"profile": SCHEDULE_PROFILE, "base": base, "tree": tree, "head": head or base,
+                "purpose": "release" if head else "prepare", "profile_hash": manifest_hash(profile)}
+    if (set(inputs) != set(identity) | {"sources", "environment", "configuration"}
+            or any(inputs.get(key) != value for key, value in identity.items())
+            or any(not re.fullmatch(r"[a-f0-9]{64}", inputs[key])
+                   for key in ("sources", "environment", "configuration"))):
+        raise EvidenceError("release profile inputs differ from the selected exact candidate")
+    receipt = _observed(store, hashes, run["execution"], role="run.real-profile", repo=repo, tree=tree, inputs=inputs)
+    options = profile_command(receipt["argv"])
+    root = checkpoint.get("real_roots", {}).get(scope)
+    if not root:
+        raise EvidenceError("release profile lacks an active evidence root")
+    journal = (Path(root) / "profile-attempts.jsonl").as_posix()
+    if (str(store.path(journal).parent) != options["--evidence-dir"] or options["--base"] != base
+            or options["--tree"] != tree or options.get("--head") != head
+            or receipt["checkout"].get("head") != inputs["head"] or receipt["exit"] != 0
+            or datetime.fromisoformat(receipt["started"]) < datetime.fromisoformat(checkpoint["started"])
+            or datetime.fromisoformat(receipt["finished"]) > datetime.fromisoformat(checkpoint["sealed"])):
+        raise EvidenceError("release profile invocation is outside the authenticated candidate")
+    attempt = options["--attempt"]
+    raw = store.read(journal, hashes.get(journal))
+    latest = json_object(raw.splitlines()[-1]) if raw else {}
+    if latest != {"attempt": attempt}:
+        raise EvidenceError("release profile evidence is not the latest attempt")
+    directory = Path(root) / attempt
+    names = {name: (directory / name).as_posix() for name in ("operations.json", "profile.xml", "result.json")}
+    if any(not hashes.get(name) or receipt["outputs"].get(name) != hashes[name] for name in names.values()):
+        raise EvidenceError("release profile outputs do not come from the same successful run")
+    result = _json_file(store, hashes, names["result.json"])
+    if result != {"inputs": inputs, "attempt": attempt, "journal_sha256": sha256(raw), "test": 0, "cleanup": 0}:
+        raise EvidenceError("release profile was incomplete or superseded")
+    validate_profile_result(profile, _json_file(store, hashes, names["operations.json"]),
+                            _file(store, hashes, names["profile.xml"]))
+    return len(profile["nodes"])
+
+
 def _verify_window(repo, store, checkpoint, index, window, scope, gates, current, paths, changes) -> list:
     snapshot = _json_file(store, checkpoint["files"], window["snapshot"])
     if current:
         check_snapshot(snapshot, checkpoint["generation"], window["tree"], checkpoint["started"], checkpoint["sealed"])
     elif snapshot.get("tree") != window["tree"]:
         raise EvidenceError("saved stage snapshot belongs to a different tree")
+    profile = (select_release_profile(repo, window["base"], window["tree"])
+               if "real" in gates and scope in ("543", "release") else None)
+    if profile is not None and (scope == "543" or checkpoint["stages"] == [profile["stage"]]):
+        count = _verify_schedule_profile(repo, store, checkpoint["files"], checkpoint, index, window, scope, profile)
+        profile_result = {"scope": scope, "gate": "real", "profile": SCHEDULE_PROFILE,
+                          "status": "verified" if window.get("head") else "provisional", "count": count}
+        gates = gates - {"real"}
+    else:
+        profile_result = None
     _check_environment_observations(store, checkpoint["files"], snapshot, gates, checkpoint["started"] if current else None)
     if "owning" in gates:
         inventory = json_object(git_blob(repo, window["tree"], "scripts/default_node_inventory.json"))
@@ -765,7 +820,7 @@ def _verify_window(repo, store, checkpoint, index, window, scope, gates, current
                 or any(not case["nodes"] for case in plan["controls"].values()) or len(assigned) != len(set(assigned))
                 or set(assigned) != set(expected["focused"])):
             raise EvidenceError("focused tests differ from the independently pinned PRD controls")
-    summary = []
+    summary = [profile_result] if profile_result else []
     if "shell" in gates:
         listed = git_output(repo, "ls-tree", "-r", "--name-only", window["tree"], "--", "scripts")
         shell = sorted(path for path in listed.splitlines() if path.endswith(".sh"))
