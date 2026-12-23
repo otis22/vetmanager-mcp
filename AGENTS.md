@@ -196,11 +196,8 @@ python3 scripts/check_source_comments.py
   запускать.
 - **Debug:** после широкого сбоя останови широкие прогоны, сохрани failing
   nodes и следуй [§ 4.3 CLAUDE](CLAUDE.md#43-слои-проверок-итерация-финиш-этапа-финиш-поезда).
-- **Заморозка и release-review:** блокируют critical/high и findings любого
-  severity, нарушающие acceptance, корректность нового поведения,
-  security/privacy, права/fail-closed или обязательный regression guard.
-  Рекомендации категории `non-blocking` передай в технический долг. Блокер
-  повторяет focused/owning, аудит и ревью правок, затем применимый fast и только инвалидированные полные контуры.
+- **Заморозка и release-review:** применяй единый критерий блокера из § 4.3.
+  Остальные находки `non-blocking` уходят в Roadmap/Backlog.
 - **Инвалидация по контурам:** runtime/shared fixtures/dependencies повторяют
   focused + fast, полный default и связанные PostgreSQL/real; default-only test —
   focused + fast/default; PostgreSQL-only test — focused + PostgreSQL;

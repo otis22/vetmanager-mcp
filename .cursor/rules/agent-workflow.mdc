@@ -204,7 +204,7 @@ Prompt: `Review only. Do not edit files. Do not run write commands.` и обяз
 
 - писать код без тестов
 - пушить без прохождения проверок
-- пушить без Spark-review committed diff либо без явного исчерпания Spark-бюджета с rationale
+- пушить без применимого маршрута committed diff по CLAUDE § 4.3 и валидного Astra на точном SHA
 - пушить без валидного verdict Astra на committed diff; исчерпание infrastructure attempts не разрешает push
 - пропускать focused + fast и финальный полный default после правки runtime/shared fixtures/dependencies или default-only tests; для PostgreSQL-only и real-only tests действуют соответствующие контуры из «Слоёв проверок»
 - получать первый red полным suite, real, browser или PostgreSQL и использовать их как цикл разработки
