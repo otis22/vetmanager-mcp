@@ -112,7 +112,7 @@
 13. **Обновить `Roadmap.md` и `AssumptionLog.md`** с evidence
 14. **Архивировать и проверить структуру** строго по порядку: `python3 scripts/archive_roadmap.py`, затем `python3 scripts/check_roadmap_structure.py`; оба exit code 0
 15. **Commit** — только при зелёных шагах 8–14; красный WIP не коммитится
-16. **Release-review committed diff** — детерминированная проверка → Spark → Astra; **только блокеры релиза** и соответствие reviewed/tested diff; предметные рекомендации — в технический долг без правок текущей ветки
+16. **Release-review committed diff** — детерминированная проверка → Spark → Astra; **только блокеры релиза** и соответствие reviewed/tested diff; рекомендации категории `non-blocking` — в технический долг без правок текущей ветки
 17. **Push** — после полного real aggregate по действующему гейту выпуска, валидного verdict Astra и закрытых блокеров; блокер повторяет focused/owning, аудит и ревью правок, затем применимый fast и только инвалидированные полные контуры, затем commit и release-review в пределах бюджета
 18. **Self-attestation** (4.2) — evidence куратору после push
 

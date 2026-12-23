@@ -202,7 +202,7 @@ python3 scripts/check_source_comments.py
 - **Заморозка и release-review:** блокируют critical/high и findings любого
   severity, нарушающие acceptance, корректность нового поведения,
   security/privacy, права/fail-closed или обязательный regression guard.
-  Предметные рекомендации передай в технический долг. Блокер
+  Рекомендации категории `non-blocking` передай в технический долг. Блокер
   повторяет focused/owning, аудит и ревью правок, затем применимый fast и только инвалидированные полные контуры.
 - **Инвалидация по контурам:** runtime/shared fixtures/dependencies повторяют
   focused + fast, полный default и связанные PostgreSQL/real; default-only test —
