@@ -5,10 +5,13 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import sys
 import time
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
+from scripts.train_handoff_core import git_blob, json_object, run_git
+from scripts.ci_test_impact import DOC_FILES
 from scripts.offline_gate_manifest import contour_input_paths, test_imports
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -185,3 +188,84 @@ def load_latest_attempts(root):
         return attempts
     except (OSError, json.JSONDecodeError, TypeError) as exc:
         raise ValueError("missing or invalid latest attempt evidence") from exc
+
+
+SCHEDULE_PROFILE = "schedule-get"
+PROFILE_PYTHON = ["-I", "-B", "-S", "-X", "pycache_prefix=/dev/null"]
+PROFILE_PROBE = "scripts/schedule_release_probe.py"
+PROFILE_CASE = "scripts/schedule_release_case.py"
+PROFILE_INFRASTRUCTURE = {
+    PROFILE_PROBE, PROFILE_CASE, "scripts/capture_train_handoff.py", "scripts/default_node_inventory.json",
+    "scripts/real_group_gate.py", "scripts/real_group_manifest.json",
+    "scripts/run_opt_in_real_test_suite.py", "scripts/train_handoff.py",
+    "tests/test_stage557_release_profile.py",
+}
+
+
+def _profile_delta(repo, base, tree):
+    raw = run_git(repo, "diff", "--raw", "--no-abbrev", "--no-renames", "-z", base, tree, "--")
+    if raw.returncode:
+        raise ValueError("cannot read the release profile Git delta")
+    entries = raw.stdout.rstrip("\0").split("\0") if raw.stdout else []
+    return {path: meta.removeprefix(":").split() for meta, path in zip(entries[::2], entries[1::2], strict=True)
+            if path not in DOC_FILES and not (path.startswith(("docs/", "PRD/")) and path.endswith(".md"))}
+
+
+def select_release_profile(repo, base, tree):
+    """Select the schedule profile for the exact accepted product delta."""
+    manifest = json_object(git_blob(repo, base, "scripts/real_group_manifest.json"))
+    profile = manifest.get("release_profiles", {}).get(SCHEDULE_PROFILE)
+    if not profile:
+        return None
+    if (profile["nodes"] != [PROFILE_CASE + "::test_get_daily_schedule"] or profile["stage"] != 543
+            or profile["auth"] != ["TEST_DOMAIN", "TEST_API_KEY"]
+            or profile["fixture"] != "existing-ru-synthetic-day" or profile["cleanup"] != "local-process-only"
+            or any(profile[name]["method"] != "GET" for name in ("discovery", "schedule"))):
+        raise ValueError("invalid schedule release profile")
+    baseline = profile["baseline"]
+    if run_git(repo, "merge-base", "--is-ancestor", baseline, base).returncode:
+        return None
+    publication = run_git(repo, "log", "--first-parent", "--diff-filter=A", "--format=%H",
+                          f"{baseline}..{base}", "--", PROFILE_PROBE)
+    history = publication.stdout.split()
+    if publication.returncode or len(history) != 1:
+        return None
+    published = history[0]
+    if (set(_profile_delta(repo, baseline, published)) - PROFILE_INFRASTRUCTURE
+            or _profile_delta(repo, published, base)):
+        return None
+    delta = _profile_delta(repo, base, tree)
+    inventory = profile["inventory"]
+    if set(delta) != set(profile["blobs"]) | {inventory["path"]}:
+        return None
+    if any(delta[path] != ["100644", "100644", *hashes, "M"] for path, hashes in profile["blobs"].items()):
+        return None
+    if delta[inventory["path"]][:2] != ["100644", "100644"]:
+        return None
+    before = json_object(git_blob(repo, base, inventory["path"]))
+    after = json_object(git_blob(repo, tree, inventory["path"]))
+    key = inventory["key"]
+    if (before.get(key) != inventory["before"]
+            or after != {**before, key: inventory["after"]}):
+        return None
+    return profile
+
+
+def validate_profile_result(profile, operations, junit):
+    """Require the complete, successful ordered wire trace and one passed node."""
+    expected = [["discovery", 200], *[["schedule", *page, 200] for page in profile["schedule"]["pages"]]]
+    if operations != {"requests": expected, "refused": 0}:
+        raise ValueError("release profile observed a missing, failed or unexpected operation")
+    if junit_nodes(junit) != profile["nodes"]:
+        raise ValueError("release profile did not execute its exact node selection")
+
+
+def profile_site_packages():
+    """Locate only the pinned virtual environment without Python site initialization."""
+    prefix = Path(sys.executable).absolute().parent.parent
+    if not sys.flags.isolated or not sys.flags.no_site or not (prefix / "pyvenv.cfg").is_file():
+        raise ValueError("the profile requires isolated Python without site initialization")
+    site = prefix / "lib" / f"python{sys.version_info.major}.{sys.version_info.minor}" / "site-packages"
+    if not site.is_dir() or not site.resolve().is_relative_to(prefix.resolve()):
+        raise ValueError("the profile virtual environment has no local package directory")
+    return site

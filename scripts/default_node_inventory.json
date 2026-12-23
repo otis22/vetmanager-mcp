@@ -1607,6 +1607,10 @@
     "count": 10,
     "sha256": "4c4950dd1f45943a4c553523591a795bb466622fa6bad30a70b8b0a1f41f0906"
   },
+  "tests/test_stage557_release_profile.py": {
+    "count": 30,
+    "sha256": "0619f8d346fe9bb12b5e2d02370d659c9409ec5db425e3f92ea805595b610640"
+  },
   "tests/test_stage87_post_migration.py": {
     "count": 8,
     "sha256": "a57d9b48d50ed35aa08ce1052d8bc74eed75f38064f72945d09ccdb804e83967"
