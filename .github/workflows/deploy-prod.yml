@@ -30,6 +30,7 @@ jobs:
         env:
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           GITHUB_TOKEN: ${{ github.token }}
+          APPROVED_DEPLOY_BOOTSTRAP: ${{ vars.APPROVED_DEPLOY_BOOTSTRAP }}
         run: |
           set -o pipefail
           main_sha="$(git rev-parse refs/remotes/origin/main)"
@@ -51,7 +52,8 @@ jobs:
             fi
           fi
           if decision="$(git -c core.quotepath=false diff --name-only -z --no-renames \
-            "${base_sha}" "${HEAD_SHA}" | ./scripts/deploy_scope_check.sh)"; then
+            "${base_sha}" "${HEAD_SHA}" | ./scripts/deploy_scope_check.sh --bootstrap \
+            "${base_sha}" "${HEAD_SHA}" "${APPROVED_DEPLOY_BOOTSTRAP:-}")"; then
             case "$decision" in
               true|false) should_deploy="$decision" ;;
             esac
