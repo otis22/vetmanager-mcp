@@ -352,6 +352,8 @@ def _verify_upstream_groups(store, hashes, repo, tree, snapshot, upstream, live_
                             current_started, incident_error) -> None:
     failures = []
     for result in live_outcomes:
+        if result["live_outcome"] != "failed":
+            continue
         try:
             _accept_upstream_offline(store, hashes, repo, tree, snapshot, result,
                                      upstream.get(result["group"]), current_started, incident_error)
@@ -365,6 +367,24 @@ def _verify_upstream_groups(store, hashes, repo, tree, snapshot, upstream, live_
         raise incident_error
     if failures:
         raise next((failure for failure in failures if not isinstance(failure, ManualRequired)), failures[0])
+
+
+def _observed_real_group(store, hashes, repo, run, group, attempts_root, directory, active_args, scoped_real):
+    entry = run.get("group_executions", {}).get(group)
+    if not entry or directory is None:
+        raise EvidenceError("missing authenticated real group invocation")
+    process = _observed(store, hashes, entry, role="run.real-group", repo=repo, tree=run["tree"])
+    runner = ["python3", "scripts/run_isolated_test_suite.py", "--group", group]
+    attempt = attempts_root / directory
+    children = [(attempt / name).as_posix() for name in (
+        "shard.json", "summary.json", "cleanup.log", f"{group}.xml", f"{group}.outcome.json",
+    )]
+    if (process["exit"] not in ((0, 1) if scoped_real else (0,))
+            or not _argv_includes(process["argv"], runner)
+            or _inner_argv(process["argv"])[len(runner):] != active_args
+            or any(name not in hashes or process["outputs"].get(name) != hashes[name] for name in children)):
+        raise EvidenceError("observed real group does not bind the exact latest shard and its results")
+    return process["exit"], {name: hashes[name] for name in children}
 
 
 def _verify_test_result(store, hashes, repo, gate, run, snapshot, tree, *, scoped_real=False,
@@ -413,33 +433,36 @@ def _verify_test_result(store, hashes, repo, gate, run, snapshot, tree, *, scope
         journal = store.read(files["attempts"], hashes.get(files["attempts"])).splitlines()
         latest = {item["group"]: item["directory"] for line in journal if (item := json.loads(line))}
         consumed = {files["attempts"]: hashes[files["attempts"]]}
+        references = {"attempts_path": files["attempts"], "collection_path": files["collection"]}
+        count = 0
         failed_groups = []
+        group_error = None
         for group in groups:
-            entry = run.get("group_executions", {}).get(group)
-            if not entry or group not in latest:
-                raise EvidenceError("missing authenticated real group invocation")
-            process = _observed(store, hashes, entry, role="run.real-group", repo=repo, tree=run["tree"])
-            runner = ["python3", "scripts/run_isolated_test_suite.py", "--group", group]
-            attempt = Path(files["attempts"]).parent / latest[group]
-            children = [(attempt / name).as_posix() for name in (
-                "shard.json", "summary.json", "cleanup.log", f"{group}.xml", f"{group}.outcome.json",
-            )]
-            if (process["exit"] not in ((0, 1) if scoped_real else (0,))
-                    or not _argv_includes(process["argv"], runner)
-                    or _inner_argv(process["argv"])[len(runner):] != active_args
-                    or any(name not in hashes or process["outputs"].get(name) != hashes[name] for name in children)):
-                raise EvidenceError("observed real group does not bind the exact latest shard and its results")
-            consumed.update({name: hashes[name] for name in children})
-            if process["exit"] == 1:
-                failed_groups.append(group)
+            try:
+                process_exit, outputs = _observed_real_group(
+                    store, hashes, repo, run, group, Path(files["attempts"]).parent,
+                    latest.get(group), active_args, scoped_real,
+                )
+                if not scoped_real:
+                    consumed.update(outputs)
+                elif process_exit == 1:
+                    failed_groups.append(group)
+                    live_outcomes.append(read_failed_real(store, hashes, manifest, inputs["groups"], inputs["auth"],
+                                                          **references, group=group))
+                else:
+                    count += check_real(store, hashes, manifest, inputs["groups"], inputs["auth"], None,
+                                        **references, required_group=group)
+                    live_outcomes.append({"group": group, "live_outcome": "passed", "live_exit": 0, "failed_nodes": []})
+            except (KeyError, TypeError, AttributeError, ValueError, OSError) as exc:
+                if not scoped_real:
+                    raise
+                if group_error is None:
+                    reason = str(exc) if isinstance(exc, EvidenceError) else "missing or invalid scoped real group evidence"
+                    group_error = EvidenceError(f"{group}: {reason}")
         if partial_real:
-            references = {"attempts_path": files["attempts"], "collection_path": files["collection"]}
-            for group in failed_groups:
-                live_outcomes.append(read_failed_real(store, hashes, manifest, inputs["groups"], inputs["auth"],
-                                                      **references, group=group))
             if scoped_real:
                 declared_exit = run["exits"].get("test")
-                if type(declared_exit) is not int or declared_exit != int(bool(failed_groups)):
+                if group_error is None and (type(declared_exit) is not int or declared_exit != int(bool(failed_groups))):
                     raise EvidenceError("real run exit differs from the observed group exits")
                 if not isinstance(upstream, dict):
                     upstream = {}
@@ -448,9 +471,11 @@ def _verify_test_result(store, hashes, repo, gate, run, snapshot, tree, *, scope
                     incident_error = incident_error or EvidenceError("upstream decisions do not match the affected scope")
                 _verify_upstream_groups(store, hashes, repo, tree, snapshot, upstream, live_outcomes,
                                         current_started, incident_error)
-            count = sum(check_real(store, hashes, manifest, inputs["groups"], inputs["auth"], None,
-                                   **references, required_group=group) for group in groups if group not in failed_groups)
-            return count + sum(len(manifest["groups"][group]) for group in failed_groups)
+                if group_error is not None:
+                    raise group_error
+                return count + sum(len(manifest["groups"][group]) for group in failed_groups)
+            return sum(check_real(store, hashes, manifest, inputs["groups"], inputs["auth"], None,
+                                  **references, required_group=group) for group in groups)
         if not _argv_includes(observed["argv"], RUNNERS["real"]) or _inner_argv(observed["argv"])[len(RUNNERS["real"]):] != active_args:
             raise EvidenceError("real aggregate invocation used a different configured evidence root")
         if observed.get("consumed_artifacts") != consumed:

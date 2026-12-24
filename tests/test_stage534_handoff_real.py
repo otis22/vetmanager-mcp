@@ -165,18 +165,20 @@ def test_manifest_listed_shared_runtime_change_requires_every_group(tmp_path, mo
 @pytest.mark.parametrize("offline", [
     "missing", "missing-observation", "wrong-root", "wrong-totals", "misplaced-failure",
     "invalid-assessment", "contradictory-exit", "mcp-failure", "unknown-write", "invalid-node",
-    "malformed-checkout", "missing-confirmation", "intersecting-write", "setup-error",
+    "malformed-checkout", "missing-confirmation", "intersecting-write", "setup-error", "failure-and-teardown",
     "wrong-live-image", "conflicting-live-steps", "boolean-live-step",
     "boolean-outcome-count", "skip-errors", "not-configured",
-    "first-group-invalid", "second-group-invalid", "valid",
+    "first-group-invalid", "second-group-invalid", "first-live-incomplete", "first-live-malformed",
+    "first-live-incomplete-with-pass", "valid",
 ])
 def test_failed_live_receipt_survives_independent_offline_decision(real_bundle, monkeypatch, capsys, offline):
     from scripts import train_handoff as handoff
     from scripts.train_handoff_core import ArtifactStore
 
     root, manifest, expected, hashes, write = real_bundle
-    second_group = offline in {"first-group-invalid", "second-group-invalid"}
-    if second_group:
+    incomplete_live = offline in {"first-live-incomplete", "first-live-malformed", "first-live-incomplete-with-pass"}
+    passing_group = "other" if offline == "first-live-incomplete-with-pass" else None
+    if incomplete_live or offline in {"first-group-invalid", "second-group-invalid"}:
         manifest["groups"]["other"] = ["tests/test_other.py::test_other"]
     groups = list(manifest["groups"])
     runtime = {**expected[GROUP], "manifest_hash": manifest_hash({**manifest, "not_configured": {}})}
@@ -203,9 +205,10 @@ def test_failed_live_receipt_survives_independent_offline_decision(real_bundle, 
         node, = manifest["groups"][group]
         classname, name = node.split(".py::")
         classname = classname.replace("/", ".")
+        live_exit = int(group != passing_group)
         write(f"{attempt}/shard.json", {**runtime, "group": group, "nodes": [node],
-                                        "created_at": time.time(), "results": {"test": 1, "cleanup": 1}})
-        steps = {"real-group": 1, "cleanup": 0}
+                                        "created_at": time.time(), "results": {"test": live_exit, "cleanup": live_exit}})
+        steps = {"real-group": live_exit, "cleanup": 0}
         live_step = {"conflicting-live-steps": 0, "boolean-live-step": True}.get(offline, steps["real-group"])
         write(f"{attempt}/summary.json", {
             "test_image_id": "wrong" if offline == "wrong-live-image" else runtime["image_id"],
@@ -213,16 +216,24 @@ def test_failed_live_receipt_survives_independent_offline_decision(real_bundle, 
         })
         write(f"{attempt}/cleanup.log", "synthetic cleanup\n")
         setup = offline == "setup-error"
+        teardown = offline == "failure-and-teardown"
+        case_start = f'<testcase classname="{classname}" name="{name}">'
         status = "error" if setup else "failure"
-        write(f"{attempt}/{group}.xml", (
-            f'<testsuites><testsuite tests="1" failures="{int(not setup)}" errors="{int(setup)}" skipped="0">'
-            f'<testcase classname="{classname}" name="{name}"><{status}/></testcase></testsuite></testsuites>'
-        ))
-        failed_count = True if offline == "boolean-outcome-count" else 1
-        write(f"{attempt}/{group}.outcome.json", {"collected": 1, "nodes": {node: "failed"},
-              "counts": {"passed": 0, "failed": failed_count, "skipped-not-configured": 0, "skipped-error": 0},
+        cases = f"{case_start}<{status}/></testcase>" if live_exit else f"{case_start}</testcase>"
+        if teardown:
+            cases += f"{case_start}<error/></testcase>"
+        xml = (f'<testsuites><testsuite tests="1" failures="{int(live_exit and not setup)}" errors="{int(setup or teardown)}"'
+               f' skipped="0">{cases}</testsuite></testsuites>')
+        if offline == "first-live-malformed" and group == GROUP:
+            xml = "<testsuite/>"
+        write(f"{attempt}/{group}.xml", xml)
+        failed_count = True if offline == "boolean-outcome-count" else live_exit
+        write(f"{attempt}/{group}.outcome.json", {"collected": 1, "nodes": {node: "failed" if live_exit else "passed"},
+              "counts": {"passed": 1 - live_exit, "failed": failed_count, "skipped-not-configured": 0, "skipped-error": 0},
               "not_configured": [node] if offline == "not-configured" else [],
               "skip_errors": [node] if offline == "skip-errors" else []})
+        if not live_exit:
+            continue
         proof = {"outcome": "mcp_failure" if offline == "mcp-failure" else "upstream_failure_verified",
                  "write": "unknown" if offline == "unknown-write" else "not_applicable",
                  "failed_nodes": [node], "bug_report": f"https://example.org/issues/{number}"}
@@ -269,9 +280,11 @@ def test_failed_live_receipt_survives_independent_offline_decision(real_bundle, 
             return {"argv": [*command, "--validate-manifest", "--evidence-dir", str(root)],
                     "exit": 0, "outputs": {"collection.log": hashes["collection.log"]}}
         if role == "run.real-group":
-            return {"argv": [*command, "--group", filename, "--evidence-dir", str(root)], "exit": 1,
-                    "outputs": {name: digest for name, digest in hashes.items()
-                                if name.startswith(attempts[filename] + "/")}}
+            outputs = {name: digest for name, digest in hashes.items() if name.startswith(attempts[filename] + "/")}
+            if offline in {"first-live-incomplete", "first-live-incomplete-with-pass"} and filename == GROUP:
+                outputs.pop(f"{attempts[GROUP]}/{GROUP}.xml")
+            return {"argv": [*command, "--group", filename, "--evidence-dir", str(root)],
+                    "exit": int(filename != passing_group), "outputs": outputs}
         return observed_receipt(store, sealed, filename, role=role, **kwargs)
 
     def check_inputs(_store, _hashes, _snapshot, gates, _started):
@@ -343,19 +356,22 @@ def test_failed_live_receipt_survives_independent_offline_decision(real_bundle, 
     if offline == "intersecting-write":
         assert "unknown write" in decision["reason"]
     assert decision["full_real"] == "not_evaluated"
-    assert [receipt["group"] for receipt in decision["live_outcomes"]] == groups
+    assert [receipt["group"] for receipt in decision["live_outcomes"]] == (["other"] if incomplete_live else groups)
     for receipt in decision["live_outcomes"]:
         group = receipt["group"]
+        if group == passing_group:
+            assert receipt == {"group": group, "live_outcome": "passed", "live_exit": 0, "failed_nodes": []}
+            continue
         assert receipt["live_exit"] == 1
         assert receipt["live_outcome"] == "failed"
         assert receipt["failed_nodes"] == manifest["groups"][group]
-        if offline == "setup-error":
+        if offline in {"setup-error", "failure-and-teardown"}:
             assert receipt["execution_error_nodes"] == manifest["groups"][group]
         if offline in {"invalid-assessment", "contradictory-exit", "missing-confirmation"}:
             assert "bug_report" not in receipt
         else:
             assert receipt["bug_report"] == upstream[group]["bug_report"]
-        accepted = offline == "valid" or (invalid_group is not None and group != invalid_group)
+        accepted = offline == "valid" or incomplete_live or (invalid_group is not None and group != invalid_group)
         assert receipt.get("offline_acceptance") == ("verified" if accepted else None)
 
 
