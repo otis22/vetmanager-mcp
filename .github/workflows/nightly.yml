@@ -34,6 +34,7 @@ jobs:
       - name: Build one test image
         run: docker build --target test --build-arg UID="$(id -u)" --build-arg GID="$(id -g)" -t vetmanager-mcp-test .
       - name: Full regression
+        id: regression
         env:
           TEST_DOMAIN: devtr6
           TEST_API_KEY: ${{ secrets.VETMANAGER_TEST_API_KEY }}
@@ -44,12 +45,15 @@ jobs:
           if [ -z "${TEST_USER_TOKEN:-}" ]; then
             unset TEST_USER_TOKEN
           fi
-          python3 scripts/nightly_regression.py --evidence-dir "$RUNNER_TEMP/nightly-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          checkout_sha="$(git rev-parse --verify HEAD)" || checkout_sha=unavailable
+          NIGHTLY_CHECKOUT="$checkout_sha" python3 scripts/nightly_regression.py --evidence-dir "$RUNNER_TEMP/nightly-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
       - name: Publish triage summary
         id: triage
         if: ${{ always() }}
         env:
           PRE_TRIAGE_STATUS: ${{ job.status }}
+          REGRESSION_OUTCOME: ${{ steps.regression.outcome }}
+          NIGHTLY_OBSERVATION: ${{ steps.regression.outputs.observation }}
         run: |
           umask 077
           checkout_sha="$(git rev-parse --verify HEAD)" || checkout_sha=unavailable
@@ -245,6 +249,83 @@ jobs:
           esac
           printf '## Nightly regression\n\nCheckout: `%s`. Prior job status: `%s`. archive_unverified.\n' \
             "$checkout_sha" "$status" >> "$GITHUB_STEP_SUMMARY"
+          case "${REGRESSION_OUTCOME:-}" in
+            success|failure|cancelled|skipped) regression_status="$REGRESSION_OUTCOME" ;;
+            *) regression_status=unavailable ;;
+          esac
+          if [[ "$GITHUB_RUN_ID" =~ ^[0-9]{1,20}$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]{1,20}$ ]]; then
+            printf '\nRun %s, attempt %s. Regression step: `%s`.\n' \
+              "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$regression_status" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf '\nRegression step: `%s`.\n' "$regression_status" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ -n "${NIGHTLY_OBSERVATION:-}" ]; then
+            python3 -I - "$checkout_sha" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null <<'PY' || :
+          import json
+          import os
+          import re
+          import sys
+
+          def render_observation():
+              checkout = sys.argv[1]
+              run, attempt = (os.environ[key] for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
+              text = os.environ["NIGHTLY_OBSERVATION"]
+              outcome = os.environ["REGRESSION_OUTCOME"]
+              if (not re.fullmatch(r"[0-9a-f]{40}", checkout)
+                      or not all(re.fullmatch(r"[0-9]{1,20}", item) for item in (run, attempt))
+                      or outcome not in ("success", "failure") or len(text) > 2048):
+                  return
+              record = json.loads(text)
+              if (not isinstance(record, dict)
+                      or set(record) != {"checkout", "run", "attempt", "exit", "commands",
+                                         "offline_reports_failed", "offline_stop"}
+                      or json.dumps(record, separators=(",", ":")) != text
+                      or (record["checkout"], record["run"], record["attempt"]) != (checkout, run, attempt)):
+                  return
+              exit_code, commands = record["exit"], record["commands"]
+              failed_reports, stop = record["offline_reports_failed"], record["offline_stop"]
+              names = ("inventory", "default", "postgres", "aggregate")
+              stops = (None, "image", "default_cleanup", "postgres_cleanup")
+              if ((exit_code is not None and (type(exit_code) is not int or exit_code not in (0, 1)))
+                      or (exit_code == 0) != (outcome == "success")
+                      or not isinstance(commands, dict) or set(commands) != set(names)
+                      or any(code is not None and (type(code) is not int or not -255 <= code <= 255)
+                             for code in commands.values())
+                      or failed_reports not in ([], ["default"], ["postgres"], ["default", "postgres"])
+                      or stop not in stops):
+                  return
+              inventory, default, postgres, aggregate = (commands[name] for name in names)
+              if ((default is not None and inventory != 0)
+                      or (postgres is not None and default is None)
+                      or (postgres is None and (failed_reports or stop or aggregate is not None))
+                      or (exit_code == 0 and (stop or failed_reports or any(code != 0 for code in commands.values())))
+                      or (exit_code is not None and inventory == 0 and aggregate is None)):
+                  return
+
+              lines = [""]
+              for name in names:
+                  code = commands[name]
+                  if code is None:
+                      detail = "not observed"
+                  elif code != 0 and name in ("default", "postgres"):
+                      detail = f"offline_command_failed (exit {code})"
+                  else:
+                      detail = f"exit {code}"
+                  lines.append(f"- {name}: {detail}")
+                  if name in failed_reports:
+                      lines.append(f"- {name}: artifact_sanitize_failed")
+              if stop:
+                  lines.append(f"- Live groups blocked: {stop}")
+                  if stop in ("image", "default_cleanup"):
+                      lines.append("- postgres cleanup: not checked")
+              print("\n".join(lines))
+
+          try:
+              render_observation()
+          except (ValueError, RecursionError):
+              pass
+          PY
+          fi
           if [ "$PRE_TRIAGE_STATUS" = success ]; then
             exit 1
           fi

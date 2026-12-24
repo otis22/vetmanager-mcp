@@ -201,9 +201,39 @@ def main() -> int:
     if private == ROOT or ROOT in private.parents or private.exists():
         parser.error("evidence must be a new directory outside checkout")
     private.mkdir(mode=0o700, parents=True)
+    results = {}
+    diagnostics = {"offline_reports_failed": [], "offline_stop": None}
+    outcome = None
+    try:
+        outcome = run_regression(private, results, diagnostics)
+        return outcome
+    finally:
+        save_observation(results, diagnostics, outcome)
+
+
+def save_observation(results: dict, diagnostics: dict, outcome: int | None) -> None:
+    """Emit the small, private step output after dispatch has ended."""
+    target = os.environ.get("GITHUB_OUTPUT")
+    checkout = os.environ.get("NIGHTLY_CHECKOUT", "")
+    run = os.environ.get("GITHUB_RUN_ID", "")
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+    if (not target or not re.fullmatch(r"[0-9a-f]{40}", checkout)
+            or not all(re.fullmatch(r"[0-9]{1,20}", item) for item in (run, attempt))):
+        return
+    commands = {name: results.get(name, {}).get("exit")
+                for name in ("inventory", "default", "postgres", "aggregate")}
+    record = {"checkout": checkout, "run": run, "attempt": attempt, "exit": outcome,
+              "commands": commands, **diagnostics}
+    try:
+        with Path(target).open("a", encoding="utf-8") as stream:
+            stream.write("observation=" + json.dumps(record, separators=(",", ":")) + "\n")
+    except OSError:
+        pass
+
+
+def run_regression(private: Path, results: dict, diagnostics: dict) -> int:
     public = private / "artifact"
     public.mkdir(mode=0o700)
-    results = {}
     codes = {}
     aggregate = 1
     manifest = json.loads(MANIFEST.read_text())
@@ -257,10 +287,22 @@ def main() -> int:
                                          gate if codes[contour] == 0 else None,
                                          public / f"{contour}.xml")
                     except (OSError, ValueError, ET.ParseError):
+                        diagnostics["offline_reports_failed"].append(contour)
                         codes["artifact"] = 1
-            unsafe = (codes.get("image") == 1
-                      or not offline_cleanup_ok(private / "default")
+                    except (AttributeError, RecursionError, TypeError):
+                        diagnostics["offline_reports_failed"].append(contour)
+                        raise
+            image_unsafe = codes.get("image") == 1
+            default_unsafe = False
+            unsafe = (image_unsafe
+                      or (default_unsafe := not offline_cleanup_ok(private / "default"))
                       or not offline_cleanup_ok(private / "postgres"))
+            if image_unsafe:
+                diagnostics["offline_stop"] = "image"
+            elif default_unsafe:
+                diagnostics["offline_stop"] = "default_cleanup"
+            elif unsafe:
+                diagnostics["offline_stop"] = "postgres_cleanup"
             for group in groups:
                 if unsafe:
                     codes[group] = 1

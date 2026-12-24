@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 from subprocess import CompletedProcess
+from types import SimpleNamespace
 from xml.etree import ElementTree as ET
 
 import pytest
@@ -296,7 +297,7 @@ async def test_prepare_derives_token_and_base_url_before_execution(tmp_path, mon
     assert "synthetic-derived-token" not in capsys.readouterr().out
 
 
-def _postprocess_command(tmp_path, *, fault=None, outcome="success", auth_mode="full"):
+def _postprocess_command(tmp_path, *, fault=None, outcome="success", auth_mode="full", observation=""):
     workflow = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
     step = workflow["jobs"]["nightly"]["steps"][-2]
     assert step["name"] == "Publish triage summary"
@@ -465,7 +466,8 @@ raise SystemExit(subprocess.run(
     env = {"PATH": str(bin_dir) + os.pathsep + os.environ["PATH"], "RUNNER_TEMP": str(run_root),
            "GITHUB_OUTPUT": str(job_output), "GITHUB_STEP_SUMMARY": str(job_summary),
            "GITHUB_RUN_ID": "77", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_SHA": "c" * 40,
-           "PRE_TRIAGE_STATUS": outcome, "SYNTHETIC_TRACKED": str(scripts),
+           "PRE_TRIAGE_STATUS": outcome, "REGRESSION_OUTCOME": outcome,
+           "NIGHTLY_OBSERVATION": observation, "SYNTHETIC_TRACKED": str(scripts),
            "PYTHONDONTWRITEBYTECODE": "1"}
     run = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], env=env,
                          capture_output=True, check=False, cwd=tmp_path)
@@ -529,3 +531,189 @@ def test_stage539_postprocessing_checks_complete_original_receipt(tmp_path, faul
     assert run.returncode == 1
     assert "artifact_ready=false" in outputs and "artifact_path=" not in outputs
     assert "archive_unverified" in summary
+
+
+@pytest.mark.parametrize(("scenario", "exit_code", "exception", "stop", "aggregate"), [
+    ("normal", 0, None, None, 0),
+    ("legacy_cleanup_zero", 0, None, None, 0),
+    ("write_failure", 1, None, None, 1),
+    ("offline_report", None, AttributeError, None, None),
+    ("deep_after_default", 1, None, "default_cleanup", 7),
+    ("deep_after_image", 1, None, "image", 7),
+    ("deep_reached", None, RecursionError, None, None),
+])
+def test_stage539_observer_preserves_nightly_execution(
+        tmp_path, monkeypatch, scenario, exit_code, exception, stop, aggregate):
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    manifest = checkout / "manifest.json"
+    groups = {name: [f"tests/test_synthetic.py::test_{name.replace('-', '_')}"]
+              for name in ("write-restore", "read")}
+    manifest.write_text(json.dumps({
+        "schema_version": 1, "marker_expression": "real_api or real_browser", "groups": groups,
+    }))
+    evidence = tmp_path / "evidence"
+    output = tmp_path / "step-output"
+    output.touch()
+    monkeypatch.setattr(nightly, "ROOT", checkout)
+    monkeypatch.setattr(nightly, "MANIFEST", manifest)
+    monkeypatch.setattr(nightly, "resolved_group_environment",
+                        lambda paths: {"TEST_DOMAIN": "synthetic", "TEST_API_KEY": "synthetic"})
+    monkeypatch.setattr("sys.argv", ["nightly", "--evidence-dir", str(evidence)])
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_RUN_ID", "77")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    monkeypatch.setenv("NIGHTLY_CHECKOUT", "b" * 40)
+    trace = []
+    image = "sha256:" + "a" * 64
+
+    def inspect(command, **kwargs):
+        trace.append(("inspect", command))
+        current = "sha256:" + "c" * 64 if len(trace) > 1 and scenario == "deep_after_image" else image
+        return CompletedProcess(command, 0, current)
+
+    def reports(directory, label, node, code):
+        directory.mkdir()
+        (directory / f"{label}.xml").write_text(
+            f'<testsuite><testcase classname="tests.test_synthetic" name="{node.split("::")[-1]}">'
+            + ('<failure message="synthetic-private-message"/>' if code else '')
+            + '</testcase></testsuite>')
+        return directory
+
+    def command(name, argv, path, results):
+        code = (aggregate if name == "aggregate" else
+                int((name == "postgres" and scenario == "offline_report")
+                    or (name == "write-restore" and scenario == "write_failure")))
+        trace.append((name, argv, code))
+        results[name] = {"exit": code, "seconds": 1}
+        if name in ("default", "postgres"):
+            node = f"tests/test_synthetic.py::test_{name}"
+            directory = reports(path / name, name, node, code)
+            gate = checkout / ".stage465-default-gate.json" if name == "default" else directory / "postgres-gate.json"
+            gate.write_text(json.dumps({"contour": name, "complete": True, "nodes": [node]}))
+            (path / f"{name}-nodes.json").write_text(json.dumps([node]))
+            cleanup = int(name == "default" and scenario == "deep_after_default")
+            summary = json.dumps({"results": {"cleanup": False if scenario == "legacy_cleanup_zero" else cleanup}})
+            if name == "postgres" and scenario.startswith("deep_"):
+                summary = '{"results":{"cleanup":' + "[" * 20000 + "0" + "]" * 20000 + "}}"
+            (directory / "summary.json").write_text(summary)
+            (directory / "cleanup.log").touch()
+            if name == "default" and scenario == "offline_report":
+                (directory / "default.xml").unlink()
+                (directory / "default.xml").mkdir()
+                gate.write_text("[]")
+        elif name in groups:
+            path = Path(argv[-1])
+            node, = groups[name]
+            directory = reports(path / f"{name}-synthetic", name, node, code)
+            summary = {"results": {"cleanup": 0, "test": code}}
+            (directory / "summary.json").write_text(json.dumps(summary))
+            shard = dict(summary, group=name, nodes=[node], image_id=image)
+            (directory / "shard.json").write_text(json.dumps(shard))
+            counts = dict.fromkeys(nightly.COUNTS, 0)
+            status = "failed" if code else "passed"
+            counts[status] = 1
+            (directory / f"{name}.outcome.json").write_text(json.dumps({
+                "counts": counts, "nodes": {node: status}, "collected": 1,
+            }))
+            with (path / "attempts.jsonl").open("a") as stream:
+                stream.write(json.dumps({"directory": directory.name}) + "\n")
+        return code
+
+    original_guard = nightly.offline_cleanup_ok
+
+    def observe_guard(path):
+        trace.append(("cleanup", path.name))
+        return original_guard(path)
+
+    monkeypatch.setattr(nightly, "subprocess", SimpleNamespace(run=inspect))
+    monkeypatch.setattr(nightly, "run_command", command)
+    monkeypatch.setattr(nightly, "offline_cleanup_ok", observe_guard)
+    if exception:
+        with pytest.raises(exception):
+            nightly.main()
+        outcome_trace = exception.__name__
+    else:
+        outcome_trace = nightly.main()
+        assert outcome_trace == exit_code
+
+    normalized_trace = json.dumps({"trace": trace, "outcome": outcome_trace}, indent=2)
+    (tmp_path / "dispatch.json").write_text(normalized_trace.replace(str(tmp_path), "<fixture>") + "\n")
+    labels = [row[0] for row in trace if len(row) == 3]
+    assert labels[:3] == ["inventory", "default", "postgres"]
+    expected_live = ([] if exception or stop else
+                     ["write-restore"] if scenario == "write_failure" else list(groups))
+    assert labels[3:] == expected_live + (["aggregate"] if aggregate is not None else [])
+    value, = output.read_text().splitlines()
+    key, payload = value.split("=", 1)
+    assert key == "observation"
+    record = json.loads(payload)
+    assert record["commands"] == {
+        "inventory": 0, "default": 0, "postgres": int(scenario == "offline_report"), "aggregate": aggregate,
+    }
+    assert record["exit"] == exit_code
+    assert record["offline_reports_failed"] == (["default"] if scenario == "offline_report" else [])
+    assert record["offline_stop"] == stop
+
+    outcome = "success" if exit_code == 0 else "failure"
+    run, outputs, summary, _ = _postprocess_command(
+        tmp_path / "publish", fault="missing", outcome=outcome, observation=payload,
+    )
+    assert run.returncode == int(outcome == "success")
+    assert outputs == "artifact_ready=false\n"
+    assert "archive_unverified" in summary and "synthetic-private-message" not in summary
+    assert "Run 77, attempt 2" in summary
+    if scenario == "offline_report":
+        assert "default: artifact_sanitize_failed" in summary
+        assert "postgres: offline_command_failed (exit 1)" in summary
+    if stop:
+        assert f"Live groups blocked: {stop}" in summary
+        assert "postgres cleanup: not checked" in summary
+        assert "aggregate: exit 7" in summary
+
+
+@pytest.mark.parametrize("fault", ["wrong_checkout", "wrong_attempt", "wrong_run", "wrong_exit",
+                                    "injected_text", "impossible_order", "duplicate_key", "boolean_code",
+                                    "returned_before_offline", "returned_without_aggregate"])
+def test_stage539_unverified_observation_uses_fixed_fallback(tmp_path, fault):
+    record = {
+        "checkout": "b" * 40, "run": "77", "attempt": "2", "exit": None,
+        "commands": {"inventory": 0, "default": 0, "postgres": 1, "aggregate": None},
+        "offline_reports_failed": ["default"], "offline_stop": None,
+    }
+    if fault == "wrong_checkout":
+        record["checkout"] = "c" * 40
+    elif fault == "wrong_attempt":
+        record["attempt"] = "1"
+    elif fault == "wrong_run":
+        record["run"] = "78"
+    elif fault == "wrong_exit":
+        record["exit"] = 0
+    elif fault == "injected_text":
+        record["offline_reports_failed"] = ["synthetic-private-message"]
+    elif fault == "impossible_order":
+        record["commands"]["default"] = None
+    elif fault == "boolean_code":
+        record["commands"]["default"] = False
+    elif fault == "returned_before_offline":
+        record["exit"] = 1
+        record["commands"].update(default=None, postgres=None)
+        record["offline_reports_failed"] = []
+    elif fault == "returned_without_aggregate":
+        record["exit"] = 1
+        record["commands"]["postgres"] = 0
+        record["offline_reports_failed"] = []
+    payload = json.dumps(record, separators=(",", ":"))
+    if fault == "duplicate_key":
+        payload = payload.replace('"attempt":"2"', '"attempt":"1","attempt":"2"')
+
+    run, outputs, summary, _ = _postprocess_command(
+        tmp_path, outcome="failure", fault="missing", observation=payload,
+    )
+    assert run.returncode == 0
+    assert outputs == "artifact_ready=false\n"
+    assert summary == (
+        "## Nightly regression\n\nCheckout: `" + "b" * 40
+        + "`. Prior job status: `failure`. archive_unverified.\n"
+        "\nRun 77, attempt 2. Regression step: `failure`.\n"
+    )
