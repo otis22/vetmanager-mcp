@@ -10,10 +10,11 @@ from importlib.util import find_spec
 import json
 from pathlib import Path
 import re
+import subprocess
 from xml.etree import ElementTree as ET
 
-from scripts.capture_train_handoff import compare_input_details, tracked_input_details
-from scripts.offline_gate_manifest import CONTOURS, MARKERS, inventory, junit_nodes
+from scripts.capture_train_handoff import _git_tree, compare_input_details, tracked_input_details
+from scripts.offline_gate_manifest import CONTOURS, MARKERS, inventory, junit_nodes, test_imports
 from scripts.real_group_gate import configured_manifest
 from scripts.train_handoff_core import (
     ArtifactStore, EvidenceError, ManualRequired, applicable_gates, changed_paths,
@@ -288,10 +289,12 @@ def _focused_red(store, hashes, run, snapshot, observed, inputs) -> None:
             raise EvidenceError("focused red receipts did not fail all nodes assigned to their control")
 
 
-def _verify_test_result(store, hashes, repo, gate, run, snapshot, tree) -> int:
+def _verify_test_result(store, hashes, repo, gate, run, snapshot, tree, *, scoped_real=False) -> int:
     inputs = snapshot["contours"].get(gate if gate in ("default", "postgres", "real") else "default")
     _run_binding(run, inputs, tree, gate)
-    partial_real = gate == "real" and set(snapshot["real_groups"]) != set(inputs["groups"])
+    if scoped_real and run["runner"] != ["python3", "scripts/run_isolated_test_suite.py", "--group"]:
+        raise EvidenceError("release real requires scoped group receipts")
+    partial_real = gate == "real" and (scoped_real or set(snapshot["real_groups"]) != set(inputs["groups"]))
     observed = _bind_observation(store, hashes, gate, run, inputs, repo) if gate != "shell" and not partial_real else None
     files = run["files"]
     if gate in ("default", "postgres"):
@@ -722,7 +725,109 @@ def _changed_tool_names(repo: Path, base: str, tree: str, paths: set) -> set[str
     return names
 
 
-def _verify_window(repo, store, checkpoint, index, window, scope, gates, current, paths, changes) -> list:
+def check_need_deploy(repo: Path, base: str, tree: str, intent: bool) -> bool:
+    classifier = git_blob(repo, base, "scripts/deploy_scope_check.sh")
+    paths = changed_paths(repo, base, tree)
+    selected = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-c", classifier.decode()],
+        input=b"".join(path.encode() + b"\0" for path in sorted(paths)),
+        env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"}, capture_output=True, check=False,
+    )
+    if selected.returncode != 0 or selected.stdout not in (b"true\n", b"false\n"):
+        raise EvidenceError("trusted deployment classifier did not return a decision")
+    result = selected.stdout == b"true\n"
+    if type(intent) is not bool or intent != result:
+        raise EvidenceError("need_deploy differs from the trusted candidate diff classifier")
+    return result
+
+
+def _real_group_paths(repo, identity, manifest) -> dict[str, set[str]]:
+    with _git_tree(repo, identity) as root:
+        result = {}
+        for group, nodes in manifest["groups"].items():
+            paths = {root / node.split("::", 1)[0] for node in nodes}
+            paths.update(root / name for name in manifest["shared_helpers"])
+            pending = list(paths)
+            while pending:
+                path = pending.pop()
+                if not path.is_file() or not path.resolve().is_relative_to(root):
+                    raise EvidenceError("real group has an unverified input")
+                dependencies = test_imports(root, path) - paths if path.suffix == ".py" else set()
+                pending.extend(dependencies)
+                paths.update(dependencies)
+            result[group] = {path.relative_to(root).as_posix() for path in paths}
+        return result
+
+
+def release_real_groups(repo, base_tree, tree, changes) -> list[str]:
+    path = "scripts/real_group_manifest.json"
+    previous = json_object(git_blob(repo, base_tree, path))
+    candidate = json_object(git_blob(repo, tree, path))
+    groups = candidate["groups"]
+    if previous["groups"].keys() - groups.keys() or any(
+        set(nodes) - set(groups[group]) for group, nodes in previous["groups"].items()
+    ):
+        raise EvidenceError("release real inventory removed previously required nodes")
+    if previous != candidate or changes["real_runtime"]:
+        return sorted(groups)
+    affected = set(changes["real"])
+    if not affected:
+        return []
+    before = _real_group_paths(repo, base_tree, previous)
+    after = _real_group_paths(repo, tree, candidate)
+    inputs = {group: before[group] | after[group] for group in groups}
+    unclassified = affected - set().union(*inputs.values())
+    if unclassified:
+        raise EvidenceError("release real impact includes unclassified dependencies")
+    return sorted(group for group in inputs if inputs[group] & affected)
+
+def release_real_scope(groups: list[str], incidents: dict, independent: dict) -> list[str]:
+    for identifier, incident in incidents.items():
+        state = incident.get("write")
+        if state not in {"unknown", "not_applicable", "not_started", "no_effect_verified", "effect_verified"}:
+            raise EvidenceError("missing or invalid incident write outcome")
+        if state == "unknown":
+            allowed = set(independent.get(identifier, ())) - {incident.get("group", identifier)}
+            if set(groups) - allowed:
+                raise EvidenceError("unknown write outcome intersects the required real scope")
+    return groups
+
+
+def _check_release_incidents(store, hashes, final, base, head, tree, groups, trusted_digest) -> None:
+    if not groups:
+        return
+    name = final.get("real_assessment")
+    if not trusted_digest or not name:
+        raise ManualRequired("current real incident and resource assessment requires curator confirmation")
+    if hashes.get(name) != trusted_digest:
+        raise EvidenceError("real assessment differs from the independently confirmed digest")
+    assessment = _json_file(store, hashes, name)
+    if (assessment.get("base"), assessment.get("head"), assessment.get("tree")) != (base, head, tree):
+        raise EvidenceError("real assessment belongs to another base or candidate")
+    snapshot = _json_file(store, hashes, final["snapshot"])
+    if assessment.get("inputs") != snapshot["contours"].get("real") or not assessment.get("inputs"):
+        raise EvidenceError("real assessment differs from the verified scope inputs")
+    approved_artifacts = assessment["artifacts"]
+    names = {assessment["incident_register"]}
+    incidents = assessment["incidents"]
+    independent = {}
+    for identifier, incident in incidents.items():
+        for label in ("group", "outcome"):
+            if not isinstance(incident[label], str) or not incident[label].strip():
+                raise EvidenceError("incomplete external incident")
+        names.add(incident["receipt"])
+        independent[identifier] = set(incident.get("independent", {}))
+        names.update(incident.get("independent", {}).values())
+    if set(approved_artifacts) != names or any(hashes.get(name) != approved_artifacts[name] for name in names):
+        raise EvidenceError("real assessment has missing or substituted supporting evidence")
+    for name in names:
+        if not store.read(name, hashes[name]).strip():
+            raise EvidenceError("real assessment contains empty supporting evidence")
+    release_real_scope(groups, incidents, independent)
+
+
+def _verify_window(repo, store, checkpoint, index, window, scope, gates, current, paths, changes,
+                   *, release_groups=None) -> list:
     snapshot = _json_file(store, checkpoint["files"], window["snapshot"])
     if current:
         check_snapshot(snapshot, checkpoint["generation"], window["tree"], checkpoint["started"], checkpoint["sealed"])
@@ -788,7 +893,13 @@ def _verify_window(repo, store, checkpoint, index, window, scope, gates, current
         group_paths = {group: {node.split("::", 1)[0] for node in nodes} for group, nodes in selected["groups"].items()}
         known = {node.split("::", 1)[0] for nodes in manifest["groups"].values() for node in nodes}
         real_paths = set(changes["real"])
-        if scope == "release" or changes["real_runtime"] or real_paths - known or not real_paths:
+        if release_groups is not None:
+            groups = release_groups
+            if set(groups) - set(group_paths) or any(
+                node in exclusions for group in groups for node in manifest["groups"][group]
+            ):
+                raise EvidenceError("current auth configuration omits affected real nodes")
+        elif changes["real_runtime"] or real_paths - known or not real_paths:
             groups = sorted(group_paths)
         else:
             groups = sorted(group for group, members in group_paths.items() if members & real_paths)
@@ -814,9 +925,13 @@ def _verify_window(repo, store, checkpoint, index, window, scope, gates, current
                         or any(run["files"][name] != default_run["files"][name]
                                for name in ("junit", "manifest", "coverage"))):
                     raise EvidenceError("browser report is not the verified default output")
+            kwargs = {"scoped_real": True} if gate == "real" and release_groups is not None else {}
             count = _verify_test_result(repo=repo, store=store, hashes=checkpoint["files"],
-                                        gate=gate, run=run, snapshot=snapshot, tree=window["tree"])
-            summary.append({"scope": scope, "gate": gate, "status": "verified", "count": count})
+                                        gate=gate, run=run, snapshot=snapshot, tree=window["tree"], **kwargs)
+            row = {"scope": scope, "gate": gate, "status": "verified", "count": count}
+            if gate == "real" and release_groups is not None:
+                row.update(groups=release_groups, full_real="not_evaluated")
+            summary.append(row)
         except ManualRequired as exc:
             summary.append({"scope": scope, "gate": gate, "status": "manual-required", "reason": str(exc)})
         except (EvidenceError, KeyError) as exc:
@@ -825,7 +940,8 @@ def _verify_window(repo, store, checkpoint, index, window, scope, gates, current
     return summary
 
 
-def verify(repo, store, index_name, generation, checkpoint_hash, base, tree, head, purpose, stages) -> dict:
+def verify(repo, store, index_name, generation, checkpoint_hash, base, tree, head, purpose, stages,
+           real_assessment_sha256=None) -> dict:
     checkpoint = store.checkpoint(generation, checkpoint_hash)
     store.verify_history(checkpoint)
     state = verify_version(repo, base, tree, head, purpose)
@@ -861,7 +977,8 @@ def verify(repo, store, index_name, generation, checkpoint_hash, base, tree, hea
         if gaps:
             summary.append({"scope": scope, "gate": "applicability", "status": "manual-required", "tree": window["tree"],
                             "reason": "unclassified changed paths", "paths": sorted(gaps)})
-        window_checks = _verify_window(repo, store, checkpoint, index["runs"], window, scope, gates,
+        window_gates = gates - {"real"} if purpose == "release" else gates
+        window_checks = _verify_window(repo, store, checkpoint, index["runs"], window, scope, window_gates,
                                        window is windows[-1], paths, changes)
         summary.extend(window_checks)
         required = {"prd", "working"} if gates else set()
@@ -900,6 +1017,7 @@ def verify(repo, store, index_name, generation, checkpoint_hash, base, tree, hea
             raise EvidenceError("missing authenticated release record")
         if final.get("tree") != tree or final.get("head") != head or final.get("after") != _tracked_paths(details(tree)):
             raise EvidenceError("release record differs from the outgoing commit")
+        need_deploy = check_need_deploy(repo, base, tree, final.get("need_deploy"))
         paths = changed_paths(repo, base, head)
         comparison = compare_input_details(details(base_tree), details(tree), paths)
         changes = {**comparison["contours"], "real_runtime": comparison["real_runtime"]}
@@ -910,7 +1028,16 @@ def verify(repo, store, index_name, generation, checkpoint_hash, base, tree, hea
                             "reason": "unclassified changed paths", "paths": sorted(gaps)})
         gates &= {"default", "postgres", "real", "browser", "visual", "live", "shell"}
         final = {**final, "base": base}
-        final_checks = _verify_window(repo, store, checkpoint, index["runs"], final, "release", gates, True, paths, changes)
+        groups = release_real_groups(repo, base_tree, tree, changes)
+        manifest = json_object(git_blob(repo, tree, "scripts/real_group_manifest.json"))
+        if not gaps:
+            for group in sorted(manifest["groups"].keys() - set(groups)):
+                summary.append({"scope": "release", "gate": "real", "group": group, "status": "not-applicable",
+                                "reason": "unchanged transitive inputs", "full_real": "not_evaluated"})
+        _check_release_incidents(store, checkpoint["files"], final, base, head, tree,
+                                 groups, real_assessment_sha256)
+        final_checks = _verify_window(repo, store, checkpoint, index["runs"], final, "release", gates, True, paths,
+                                      changes, release_groups=groups)
         summary.extend(final_checks)
         target = final["reviews"].get("committed", {})
         if target.get("target") != head:
@@ -940,8 +1067,11 @@ def verify(repo, store, index_name, generation, checkpoint_hash, base, tree, hea
         state = "blocked"
     elif any(item["status"] == "manual-required" for item in [*summary, *reviews]):
         state = "manual-required"
-    return {"status": state, "tree": tree, "head": head, "checks": summary, "reviews": reviews,
-            "manual_decisions": ["resolve review findings", "accept residual risk", "apply publication workflow"]}
+    report = {"status": state, "tree": tree, "head": head, "checks": summary, "reviews": reviews,
+              "manual_decisions": ["resolve review findings", "accept residual risk", "apply publication workflow"]}
+    if purpose == "release":
+        report.update(base=base, need_deploy=need_deploy)
+    return report
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -952,6 +1082,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--generation", required=True, type=int)
     parser.add_argument("--checkpoint-sha256", required=True)
     parser.add_argument("--base", required=True)
+    parser.add_argument("--real-assessment-sha256")
     parser.add_argument("--tree", required=True)
     parser.add_argument("--head")
     parser.add_argument("--purpose", choices=("prepare", "local", "release"), required=True)
@@ -959,7 +1090,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         report = verify(args.repo.resolve(), ArtifactStore(args.evidence), args.index, args.generation, args.checkpoint_sha256,
-                        args.base, args.tree, args.head, args.purpose, args.stages)
+                        args.base, args.tree, args.head, args.purpose, args.stages, args.real_assessment_sha256)
     except ManualRequired as exc:
         report = {"status": "manual-required", "reason": str(exc)}
     except EvidenceError as exc:
