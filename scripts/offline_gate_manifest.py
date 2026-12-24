@@ -208,14 +208,46 @@ def check_inventory(contour: str) -> list[str]:
     return nodes
 
 
-def junit_nodes(path: Path, expected_files: set[str]) -> list[str]:
-    """Decode pytest JUnit including class methods and reject non-passes."""
+def pytest_junit_cases(path: Path, *, strict: bool = False) -> list[ET.Element]:
+    """Read pytest cases and optionally require their exact emitted suite totals."""
     try:
         root = ET.parse(path).getroot()
     except (OSError, ET.ParseError) as exc:
         raise ValueError("missing or invalid JUnit") from exc
+    cases = list(root.iter("testcase"))
+    if not strict:
+        return cases
+    suites = list(root) if root.tag == "testsuites" else [root]
+    if not suites or any(suite.tag != "testsuite" for suite in suites):
+        raise ValueError("invalid pytest JUnit root or suite")
+    listed = []
+    for suite in suites:
+        children = suite.findall("testcase")
+        listed.extend(children)
+        metrics = {"tests": len(children)}
+        for tag, count_name in (("skipped", "skipped"), ("failure", "failures"), ("error", "errors")):
+            metrics[count_name] = sum(child.find(tag) is not None for child in children)
+        if any(suite.get(key) != str(value) for key, value in metrics.items()):
+            raise ValueError("pytest JUnit suite totals disagree with its cases")
+    if listed != cases or not listed:
+        raise ValueError("pytest JUnit has missing or misplaced cases")
+    status_tags = {"skipped", "failure", "error"}
+    case_statuses = {child for case in listed for child in case if child.tag in status_tags}
+    if case_statuses != {element for element in root.iter() if element.tag in status_tags}:
+        raise ValueError("pytest JUnit has misplaced test status")
+    if root.tag == "testsuites":
+        totals = {"tests": len(cases)}
+        for tag, count_name in (("skipped", "skipped"), ("failure", "failures"), ("error", "errors")):
+            totals[count_name] = sum(case.find(tag) is not None for case in cases)
+        if any(root.get(key, str(value)) != str(value) for key, value in totals.items()):
+            raise ValueError("pytest JUnit report totals disagree with its cases")
+    return cases
+
+
+def junit_nodes(path: Path, expected_files: set[str], *, strict: bool = False) -> list[str]:
+    """Decode pytest JUnit including class methods and reject non-passes."""
     nodes = []
-    for case in root.iter("testcase"):
+    for case in pytest_junit_cases(path, strict=strict):
         if any(case.find(tag) is not None for tag in ("skipped", "failure", "error")):
             raise ValueError("JUnit has skip, failure or error")
         parts = case.attrib.get("classname", "").split(".")

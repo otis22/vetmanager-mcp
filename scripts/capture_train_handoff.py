@@ -364,6 +364,11 @@ def observe(root: Path, cwd: Path, argv: list[str], outputs: list[str], receipt:
             digests.update(_fresh_real_outputs(root, argv, run_log, start_ns))
             if role == "run.postgres":
                 before_inputs, after_inputs = _native_postgres_inputs(root, cwd, digests)
+        elif completed.returncode == 1 and role == "run.real-group":
+            try:
+                digests.update(_fresh_real_outputs(root, argv, run_log, start_ns))
+            except EvidenceError:
+                pass
         if (before_image != after_image or identity != after_identity or before_inputs != after_inputs
                 or effective != after_effective or attachments != _attachment_digests(argv)
                 or (consumed and consumed != _aggregate_children(root, argv))):
