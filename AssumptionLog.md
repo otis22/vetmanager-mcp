@@ -27636,3 +27636,26 @@ Fingerprint зафиксированного real запуска
 прошли, 143 теста, код возврата 0. Продуктовый код и права не менялись.
 Перед интеграцией Spark указал на приоритет моделей и проверку команды,
 Astra на решение 473. Новые привязки оставлены в закрытом журнале.
+
+## MCP-63. Офлайн-воспроизведение Nightly Full Regression 51499812735
+
+Штатный локальный прогон на исходном коммите
+94ad1c19b11f826c0e6911c9348da0ed408e958a прошёл на одном test-образе.
+Inventory совпал, default прошёл 5939 узлов, PostgreSQL прошёл 8 узлов.
+
+Отдельный [прогон на GitHub](https://github.com/otis22/vetmanager-mcp/actions/runs/51528909198)
+на этом исходном SHA выполнил штатный неразделённый offline default.
+[Обезличенный артефакт](https://github.com/otis22/vetmanager-mcp/actions/runs/51528909198/artifacts/17746131865)
+подтвердил `exit 0` и `passed`. Исторический отказ default не воспроизвёлся.
+Обычный PR CI на f939692cbd3fff84f9af36a491d027b7b6000f46 прошёл все 24 проверки.
+
+Одноразовые [workflow](https://github.com/otis22/vetmanager-mcp/blob/f939692cbd3fff84f9af36a491d027b7b6000f46/.github/workflows/nightly-offline-default.yml)
+и [обвязка](https://github.com/otis22/vetmanager-mcp/blob/f939692cbd3fff84f9af36a491d027b7b6000f46/scripts/probe_nightly_default.py)
+сохранены в опубликованном коммите проверки. В итоговое дерево слияния
+входит только эта запись. Штатный offline runner и обязательные контуры
+проверок сохранены. Повторный запуск диагностики не потребовался.
+
+Для документной сдачи применяются
+[условия CI-only маршрута](docs/ci-only-publication.md). Real неприменим
+к этому diff. Исторический Nightly и состояние операций 539 не объявляются
+исправленными. Изменений MCP-инструментов и живого вызова инструмента нет.
