@@ -46,18 +46,212 @@ jobs:
           fi
           python3 scripts/nightly_regression.py --evidence-dir "$RUNNER_TEMP/nightly-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
       - name: Publish triage summary
+        id: triage
         if: ${{ always() }}
+        env:
+          PRE_TRIAGE_STATUS: ${{ job.status }}
         run: |
-          summary="$RUNNER_TEMP/nightly-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}/summary.md"
-          if [ -f "$summary" ]; then
-            cat "$summary" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo 'Nightly stopped before evidence generation.' >> "$GITHUB_STEP_SUMMARY"
+          umask 077
+          checkout_sha="$(git rev-parse --verify HEAD)" || checkout_sha=unavailable
+          [[ "$checkout_sha" =~ ^[0-9a-f]{40}$ ]] || checkout_sha=unavailable
+          evidence="$RUNNER_TEMP/nightly-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          input="$evidence/artifact"
+          receipt="$evidence/summary.md"
+          if [ "$PRE_TRIAGE_STATUS" = success ] &&
+             [[ "$checkout_sha" =~ ^[0-9a-f]{40}$ && "$GITHUB_RUN_ID" =~ ^[0-9]+$ &&
+                "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]] &&
+             [ -d "$evidence" ] && [ ! -L "$evidence" ] &&
+             [ -d "$input" ] && [ ! -L "$input" ] &&
+             [ -f "$receipt" ] && [ ! -L "$receipt" ] &&
+             work="$(mktemp -d "$RUNNER_TEMP/nightly-publish.XXXXXXXX")" &&
+             mkdir "$work/source" "$work/output" &&
+             git archive "$checkout_sha" scripts | tar -xf - -C "$work/source" &&
+             image="$(docker image inspect vetmanager-mcp-test --format '{{.Id}}')" &&
+             [[ "$image" =~ ^sha256:[0-9a-f]{64}$ ]] &&
+             docker run --rm --pull never --network none --read-only --cap-drop ALL \
+               --security-opt no-new-privileges --user "$(id -u):$(id -g)" -i --workdir /app \
+               --mount "type=bind,src=$work/source/scripts,dst=/app/scripts,readonly" \
+               --mount "type=bind,src=$input,dst=/input,readonly" \
+               --mount "type=bind,src=$receipt,dst=/local-summary,readonly" \
+               --mount "type=bind,src=$work/output,dst=/output" \
+               "$image" python - /input /local-summary /output "$checkout_sha" \
+               "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" 2>/dev/null <<'PY'
+          import json
+          from pathlib import Path
+          import sys
+          import xml.etree.ElementTree as ET
+
+          from scripts.nightly_regression import COUNTS, expected_cases, sanitize_junit, sanitize_outcome
+          from scripts.offline_gate_manifest import inventory
+          from scripts.real_group_gate import configured_manifest
+
+          source, local_summary, output = map(Path, sys.argv[1:4])
+          checkout, run, attempt = sys.argv[4:]
+
+          def checked_file(path, limit):
+              if path.is_symlink() or not path.is_file() or path.stat().st_size > limit:
+                  raise ValueError("unverified file")
+              return path
+
+          def unique_object(pairs):
+              result = dict(pairs)
+              if len(result) != len(pairs):
+                  raise ValueError("duplicate key")
+              return result
+
+          def read_json(path, limit=2**20):
+              return json.loads(checked_file(path, limit).read_bytes(), object_pairs_hook=unique_object)
+
+          def offline_nodes(path, expected):
+              paths = {file[:-3].replace("/", "."): file for file in expected}
+              nodes = []
+              for item in ET.parse(path).iter("testcase"):
+                  classname = item.attrib["classname"]
+                  parents = classname.split(".")
+                  matches = [(index, paths[".".join(parents[:index])])
+                             for index in range(len(parents), 0, -1) if ".".join(parents[:index]) in paths]
+                  if not matches:
+                      raise ValueError("unknown inventory file")
+                  index, file = matches[0]
+                  nodes.append("::".join((file, *parents[index:], item.attrib["name"])))
+              if inventory(nodes) != expected:
+                  raise ValueError("offline inventory mismatch")
+              return set(nodes)
+
+          def statuses(path, nodes):
+              index = expected_cases(nodes)
+              result = {}
+              for item in ET.parse(path).iter("testcase"):
+                  tags = {child.tag for child in item}
+                  if len(tags) > 1:
+                      raise ValueError("contradictory status")
+                  name = index[(item.attrib["classname"], item.attrib["name"])]
+                  result[name] = "skipped" if "skipped" in tags else "failed" if tags else "passed"
+              return result
+
+          def verify_receipt(archived, manifest, order, receipt):
+              if archived["result"] != "passed":
+                  raise ValueError("unsuccessful producer result")
+              stages = archived["groups"]
+              if not isinstance(stages, dict) or set(stages) != set(order):
+                  raise ValueError("incomplete successful attempt")
+
+              masks = ({}, {"TEST_USER_TOKEN": "present"},
+                       {"TEST_USER_LOGIN": "present", "TEST_USER_PASSWORD": "present"})
+              for mask in masks:
+                  selected, exclusions = configured_manifest(manifest, mask)
+                  if archived["not_configured"] == exclusions:
+                      break
+              else:
+                  raise ValueError("invalid auth exclusion class")
+              allowed = {group: set(nodes) for group, nodes in selected["groups"].items()}
+              count = sum(map(len, allowed.values()))
+              if type(archived["configured_nodes"]) is not int or archived["configured_nodes"] != count:
+                  raise ValueError("invalid coverage")
+
+              lines = ["## Nightly regression", "", "| Contour | Exit | Seconds | Status |",
+                       "| --- | ---: | ---: | --- |"]
+              records = {}
+              for name in order:
+                  row = stages[name]
+                  code, seconds = row["exit"], row["seconds"]
+                  if (set(row) != {"exit", "seconds"} or type(code) is not int or code != 0
+                          or type(seconds) is not int or seconds < 0):
+                      raise ValueError("invalid successful contour")
+                  lines.append(f"| {name} | 0 | {seconds} | completed |")
+                  records[name] = {"exit": 0, "status": "completed"}
+              lines.append(f"\nConfigured real/browser nodes: {count}; "
+                           f"not configured (optional auth): {len(exclusions)}. "
+                           "Result covers configured nodes; absent auth coverage is listed below.")
+              lines.extend(f"- Not configured ({reason}): `{node}`" for node, reason in exclusions.items())
+              lines.append("\nResult: **passed**")
+              if receipt != ("\n".join(lines) + "\n").encode():
+                  raise ValueError("recorded receipt mismatch")
+              return records, allowed, count, len(exclusions)
+
+          def regenerate():
+              scripts = Path("scripts")
+              manifest = read_json(scripts / "real_group_manifest.json")
+              groups = manifest["groups"]
+              archived = read_json(source / "summary.json")
+              receipt = checked_file(local_summary, 2**20).read_bytes()
+              if receipt != checked_file(source / "summary.md", 2**20).read_bytes():
+                  raise ValueError("summary mismatch")
+              offline = ("default", "postgres")
+              order = ("inventory", *offline, *groups, "aggregate")
+              records, allowed, count, excluded_count = verify_receipt(archived, manifest, order, receipt)
+              files = {"summary.md", "summary.json"}
+              files.update(f"{name}.xml" for name in (*offline, *groups))
+              files.update(f"{name}.outcome.json" for name in groups)
+              if {path.name for path in source.iterdir()} != files:
+                  raise ValueError("archive file set mismatch")
+
+              staging = output / "staging"
+              staging.mkdir()
+              for name in (*offline, *groups):
+                  filename = f"{name}.xml"
+                  raw = checked_file(source / filename, 2**24)
+                  nodes = (allowed[name] if name in groups else
+                           offline_nodes(raw, read_json(scripts / f"{name}_node_inventory.json")))
+                  clean = staging / filename
+                  sanitize_junit(raw, clean, nodes)
+                  seen = statuses(clean, nodes)
+                  if any(status != "passed" for status in seen.values()):
+                      raise ValueError("successful contour has failures")
+                  if name in groups:
+                      filename = f"{name}.outcome.json"
+                      raw = checked_file(source / filename, 2**24)
+                      read_json(raw, 2**24)
+                      clean = staging / filename
+                      sanitize_outcome(raw, clean, nodes)
+                      saved = read_json(clean, 2**24)
+                      node_status = saved["nodes"]
+                      if seen != {key: ("skipped" if status.startswith("skipped-") else status)
+                                  for key, status in node_status.items()}:
+                          raise ValueError("outcome mismatch")
+                      if any(saved["counts"][key] != sum(status == key for status in node_status.values())
+                             for key in COUNTS):
+                          raise ValueError("counter mismatch")
+
+              report = {"checkout_sha": checkout, "run_id": run, "attempt": attempt, "recorded_result": "passed",
+                        "scope": "configured_run", "configured_nodes": count, "not_configured_count": excluded_count,
+                        "groups": records}
+              (staging / "summary.json").write_text(json.dumps(report, sort_keys=True, indent=2) + "\n")
+              lines = ["## Nightly regression", "", f"Checkout: `{checkout}`",
+                       f"Run {run}, attempt {attempt}. Configured nodes: {count}; excluded: {excluded_count}.",
+                       "Recorded result for configured nodes: **passed**", "",
+                       "| Contour | Exit | Status |", "| --- | ---: | --- |"]
+              lines.extend(f"| {name} | {row['exit']} | {row['status']} |" for name, row in records.items())
+              (staging / "summary.md").write_text("\n".join(lines) + "\n")
+              staging.rename(output / "artifact")
+
+          try:
+              regenerate()
+          except (OSError, ValueError, TypeError, AttributeError, LookupError, RecursionError, ET.ParseError):
+              raise SystemExit(1) from None
+          PY
+          then
+            if rm -rf -- "$work/source" &&
+               [ -f "$work/output/artifact/summary.json" ] &&
+               cat "$work/output/artifact/summary.md" >> "$GITHUB_STEP_SUMMARY"; then
+              printf 'artifact_path=%s\nartifact_ready=true\n' "$work/output/artifact" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          printf 'artifact_ready=false\n' >> "$GITHUB_OUTPUT"
+          case "$PRE_TRIAGE_STATUS" in
+            success|failure|cancelled) status="$PRE_TRIAGE_STATUS" ;;
+            *) status=unavailable ;;
+          esac
+          printf '## Nightly regression\n\nCheckout: `%s`. Prior job status: `%s`. archive_unverified.\n' \
+            "$checkout_sha" "$status" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$PRE_TRIAGE_STATUS" = success ]; then
+            exit 1
           fi
       - uses: actions/upload-artifact@v4
-        if: ${{ always() }}
+        if: ${{ always() && steps.triage.outputs.artifact_ready == 'true' }}
         with:
           name: nightly-triage-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/nightly-${{ github.run_id }}-${{ github.run_attempt }}/artifact/
+          path: ${{ steps.triage.outputs.artifact_path }}
           if-no-files-found: error
           retention-days: 7
