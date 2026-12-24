@@ -83,8 +83,23 @@ def test_cancelled_ci_only_deploy_then_docs_merge_uses_cumulative_range():
     assert decide(cancelled + b"Roadmap.md\0server.py\0") == b"true"
 
 
-def run_scope(tmp_path, *, stale=False, base="a" * 40, diff_error=False, ancestor=True):
+def run_scope(tmp_path, *, stale=False, base="a" * 40, diff_error=False, ancestor=True, following=None, inactive_approval=None):
     """Execute the workflow shell; external commands expose deterministic Git/API facts."""
+    deployed, head, approved = "a" * 40, "b" * 40, "d" * 40
+    ordinary = (".github/workflows/test.yml", "Roadmap.md")
+    ranges = {(deployed, head): ordinary}
+    if inactive_approval == "deployed":
+        approved = deployed
+    if inactive_approval in {"deployed", "empty"}:
+        ranges[deployed, approved] = ()
+        ranges[approved, head] = ordinary
+    if following:
+        prefix = ("scripts/deploy_scope_check.sh", ".github/workflows/deploy-prod.yml")
+        cumulative = tuple(path for path in prefix if path != following)
+        if following not in prefix:
+            cumulative += (following,)
+        ranges = {(deployed, head): cumulative, (deployed, approved): prefix,
+                  (approved, head): (following,)}
     workflow = yaml.safe_load((ROOT / ".github/workflows/deploy-prod.yml").read_text())
     script = next(s["run"] for s in workflow["jobs"]["changes"]["steps"] if s.get("id") == "scope")
     bin_dir = tmp_path / "bin"
@@ -92,16 +107,20 @@ def run_scope(tmp_path, *, stale=False, base="a" * 40, diff_error=False, ancesto
     for name, body in {
         "python3": f'print({base!r})\n',
         "git": (
-            "import os,sys\na=sys.argv[1:]\n"
-            "if a[0]=='rev-parse': print(('c' if os.environ['STALE']=='1' else 'b')*40)\n"
+            "import os,sys\na=[arg for arg in sys.argv[1:] if arg!='--no-replace-objects']\n"
+            f"ranges={ranges!r}\n"
+            f"if a==['rev-parse','--verify',{approved!r}+'^{{commit}}']: print({approved!r})\n"
+            "elif a[0]=='rev-parse': print(('c' if os.environ['STALE']=='1' else 'b')*40)\n"
             "elif a[0]=='cat-file': pass\n"
-            "elif a[0]=='merge-base': sys.exit(0 if os.environ['ANCESTOR']=='1' else 1)\n"
+            "elif a[0]=='merge-base':\n"
+            " sys.exit(1 if os.environ['ANCESTOR']=='0' or "
+            "(os.environ['FUTURE_APPROVAL']=='1' and a[-2]=='d'*40) else 0)\n"
             "elif 'diff' in a:\n"
             " assert '--no-renames' in a\n"
-            " assert 'a'*40 in a and 'b'*40 in a\n"
+            " pair=tuple(arg for arg in a if len(arg)==40)\n"
             " if os.environ['DIFF_ERROR']=='1':\n"
             "  sys.stdout.buffer.write(b'Roadmap.md\\0'); sys.exit(128)\n"
-            " sys.stdout.buffer.write(b'.github/workflows/test.yml\\0Roadmap.md\\0')\n"
+            " sys.stdout.buffer.write(b''.join(path.encode()+b'\\0' for path in ranges[pair]))\n"
             "else: sys.exit(99)\n"
         ),
     }.items():
@@ -113,7 +132,9 @@ def run_scope(tmp_path, *, stale=False, base="a" * 40, diff_error=False, ancesto
     output = tmp_path / "out"
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "HEAD_SHA": "b" * 40,
            "GITHUB_OUTPUT": str(output), "STALE": str(int(stale)), "ANCESTOR": str(int(ancestor)),
-           "DIFF_ERROR": str(int(diff_error))}
+           "DIFF_ERROR": str(int(diff_error)),
+           "FUTURE_APPROVAL": str(int(inactive_approval == "future")),
+           "APPROVED_DEPLOY_BOOTSTRAP": f"{deployed}:{approved}" if following or inactive_approval else ""}
     result = subprocess.run(["bash", "-e", "-c", script],
                             cwd=tmp_path, env=env, capture_output=True)
     return result, output.read_text() if output.exists() else ""
@@ -123,6 +144,26 @@ def test_workflow_cumulative_ci_only_diff_skips_deploy(tmp_path):
     result, output = run_scope(tmp_path)
     assert result.returncode == 0, result.stderr
     assert output == "should_deploy=false\n"
+
+
+@pytest.mark.parametrize("inactive_approval", ["future", "deployed", "empty"])
+def test_workflow_uses_ordinary_scope_without_an_approved_diff(tmp_path, inactive_approval):
+    result, output = run_scope(tmp_path, inactive_approval=inactive_approval)
+    assert result.returncode == 0, result.stderr
+    assert output == "should_deploy=false\n"
+
+
+@pytest.mark.parametrize(("path", "should_deploy"), [
+    ("README.md", "false"),
+    ("server.py", "true"),
+    ("scripts/unknown.py", "true"),
+    ("scripts/deploy_scope_check.sh", "true"),
+    (".github/workflows/deploy-prod.yml", "true"),
+])
+def test_workflow_classifies_changes_after_approved_bootstrap(tmp_path, path, should_deploy):
+    result, output = run_scope(tmp_path, following=path)
+    assert result.returncode == 0, result.stderr
+    assert output == f"should_deploy={should_deploy}\n"
 
 
 @pytest.mark.parametrize("options", [{"diff_error": True}, {"base": ""}])
