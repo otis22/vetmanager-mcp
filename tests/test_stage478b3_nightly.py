@@ -88,7 +88,7 @@ def test_workflow_schedule_main_serialization_and_single_build():
     builds = [step for step in steps if "docker build " in step.get("run", "")]
     assert len(builds) == 1
     assert any(step.get("uses", "").startswith("actions/upload-artifact@")
-               and step.get("if") == "${{ always() }}" for step in steps)
+               and step.get("if") == "${{ always() && steps.triage.outputs.artifact_ready == 'true' }}" for step in steps)
 
 
 def test_failed_write_or_cleanup_blocks_later_upstream():
@@ -294,3 +294,238 @@ async def test_prepare_derives_token_and_base_url_before_execution(tmp_path, mon
     assert path.read_text() == ("TEST_USER_TOKEN=synthetic-derived-token\n"
                                 "TEST_USER_TOKEN_BASE_URL=https://synthetic.invalid\n")
     assert "synthetic-derived-token" not in capsys.readouterr().out
+
+
+def _postprocess_command(tmp_path, *, fault=None, outcome="success", auth_mode="full"):
+    workflow = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+    step = workflow["jobs"]["nightly"]["steps"][-2]
+    assert step["name"] == "Publish triage summary"
+    run_root = tmp_path / "runner"
+    evidence = run_root / "nightly-77-2"
+    archive = evidence / "artifact"
+    archive.mkdir(parents=True)
+    job_summary = tmp_path / "job-summary"
+    job_output = tmp_path / "job-output"
+    scripts = tmp_path / "tracked" / "scripts"
+    scripts.mkdir(parents=True)
+    for name in ("__init__.py", "nightly_regression.py", "real_group_gate.py", "offline_gate_manifest.py",
+                 "run_isolated_test_suite.py", "isolated_run_state.py", "test_recovery_supervisor.py"):
+        (scripts / name).write_bytes((ROOT / "scripts" / name).read_bytes())
+    from scripts.offline_gate_manifest import inventory
+    from scripts.real_group_gate import configured_manifest
+    manifest = json.loads(nightly.MANIFEST.read_bytes())
+    (scripts / "real_group_manifest.json").write_text(json.dumps(manifest))
+    profiles = {"missing": {}, "token": {"TEST_USER_TOKEN": "synthetic"},
+                "full": {"TEST_USER_LOGIN": "synthetic", "TEST_USER_PASSWORD": "synthetic"}}
+    configured, absent = configured_manifest(manifest, profiles[auth_mode])
+
+    def xml(path, allowed, failed=False):
+        root = ET.Element("testsuites")
+        suite = ET.SubElement(root, "testsuite")
+        for (classname, node), node_id in nightly.expected_cases(set(allowed)).items():
+            row = ET.SubElement(suite, "testcase", classname=classname, name=node)
+            if failed and node_id == allowed[0]:
+                ET.SubElement(row, "failure", message="synthetic-private-message")
+        ET.ElementTree(root).write(path, encoding="unicode")
+
+    if fault == "partial_auth_class":
+        optional = next(iter(manifest["auth_requirements"]))
+        absent = {optional: manifest["auth_requirements"][optional]}
+        for nodes in configured["groups"].values():
+            if optional in nodes:
+                nodes.remove(optional)
+
+    contours = {name: {"exit": 0, "seconds": 1}
+                for name in ("inventory", "default", "postgres", *configured["groups"], "aggregate")}
+    if outcome == "failure":
+        contours["aggregate"]["exit"] = 1
+        contours["read"]["exit"] = 1
+    for name in ("default", "postgres"):
+        allowed = [f"tests/test_synthetic_{name}.py::Probe::test_works[case]"]
+        (scripts / f"{name}_node_inventory.json").write_text(json.dumps(inventory(allowed)))
+        xml(archive / f"{name}.xml", allowed)
+    for name, allowed in configured["groups"].items():
+        failed = name == "read" and outcome == "failure"
+        xml(archive / f"{name}.xml", allowed, failed)
+        statuses = {node: ("failed" if failed and index == 0 else "passed") for index, node in enumerate(allowed)}
+        (archive / f"{name}.outcome.json").write_text(json.dumps({
+            "collected": len(allowed), "nodes": statuses,
+            "counts": {"passed": len(allowed) - int(failed), "failed": int(failed),
+                       "skipped-not-configured": 0, "skipped-error": 0},
+        }))
+    summary = {"groups": contours, "result": "passed" if outcome == "success" else "failed",
+               "configured_nodes": sum(map(len, configured["groups"].values())), "not_configured": absent}
+    (archive / "summary.json").write_text(json.dumps(summary))
+    lines = ["## Nightly regression", "", "| Contour | Exit | Seconds | Status |",
+             "| --- | ---: | ---: | --- |"]
+    lines.extend(f"| {name} | {row['exit']} | {row['seconds']} | completed |"
+                 for name, row in contours.items())
+    lines.append(f"\nConfigured real/browser nodes: {summary['configured_nodes']}; "
+                 f"not configured (optional auth): {len(absent)}. "
+                 "Result covers configured nodes; absent auth coverage is listed below.")
+    lines.extend(f"- Not configured ({reason}): `{node}`" for node, reason in absent.items())
+    lines.append(f"\nResult: **{summary['result']}**")
+    for path in (evidence / "summary.md", archive / "summary.md"):
+        path.write_text("\n".join(lines) + "\n")
+    if fault == "extra":
+        (archive / "unexpected.txt").write_text("synthetic-private-message")
+    elif fault == "summary_mismatch":
+        (archive / "summary.md").write_text("stale summary\n")
+    elif fault == "missing":
+        (archive / "default.xml").unlink()
+    elif fault == "symlink":
+        external = tmp_path / "outside"
+        external.write_text("synthetic-private-message")
+        selected = archive / "summary.json"
+        selected.unlink()
+        selected.symlink_to(external)
+    elif fault == "status_mismatch":
+        chosen = archive / "read.outcome.json"
+        data = json.loads(chosen.read_text())
+        data["nodes"][next(iter(data["nodes"]))] = "failed"
+        data["counts"]["passed"] -= 1
+        data["counts"]["failed"] += 1
+        chosen.write_text(json.dumps(data))
+    elif fault == "bad_inventory":
+        xml(archive / "default.xml", ["tests/test_synthetic_default.py::test_other"])
+    elif fault == "bad_result":
+        summary["result"] = "passed" if outcome == "failure" else "failed"
+        (archive / "summary.json").write_text(json.dumps(summary))
+    elif fault == "bad_count":
+        summary["configured_nodes"] = True
+        (archive / "summary.json").write_text(json.dumps(summary))
+    elif fault == "missing_receipt":
+        (evidence / "summary.md").unlink()
+    elif fault == "missing_aggregate":
+        del summary["groups"]["aggregate"]
+        (archive / "summary.json").write_text(json.dumps(summary))
+    elif fault == "invalid_exclusion":
+        summary["not_configured"] = {"unknown-node": "login-password"}
+        (archive / "summary.json").write_text(json.dumps(summary))
+    elif fault == "duplicate_json":
+        (archive / "summary.json").write_text('{"result":"failed","result":"passed"}')
+    elif fault == "receipt_rows":
+        summary["groups"]["default"]["seconds"] = 2
+        (archive / "summary.json").write_text(json.dumps(summary))
+    elif fault == "duplicate_outcome":
+        path = archive / "read.outcome.json"
+        path.write_text(path.read_text().replace('"collected":', '"collected": 0, "collected":', 1))
+    elif fault == "report_text":
+        first = archive / "read.xml"
+        tree = ET.parse(first)
+        ET.SubElement(tree.find(".//testcase"), "system-out").text = "synthetic-private-message"
+        tree.write(first)
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    git = bin_dir / "git"
+    git.write_text(f"""#!{os.sys.executable}
+import os, sys, tarfile
+if sys.argv[1:] == ["rev-parse", "--verify", "HEAD"]:
+    print("b"*40)
+elif sys.argv[1:] == ["archive", "b"*40, "scripts"]:
+    with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as archive:
+        archive.add(os.environ["SYNTHETIC_TRACKED"], arcname="scripts")
+else:
+    raise SystemExit(2)
+""")
+    git.chmod(0o700)
+    docker = bin_dir / "docker"
+    docker.write_text(f"""#!{os.sys.executable}
+import subprocess, sys
+args = sys.argv[1:]
+if args[:2] == ["image","inspect"]:
+    print("sha256:" + "a"*64)
+    raise SystemExit(0)
+assert args[0] == "run" and args[args.index("--network")+1] == "none"
+assert "--read-only" in args and args[args.index("--pull")+1] == "never"
+assert not any(item in args for item in ("--env", "-e", "--env-file", "--privileged"))
+mounts = {{}}
+for pos, arg in enumerate(args):
+    if arg != "--mount":
+        continue
+    options = dict(field.split("=", 1) for field in args[pos+1].split(",") if "=" in field)
+    mounts[options["dst"]] = options["src"]
+    assert options["dst"] == "/output" or "readonly" in args[pos+1].split(",")
+assert set(mounts) == {{"/app/scripts", "/input", "/local-summary", "/output"}}
+tail = args[args.index("sha256:" + "a"*64)+1:]
+assert tail[:2] == ["python","-"]
+from pathlib import Path
+assert {{Path(p).name for p in mounts.values()}} >= {{"scripts", "artifact", "summary.md"}}
+raise SystemExit(subprocess.run(
+    [sys.executable, "-", *(mounts.get(arg, arg) for arg in tail[2:])],
+    cwd=Path(mounts["/app/scripts"]).parent, check=False,
+).returncode)
+""")
+    docker.chmod(0o700)
+    if fault == "cleanup":
+        rm = bin_dir / "rm"
+        rm.write_text("#!/bin/sh\nexit 1\n")
+        rm.chmod(0o700)
+    env = {"PATH": str(bin_dir) + os.pathsep + os.environ["PATH"], "RUNNER_TEMP": str(run_root),
+           "GITHUB_OUTPUT": str(job_output), "GITHUB_STEP_SUMMARY": str(job_summary),
+           "GITHUB_RUN_ID": "77", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_SHA": "c" * 40,
+           "PRE_TRIAGE_STATUS": outcome, "SYNTHETIC_TRACKED": str(scripts),
+           "PYTHONDONTWRITEBYTECODE": "1"}
+    run = subprocess.run(["bash", "-e", "-o", "pipefail", "-c", step["run"]], env=env,
+                         capture_output=True, check=False, cwd=tmp_path)
+    return run, job_output.read_text(), job_summary.read_text(), archive
+
+
+@pytest.mark.parametrize(("auth_mode", "excluded"), [("full", 0), ("token", 5), ("missing", 6)])
+def test_stage539_postprocessing_republishes_only_revalidated_attempt(tmp_path, auth_mode, excluded):
+    run, outputs, summary, archive = _postprocess_command(tmp_path, auth_mode=auth_mode)
+    assert run.returncode == 0
+    values = dict(line.split("=", 1) for line in outputs.splitlines())
+    assert values["artifact_ready"] == "true"
+    public = Path(values["artifact_path"])
+    assert public.is_dir() and public != archive
+    report = json.loads((public / "summary.json").read_text())
+    assert report["checkout_sha"] == "b" * 40 and "c" * 40 not in summary
+    assert report["run_id"] == "77" and report["attempt"] == "2"
+    assert report["not_configured_count"] == excluded
+    assert report["recorded_result"] == "passed"
+    assert report["scope"] == "configured_run"
+    upload = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())["jobs"]["nightly"]["steps"][-1]
+    assert upload["with"]["path"] == "${{ steps.triage.outputs.artifact_path }}"
+
+
+@pytest.mark.parametrize("fault", ["extra", "summary_mismatch", "missing", "symlink", "status_mismatch",
+                                    "bad_inventory", "bad_result", "bad_count", "missing_receipt",
+                                    "missing_aggregate", "invalid_exclusion", "duplicate_json", "cleanup"])
+def test_stage539_postprocessing_failure_never_publishes_stale_archive(tmp_path, fault):
+    run, outputs, summary, archive = _postprocess_command(tmp_path, fault=fault)
+    assert run.returncode == 1
+    assert "artifact_ready=false" in outputs and "artifact_path=" not in outputs
+    assert "archive_unverified" in summary and "synthetic-private-message" not in summary
+    assert archive.is_dir()
+
+
+def test_stage539_postprocessing_resanitizes_legacy_xml(tmp_path):
+    run, outputs, summary, archive = _postprocess_command(tmp_path, fault="report_text")
+    assert run.returncode == 0
+    output = dict(line.split("=", 1) for line in outputs.splitlines())
+    assert "synthetic-private-message" in (archive / "read.xml").read_text()
+    assert "synthetic-private-message" not in (Path(output["artifact_path"]) / "read.xml").read_text()
+
+
+def test_stage539_postprocessing_missing_archive_keeps_earlier_failure(tmp_path):
+    run, outputs, summary, _ = _postprocess_command(tmp_path, fault="missing_receipt", outcome="failure")
+    assert run.returncode == 0
+    assert "artifact_ready=false" in outputs and "archive_unverified" in summary
+
+
+def test_stage539_postprocessing_never_uploads_archive_after_failed_producer(tmp_path):
+    run, outputs, summary, archive = _postprocess_command(tmp_path, outcome="failure")
+    assert run.returncode == 0
+    assert "artifact_ready=false" in outputs and "artifact_path=" not in outputs
+    assert "archive_unverified" in summary and "failure" in summary
+    assert archive.is_dir()
+
+
+@pytest.mark.parametrize("fault", ["receipt_rows", "partial_auth_class", "duplicate_outcome"])
+def test_stage539_postprocessing_checks_complete_original_receipt(tmp_path, fault):
+    run, outputs, summary, _ = _postprocess_command(tmp_path, fault=fault)
+    assert run.returncode == 1
+    assert "artifact_ready=false" in outputs and "artifact_path=" not in outputs
+    assert "archive_unverified" in summary
