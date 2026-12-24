@@ -49,7 +49,7 @@ def test_delete_cleanup_accepts_observed_soft_delete():
 def test_live_child_is_reaped_and_pipes_closed(ignore_term):
     code = ("import signal,sys,time; "
             + ("signal.signal(signal.SIGTERM, signal.SIG_IGN); " if ignore_term else "")
-            + "print('ready', flush=True); print('diagnostic', file=sys.stderr, flush=True); time.sleep(60)")
+            + "print('diagnostic', file=sys.stderr, flush=True); print('ready', flush=True); time.sleep(60)")
     child = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True)
     try:
