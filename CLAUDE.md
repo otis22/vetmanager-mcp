@@ -239,7 +239,11 @@ self-attestation шаг 7 указывается, **чем именно его �
    исправлений и заморозки — полный default при изменении его входов
    `docker compose --profile test run --rm test`; по применимости PostgreSQL
    (storage), browser (UI), живой вызов изменённого MCP-инструмента с кодом и
-   телом (6.1). Финиш поезда / перед push-merge — полный real aggregate.
+   телом (6.1). На финише поезда перед первым push и перед merge действует
+   полный real aggregate. Для [изолированных CI-only PR](docs/ci-only-publication.md),
+   которые удовлетворяют всем условиям этого маршрута, полный real на обоих
+   переходах неприменим. Это правило области действия применяется и при
+   работе через Cursor или другие клиентские инструкции проекта.
    Committed-diff review пропускает **только блокеры релиза**: critical/high
    и findings любого severity, нарушающие acceptance, корректность нового
    поведения, security/privacy, права/fail-closed или обязательный regression
