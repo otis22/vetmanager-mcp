@@ -1584,8 +1584,8 @@
     "sha256": "52600b5db050666b18313ef6191c2e7983c0b903bdcc988a33e02f0deec5119d"
   },
   "tests/test_stage534_handoff_real.py": {
-    "count": 12,
-    "sha256": "4a0575deaa4c55cf270d9154cacde7bed13f7607eddfb2237489a81fd22c573a"
+    "count": 41,
+    "sha256": "c35c8c6984f23c625005165eb2577ac4cfe034872ae8ac28bf097e953777aaf0"
   },
   "tests/test_stage534_handoff_records.py": {
     "count": 16,

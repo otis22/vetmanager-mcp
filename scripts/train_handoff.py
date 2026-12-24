@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
 from scripts.capture_train_handoff import _git_tree, compare_input_details, tracked_input_details
@@ -20,7 +21,7 @@ from scripts.train_handoff_core import (
     ArtifactStore, EvidenceError, ManualRequired, applicable_gates, changed_paths,
     container_command, git_blob, git_output, json_object, run_git, sha256, verify_version,
 )
-from scripts.train_handoff_results import check_junit, check_offline, check_real, require_success
+from scripts.train_handoff_results import check_junit, check_offline, check_real, read_failed_real, require_success
 from scripts.train_handoff_reviews import check_review_history
 
 if find_spec("playwright"):
@@ -95,7 +96,8 @@ def _observed(store: ArtifactStore, hashes: dict, filename: str, *, role: str | 
         raise EvidenceError("observed process log disagrees")
     if repo is not None:
         checkout = record.get("checkout", {})
-        if checkout != record.get("ending_checkout") or checkout.get("tree") != tree or checkout.get("cwd") != str(repo):
+        if (not isinstance(checkout, dict) or checkout != record.get("ending_checkout")
+                or checkout.get("tree") != tree or checkout.get("cwd") != str(repo)):
             raise EvidenceError("observed execution checkout or tree differs")
         if not record.get("effective") or record["effective"] != record.get("ending_effective"):
             raise EvidenceError("observed effective command or mount layout differs")
@@ -190,13 +192,14 @@ def _independent_collect(store, hashes, snapshot, gate, expected, inputs, repo, 
         raise EvidenceError("required nodes differ from the independently collected selection")
 
 
-def _run_binding(run: dict, inputs: dict, tree: str, gate: str) -> None:
+def _run_binding(run: dict, inputs: dict, tree: str, gate: str, *, passing: bool = True) -> None:
     check_invocation(gate, run)
     if run.get("tree") != tree and (gate not in {"default", "postgres", "real"} or run.get("reuse_for") != tree):
         raise EvidenceError("test result belongs to a different tree")
     if not inputs or run.get("inputs") != inputs or run.get("starting_inputs") != inputs:
         raise EvidenceError("missing, stale or mixed gate input fingerprints")
-    require_success(run.get("exits"), "test")
+    if passing:
+        require_success(run.get("exits"), "test")
 
 
 def _browser_result(store, hashes, repo, tree, files, expected) -> int:
@@ -289,9 +292,105 @@ def _focused_red(store, hashes, run, snapshot, observed, inputs) -> None:
             raise EvidenceError("focused red receipts did not fail all nodes assigned to their control")
 
 
-def _verify_test_result(store, hashes, repo, gate, run, snapshot, tree, *, scoped_real=False) -> int:
+def _accept_upstream_offline(store, hashes, repo, tree, snapshot, live_result, proof, current_started,
+                             incident_error) -> None:
+    if not isinstance(proof, dict):
+        raise EvidenceError("failed live group lacks a verified upstream disposition")
+    link = proof.get("bug_report")
+    if not isinstance(link, str):
+        raise EvidenceError("upstream failure lacks a valid bug report link")
+    url = urlsplit(link)
+    if (url.scheme != "https" or not url.hostname or url.username is not None
+            or url.query or url.fragment or not url.path.strip("/")
+            or any(char.isspace() for char in link)):
+        raise EvidenceError("upstream failure lacks a valid bug report link")
+    live_result["bug_report"] = link
+    if incident_error is not None:
+        raise incident_error
+    if live_result.get("execution_error_nodes"):
+        raise EvidenceError("pytest setup or teardown errors cannot receive offline acceptance")
+    if proof.get("outcome") != "upstream_failure_verified":
+        raise EvidenceError("failed live group lacks a verified upstream disposition")
+    live_result["cause"] = proof["outcome"]
+    if (proof.get("write") not in {"not_applicable", "not_started", "no_effect_verified"}
+            and (proof.get("write"), proof.get("restoration")) != ("effect_verified", "verified")):
+        raise EvidenceError("upstream failure lacks a safe write and restoration outcome")
+    failed = proof.get("failed_nodes")
+    if not isinstance(failed, list) or sorted(failed) != live_result["failed_nodes"]:
+        raise EvidenceError("approved upstream failure differs from the observed failed nodes")
+    labels = ("upstream_receipt", "contract", "error_handling", "safety", "offline_execution", "offline_junit")
+    names = {proof[label] for label in labels}
+    approved = proof["artifacts"]
+    if (len(names) != len(labels) or set(approved) != names
+            or any(hashes.get(name) != approved[name] or not store.read(name, hashes[name]).strip() for name in names)):
+        raise EvidenceError("offline acceptance has missing or substituted supporting evidence")
+    nodes = proof["offline_nodes"]
+    if (not isinstance(nodes, list) or not nodes
+            or any(not isinstance(node, str) or not node.startswith("tests/") or "::" not in node for node in nodes)
+            or len(set(nodes)) != len(nodes)):
+        raise EvidenceError("offline acceptance lacks an exact local node selection")
+    _check_environment_observations(store, hashes, snapshot, {"default"}, current_started)
+    inputs = snapshot["contours"]["default"]
+    image = inputs["image_id"]
+    filename = proof["offline_junit"]
+    junit = _file(store, hashes, filename)
+    observed = _observed(store, hashes, proof["offline_execution"], role="run.upstream-offline",
+                         repo=repo, tree=tree, inputs=inputs)
+    runner = ["python", "-W", "error", "-m", "pytest", "-q", "-m", MARKERS["default"],
+              f"--junitxml=/evidence/{junit.name}", *nodes]
+    argv = ["docker", "run", "--rm", "--network", "none", "-v", f"{repo}:/app:ro",
+            "-v", f"{junit.parent}:/evidence", "-w", "/app", image, *runner]
+    if (observed["exit"] != 0 or observed["outputs"].get(filename) != hashes[filename]
+            or observed.get("image_id") != image or observed.get("ending_image_id") != image
+            or observed["argv"] != argv):
+        raise EvidenceError("offline acceptance execution is unsuccessful or unbound")
+    check_junit(junit, nodes, strict=True)
+    live_result["offline_acceptance"] = "verified"
+
+
+def _verify_upstream_groups(store, hashes, repo, tree, snapshot, upstream, live_outcomes,
+                            current_started, incident_error) -> None:
+    failures = []
+    for result in live_outcomes:
+        if result["live_outcome"] != "failed":
+            continue
+        try:
+            _accept_upstream_offline(store, hashes, repo, tree, snapshot, result,
+                                     upstream.get(result["group"]), current_started, incident_error)
+        except (KeyError, TypeError, AttributeError, ValueError) as exc:
+            failure = exc if isinstance(exc, EvidenceError) else EvidenceError(
+                "upstream offline acceptance evidence is incomplete or invalid"
+            )
+            result["offline_reason"] = str(failure)
+            failures.append(failure)
+    if incident_error is not None:
+        raise incident_error
+    if failures:
+        raise next((failure for failure in failures if not isinstance(failure, ManualRequired)), failures[0])
+
+
+def _observed_real_group(store, hashes, repo, run, group, attempts_root, directory, active_args, scoped_real):
+    entry = run.get("group_executions", {}).get(group)
+    if not entry or directory is None:
+        raise EvidenceError("missing authenticated real group invocation")
+    process = _observed(store, hashes, entry, role="run.real-group", repo=repo, tree=run["tree"])
+    runner = ["python3", "scripts/run_isolated_test_suite.py", "--group", group]
+    attempt = attempts_root / directory
+    children = [(attempt / name).as_posix() for name in (
+        "shard.json", "summary.json", "cleanup.log", f"{group}.xml", f"{group}.outcome.json",
+    )]
+    if (process["exit"] not in ((0, 1) if scoped_real else (0,))
+            or not _argv_includes(process["argv"], runner)
+            or _inner_argv(process["argv"])[len(runner):] != active_args
+            or any(name not in hashes or process["outputs"].get(name) != hashes[name] for name in children)):
+        raise EvidenceError("observed real group does not bind the exact latest shard and its results")
+    return process["exit"], {name: hashes[name] for name in children}
+
+
+def _verify_test_result(store, hashes, repo, gate, run, snapshot, tree, *, scoped_real=False,
+                        upstream=None, live_outcomes=None, current_started=None, incident_error=None) -> int:
     inputs = snapshot["contours"].get(gate if gate in ("default", "postgres", "real") else "default")
-    _run_binding(run, inputs, tree, gate)
+    _run_binding(run, inputs, tree, gate, passing=not scoped_real)
     if scoped_real and run["runner"] != ["python3", "scripts/run_isolated_test_suite.py", "--group"]:
         raise EvidenceError("release real requires scoped group receipts")
     partial_real = gate == "real" and (scoped_real or set(snapshot["real_groups"]) != set(inputs["groups"]))
@@ -334,25 +433,49 @@ def _verify_test_result(store, hashes, repo, gate, run, snapshot, tree, *, scope
         journal = store.read(files["attempts"], hashes.get(files["attempts"])).splitlines()
         latest = {item["group"]: item["directory"] for line in journal if (item := json.loads(line))}
         consumed = {files["attempts"]: hashes[files["attempts"]]}
+        references = {"attempts_path": files["attempts"], "collection_path": files["collection"]}
+        count = 0
+        failed_groups = []
+        group_error = None
         for group in groups:
-            entry = run.get("group_executions", {}).get(group)
-            if not entry or group not in latest:
-                raise EvidenceError("missing authenticated real group invocation")
-            process = _observed(store, hashes, entry, role="run.real-group", repo=repo, tree=run["tree"])
-            runner = ["python3", "scripts/run_isolated_test_suite.py", "--group", group]
-            attempt = Path(files["attempts"]).parent / latest[group]
-            children = [(attempt / name).as_posix() for name in (
-                "shard.json", "summary.json", "cleanup.log", f"{group}.xml", f"{group}.outcome.json",
-            )]
-            if (process["exit"] != 0 or not _argv_includes(process["argv"], runner)
-                    or _inner_argv(process["argv"])[len(runner):] != active_args
-                    or any(name not in hashes or process["outputs"].get(name) != hashes[name] for name in children)):
-                raise EvidenceError("observed real group does not bind the exact latest shard and its results")
-            consumed.update({name: hashes[name] for name in children})
+            try:
+                process_exit, outputs = _observed_real_group(
+                    store, hashes, repo, run, group, Path(files["attempts"]).parent,
+                    latest.get(group), active_args, scoped_real,
+                )
+                if not scoped_real:
+                    consumed.update(outputs)
+                elif process_exit == 1:
+                    failed_groups.append(group)
+                    live_outcomes.append(read_failed_real(store, hashes, manifest, inputs["groups"], inputs["auth"],
+                                                          **references, group=group))
+                else:
+                    count += check_real(store, hashes, manifest, inputs["groups"], inputs["auth"], None,
+                                        **references, required_group=group)
+                    live_outcomes.append({"group": group, "live_outcome": "passed", "live_exit": 0, "failed_nodes": []})
+            except (KeyError, TypeError, AttributeError, ValueError, OSError) as exc:
+                if not scoped_real:
+                    raise
+                if group_error is None:
+                    reason = str(exc) if isinstance(exc, EvidenceError) else "missing or invalid scoped real group evidence"
+                    group_error = EvidenceError(f"{group}: {reason}")
         if partial_real:
+            if scoped_real:
+                declared_exit = run["exits"].get("test")
+                if group_error is None and (type(declared_exit) is not int or declared_exit != int(bool(failed_groups))):
+                    raise EvidenceError("real run exit differs from the observed group exits")
+                if not isinstance(upstream, dict):
+                    upstream = {}
+                    incident_error = incident_error or EvidenceError("invalid upstream decisions by group")
+                if set(upstream) - set(groups):
+                    incident_error = incident_error or EvidenceError("upstream decisions do not match the affected scope")
+                _verify_upstream_groups(store, hashes, repo, tree, snapshot, upstream, live_outcomes,
+                                        current_started, incident_error)
+                if group_error is not None:
+                    raise group_error
+                return count + sum(len(manifest["groups"][group]) for group in failed_groups)
             return sum(check_real(store, hashes, manifest, inputs["groups"], inputs["auth"], None,
-                                  attempts_path=files["attempts"], collection_path=files["collection"], required_group=group)
-                       for group in groups)
+                                  **references, required_group=group) for group in groups)
         if not _argv_includes(observed["argv"], RUNNERS["real"]) or _inner_argv(observed["argv"])[len(RUNNERS["real"]):] != active_args:
             raise EvidenceError("real aggregate invocation used a different configured evidence root")
         if observed.get("consumed_artifacts") != consumed:
@@ -793,9 +916,11 @@ def release_real_scope(groups: list[str], incidents: dict, independent: dict) ->
     return groups
 
 
-def _check_release_incidents(store, hashes, final, base, head, tree, groups, trusted_digest) -> None:
+def _check_release_incidents(
+    store, hashes, final, base, head, tree, groups, trusted_digest,
+) -> tuple[object, EvidenceError | None]:
     if not groups:
-        return
+        return {}, None
     name = final.get("real_assessment")
     if not trusted_digest or not name:
         raise ManualRequired("current real incident and resource assessment requires curator confirmation")
@@ -807,6 +932,17 @@ def _check_release_incidents(store, hashes, final, base, head, tree, groups, tru
     snapshot = _json_file(store, hashes, final["snapshot"])
     if assessment.get("inputs") != snapshot["contours"].get("real") or not assessment.get("inputs"):
         raise EvidenceError("real assessment differs from the verified scope inputs")
+    upstream = assessment.get("upstream", {})
+    try:
+        _check_incident_safety(store, hashes, assessment, groups)
+    except EvidenceError as exc:
+        return upstream, exc
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return upstream, EvidenceError("invalid real incident and resource assessment")
+    return upstream, None
+
+
+def _check_incident_safety(store, hashes, assessment, groups) -> None:
     approved_artifacts = assessment["artifacts"]
     names = {assessment["incident_register"]}
     incidents = assessment["incidents"]
@@ -827,13 +963,14 @@ def _check_release_incidents(store, hashes, final, base, head, tree, groups, tru
 
 
 def _verify_window(repo, store, checkpoint, index, window, scope, gates, current, paths, changes,
-                   *, release_groups=None) -> list:
+                   *, release_groups=None, upstream=None, incident_error=None) -> list:
     snapshot = _json_file(store, checkpoint["files"], window["snapshot"])
     if current:
         check_snapshot(snapshot, checkpoint["generation"], window["tree"], checkpoint["started"], checkpoint["sealed"])
     elif snapshot.get("tree") != window["tree"]:
         raise EvidenceError("saved stage snapshot belongs to a different tree")
-    _check_environment_observations(store, checkpoint["files"], snapshot, gates, checkpoint["started"] if current else None)
+    current_started = checkpoint["started"] if current else None
+    _check_environment_observations(store, checkpoint["files"], snapshot, gates, current_started)
     if "owning" in gates:
         inventory = json_object(git_blob(repo, window["tree"], "scripts/default_node_inventory.json"))
         owners = (paths | changes["default"].keys()) & inventory.keys()
@@ -910,6 +1047,7 @@ def _verify_window(repo, store, checkpoint, index, window, scope, gates, current
                             "reason": "auth configuration excludes the changed real nodes", "excluded_nodes": sorted(exclusions)})
             gates = gates - {"real"}
     for gate in sorted(gates, key=lambda name: (name == "browser", name)):
+        live_outcomes = []
         try:
             selected = index.get(scope, {}).get(gate)
             if selected is None:
@@ -925,18 +1063,23 @@ def _verify_window(repo, store, checkpoint, index, window, scope, gates, current
                         or any(run["files"][name] != default_run["files"][name]
                                for name in ("junit", "manifest", "coverage"))):
                     raise EvidenceError("browser report is not the verified default output")
-            kwargs = {"scoped_real": True} if gate == "real" and release_groups is not None else {}
+            kwargs = {}
+            if gate == "real" and release_groups is not None:
+                kwargs = {"scoped_real": True, "upstream": upstream, "live_outcomes": live_outcomes,
+                          "current_started": current_started, "incident_error": incident_error}
             count = _verify_test_result(repo=repo, store=store, hashes=checkpoint["files"],
                                         gate=gate, run=run, snapshot=snapshot, tree=window["tree"], **kwargs)
             row = {"scope": scope, "gate": gate, "status": "verified", "count": count}
             if gate == "real" and release_groups is not None:
                 row.update(groups=release_groups, full_real="not_evaluated")
-            summary.append(row)
         except ManualRequired as exc:
-            summary.append({"scope": scope, "gate": gate, "status": "manual-required", "reason": str(exc)})
+            row = {"scope": scope, "gate": gate, "status": "manual-required", "reason": str(exc)}
         except (EvidenceError, KeyError) as exc:
             reason = str(exc) if isinstance(exc, EvidenceError) else "missing required result field"
-            summary.append({"scope": scope, "gate": gate, "status": "blocked", "reason": reason})
+            row = {"scope": scope, "gate": gate, "status": "blocked", "reason": reason}
+        if live_outcomes:
+            row.update(live_outcomes=live_outcomes, full_real="not_evaluated")
+        summary.append(row)
     return summary
 
 
@@ -1034,10 +1177,18 @@ def verify(repo, store, index_name, generation, checkpoint_hash, base, tree, hea
             for group in sorted(manifest["groups"].keys() - set(groups)):
                 summary.append({"scope": "release", "gate": "real", "group": group, "status": "not-applicable",
                                 "reason": "unchanged transitive inputs", "full_real": "not_evaluated"})
-        _check_release_incidents(store, checkpoint["files"], final, base, head, tree,
-                                 groups, real_assessment_sha256)
+        try:
+            upstream, incident_error = _check_release_incidents(store, checkpoint["files"], final, base, head, tree,
+                                                                groups, real_assessment_sha256)
+        except EvidenceError as exc:
+            upstream, incident_error = {}, exc
+        except (AttributeError, KeyError, TypeError, ValueError):
+            upstream, incident_error = {}, EvidenceError("invalid real incident and resource assessment")
         final_checks = _verify_window(repo, store, checkpoint, index["runs"], final, "release", gates, True, paths,
-                                      changes, release_groups=groups)
+                                      changes, release_groups=groups, upstream=upstream, incident_error=incident_error)
+        if incident_error is not None and "real" not in gates:
+            status = "manual-required" if isinstance(incident_error, ManualRequired) else "blocked"
+            final_checks.append({"scope": "release", "gate": "real", "status": status, "reason": str(incident_error)})
         summary.extend(final_checks)
         target = final["reviews"].get("committed", {})
         if target.get("target") != head:
