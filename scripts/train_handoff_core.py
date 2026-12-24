@@ -222,6 +222,4 @@ def applicable_gates(paths: set[str], before: dict, after: dict, purpose: str,
         gates.add("visual")
     if "default" in gates:
         gates.update(("focused", "owning", "fast"))
-    if purpose == "release":
-        gates.add("real")
     return gates

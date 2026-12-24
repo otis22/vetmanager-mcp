@@ -188,7 +188,7 @@ python3 scripts/check_source_comments.py
   исправлений, охватывает весь актуальный diff; closure-only не заменяет полный
   проход. Правки накапливаются пакетом, затем focused + fast повторяются один
   раз. После заморозки кода — полный default при изменении его входов; по применимости PostgreSQL,
-  browser, живой вызов и real aggregate → commit → committed-diff review
+  browser, живой вызов и real по охвату § 4.3 → commit → committed-diff review
   **только блокеры релиза**. Полный suite/real/browser/PostgreSQL ради red не
   запускать.
 - **Debug после широкого failure:** сохранить failing nodes/evidence,
@@ -204,7 +204,7 @@ python3 scripts/check_source_comments.py
 - **Инвалидация по контурам:** runtime/shared fixtures/dependencies повторяют
   focused + fast, полный default и связанные PostgreSQL/real; default-only test —
   focused + fast/default; PostgreSQL-only test — focused + PostgreSQL;
-  real-only test — только real (focused + затронутая группа и финальный aggregate);
+  real-only test — только real (focused и затронутый профиль);
   docs-only — suites не повторяет. Контурный fingerprint
   `scripts/offline_gate_manifest.py` остаётся обязательным fail-closed gate;
   его mismatch не игнорировать.

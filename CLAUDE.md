@@ -105,7 +105,7 @@
 9. **Проверки shell** при изменении `scripts/*.sh`: `find scripts/ -name '*.sh' -type f -print0 | xargs -0 docker run --rm -v "$PWD:/mnt" -w /mnt koalaman/shellcheck:v0.9.0 --severity=warning` и `find scripts/ -name '*.sh' -type f -print0 | while IFS= read -r -d '' f; do bash -n "$f"; done`
 10. **Аудит изменений** — legacy-паттерны, дублирование, рассинхрон с контрактом; если аудит изменил runtime/tests — повторить шаг 8
 11. **Полное pre-review рабочего diff** — детерминированная проверка → Spark → Astra; каждый pre-freeze strong review, включая повтор после исправлений, охватывает весь актуальный diff, closure-only не заменяет полный проход; правки накопить пакетом и повторить шаги 8–10 один раз до долгих gates
-12. **Заморозка кода → финальные проверки** — полный default `docker compose --profile test run --rm test` при изменении его входов; по применимости PostgreSQL, browser, живой вызов (6.1); real aggregate — на финише поезда
+12. **Заморозка кода → финальные проверки** — полный default `docker compose --profile test run --rm test` при изменении его входов; по применимости PostgreSQL, browser, живой вызов (6.1); real по охвату § 4.3
 13. **Обновить `Roadmap.md` и `AssumptionLog.md`** с evidence
 14. **Архивировать и проверить структуру** строго по порядку: `python3 scripts/archive_roadmap.py`, затем `python3 scripts/check_roadmap_structure.py`; оба exit code 0
 15. **Commit** — только при зелёных шагах 8–14; красный WIP не коммитится
@@ -185,7 +185,7 @@ self-attestation шаг 7 указывается, **чем именно его �
 | 8 | Red → Green: focused green + fast | ✓/✗ | {что реализовано; focused N passed; `docker compose --profile test run --rm test python scripts/run_fast_test_suite.py` N passed} |
 | 9 | Финальный полный default после последней правки и аудита | ✓/✗/N-A | {N passed / M failed, команда: `docker compose --profile test run --rm test`; N-A только для docs-only} |
 | 10 | Аудит изменений выполнен | ✓/✗ | {legacy patterns, duplication, field-name contract; если аудит менял runtime/tests — повторные focused + fast до финального default} |
-| 11 | Адресные и release gates по применимости | ✓/✗/N-A | {живой вызов изменённого инструмента: код + тело; browser для UI; PostgreSQL для storage; real aggregate — на финиш поезда; N-A с причиной} |
+| 11 | Адресные и release gates по применимости | ✓/✗/N-A | {живой вызов изменённого инструмента: код + тело; browser для UI; PostgreSQL для storage; real по охвату § 4.3 и решение need_deploy; N-A с причиной} |
 | 12 | Commit выполнен | ✓/✗ | {commit SHA} |
 | 13 | Ревью сторонней моделью на committed diff выполнено | ✓/✗/N-A | {Astra: запуск 1/2 или 2/2, findings и сведение, rationale если budget exhausted/skipped} |
 | 14 | Адекватные findings устранены | ✓/✗/N-A | {commits/изменения; либо N-A если 0 адекватных} |
@@ -232,18 +232,26 @@ self-attestation шаг 7 указывается, **чем именно его �
    nodes/evidence, классифицировать product/harness/flaky по фактам, широкие
    прогоны остановить. Один causal class на изменение/коммит; ранее красные
    nodes по одному до зелёного → owning file/suite → только инвалидированные
-   fast и полные слои. Real — затронутая группа и финальный aggregate
-   по существующим fingerprints. `--maxfail=1` — только в широком
+   fast и полные слои. Real — затронутый профиль по действующим fingerprints. `--maxfail=1` — только в широком
    debug-прогоне; финальный полный — без maxfail.
 3. **Финальные gates и release-review.** После полного pre-review, пакета
    исправлений и заморозки — полный default при изменении его входов
    `docker compose --profile test run --rm test`; по применимости PostgreSQL
    (storage), browser (UI), живой вызов изменённого MCP-инструмента с кодом и
-   телом (6.1). На финише поезда перед первым push и перед merge действует
-   полный real aggregate. Для [изолированных CI-only PR](docs/ci-only-publication.md),
-   которые удовлетворяют всем условиям этого маршрута, полный real на обоих
-   переходах неприменим. Это правило области действия применяется и при
-   работе через Cursor или другие клиентские инструкции проекта.
+   телом (6.1). Перед первым push и перед merge продуктового PR сверяй
+   [затронутые real-сценарии](docs/train-acceptance.md#real-для-продуктового-pr)
+   на точной паре актуальной базы и кандидата. Для доказанно независимых
+   сценариев укажи N/A. Для затронутых сценариев нужны адресные результаты
+   с транзитивными входами. Адресный real закрывается проверенной
+   успешной квитанцией действующего профиля. При сбое сохраняй
+   фактический live-исход и ссылку на баг-репорт. До отдельной приёмки
+   автоматического офлайн-зачёта внешний отказ блокирует затронутый профиль.
+   Дефект MCP, неопределённое влияние, неполное или неверное доказательство
+   блокируют переход. Неизвестный исход записи
+   закрывает её повтор и пересечение ресурсов. Полный aggregate действует
+   в Nightly. Для [CI-only PR](docs/ci-only-publication.md) действует
+   специальный маршрут. В сдаче кандидата сверяй `need_deploy` с
+   классификатором доверенной базы независимо от охвата real.
    Committed-diff review пропускает **только блокеры релиза**: critical/high
    и findings любого severity, нарушающие acceptance, корректность нового
    поведения, security/privacy, права/fail-closed или обязательный regression
@@ -252,7 +260,7 @@ self-attestation шаг 7 указывается, **чем именно его �
 4. **Инвалидация по контурам.** Runtime/shared fixtures/dependencies повторяют
    focused + fast, полный default и связанные PostgreSQL/real; default-only test —
    focused + fast/default; PostgreSQL-only test — focused + PostgreSQL;
-   real-only test — только real (focused + затронутая группа и финальный aggregate);
+   real-only test — только real (focused и затронутый профиль);
    docs-only — suites не повторяет. Контурный fingerprint
    `scripts/offline_gate_manifest.py` остаётся обязательным fail-closed gate;
    его mismatch не игнорировать.

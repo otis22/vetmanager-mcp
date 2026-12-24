@@ -114,6 +114,7 @@ def test_real_aggregate_uses_the_nested_attempt_root(tmp_path, real_bundle):
 
 
 def test_partial_real_only_loads_selected_latest_attempt(real_bundle):
+    from scripts.train_handoff import release_real_scope
     from scripts.train_handoff_core import ArtifactStore, EvidenceError
     from scripts.train_handoff_results import check_real
 
@@ -129,7 +130,11 @@ def test_partial_real_only_loads_selected_latest_attempt(real_bundle):
     shard = f"{ATTEMPT}/shard.json"
     write(shard, {**json.loads((root / shard).read_text()), **runtime})
     store = ArtifactStore(root)
-    assert check_real(store, hashes, manifest, expected, {}, None, required_group=GROUP) == 1
+    open_writes = {"post": {"group": "other", "write": "unknown"}}
+    groups = release_real_scope([GROUP], open_writes, {"post": {GROUP}})
+    assert check_real(store, hashes, manifest, expected, {}, None, required_group=groups[0]) == 1
+    with pytest.raises(EvidenceError, match="unknown write"):
+        release_real_scope([GROUP, "other"], open_writes, {"post": {GROUP}})
     with pytest.raises(EvidenceError, match="latest"):
         check_real(store, hashes, manifest, expected, {}, "aggregate-chosen.json")
     write("attempts.jsonl", journal + json.dumps({"group": GROUP, "directory": "read-123456789abd"}) + "\n")
