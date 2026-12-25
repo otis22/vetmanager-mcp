@@ -193,6 +193,9 @@ async def _check_sale_readiness(creation: dict, clinic_id: int | None) -> dict:
             card_payload = await crud_get_by_id("/rest/api/good", good_id, fresh=True)
             if not isinstance(card_payload, dict) or card_payload.get("success") is not True:
                 return readiness
+            card_data = card_payload.get("data")
+            if not isinstance(card_data, dict) or str(card_data.get("totalCount", 1)) != "1":
+                return readiness
             good = unwrap_single_record(card_payload, "good")
             if good is None or normalize_record_id(good.get("id"), label="good") != good_id:
                 return readiness

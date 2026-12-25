@@ -179,6 +179,34 @@ async def test_malformed_card_read_does_not_hide_successful_creation():
     assert (readiness["status"], readiness["good_id"], readiness["clinic_id"]) == ("check_failed", 41, 2)
 
 
+@pytest.mark.parametrize("count, active", [(0, 1), (2, 0)], ids=["empty-active", "multiple-inactive"])
+@respx.mock
+async def test_contradictory_card_read_cannot_establish_readiness(count, active):
+    post, receipt = _created({"id": "41", "title": GOOD["title"]})
+    _clinics()
+    respx.get(f"{BASE}/rest/api/goodSaleParam").respond(json=_page("goodSaleParam", [VARIANT]))
+    respx.get(f"{BASE}/rest/api/good/41").respond(json={
+        "success": True, "data": {"good": {**GOOD, "is_active": active}, "totalCount": count},
+    })
+
+    readiness = _assert_created(await _call(clinic_id=2), post, receipt)
+    assert (readiness["status"], readiness["good_id"], readiness["clinic_id"]) == ("check_failed", 41, 2)
+
+
+@pytest.mark.parametrize("count_metadata", [{}, {"totalCount": 1}], ids=["absent", "one"])
+@respx.mock
+async def test_card_read_with_consistent_metadata_confirms_readiness(count_metadata):
+    post, receipt = _created({"id": "41", "title": GOOD["title"]})
+    _clinics()
+    respx.get(f"{BASE}/rest/api/goodSaleParam").respond(json=_page("goodSaleParam", [VARIANT]))
+    respx.get(f"{BASE}/rest/api/good/41").respond(json={
+        "success": True, "data": {"good": GOOD, **count_metadata},
+    })
+
+    readiness = _assert_created(await _call(clinic_id=2), post, receipt)
+    assert (readiness["status"], readiness["good_id"], readiness["sale_param_id"]) == ("ready", 41, 73)
+
+
 async def test_contradictory_creation_count_does_not_select_an_id():
     with respx.mock(assert_all_called=False) as router:
         post, receipt = _created(total=2, router=router)
