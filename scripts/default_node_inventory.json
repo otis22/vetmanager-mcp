@@ -1619,6 +1619,10 @@
     "count": 25,
     "sha256": "8a56437662c424b5d62da9b69f73245224aebdb075d61ecf9428acf9d36dc13c"
   },
+  "tests/test_stage561_good_group_transfer.py": {
+    "count": 17,
+    "sha256": "979431160405cf4de187e24a7462096a9c8a51144f1bb869c36b6040e5877c8f"
+  },
   "tests/test_stage87_post_migration.py": {
     "count": 8,
     "sha256": "a57d9b48d50ed35aa08ce1052d8bc74eed75f38064f72945d09ccdb804e83967"
