@@ -1066,25 +1066,30 @@ SPECIAL_TOOL_DESCRIPTIONS: dict[str, str] = {
         "тип расписания, тип смены, рабочие часы, timesheet type."
     ),
     "search_invoice_goods": (
-        "Search invoice-ready goods, services, and goodTag combinations for adding "
-        "to an invoice. Use instead of get_goods when the user needs номенклатура "
-        "для счёта, прайс-позиции, ordinary combinations, or invoice-ready IDs. "
-        "Use get_goods instead for plain catalog lookup or product metadata. "
-        "Default excludes template combinations; set include_template_combinations=true "
-        "only when templates are explicitly needed. Domain synonyms: комбинация, "
-        "набор товаров, набор услуг, goodTag, комплект, позиция для счёта."
+        "Search invoice-ready goods, services, and goodTag combinations. An ordinary "
+        "combination is a single grouped invoice item. A template inserts its goods "
+        "and services as separate items in an invoice or medical record. Default search "
+        "includes combinations confirmed as ordinary. Set include_template_combinations=true "
+        "when the user needs templates too. Check is_template to distinguish them from "
+        "ordinary combinations and rows with unconfirmed type. Use get_goods for plain catalog "
+        "lookup or product metadata. Domain synonyms: номенклатура для счёта, прайс-позиции, "
+        "обычная комбинация, шаблонная комбинация, набор товаров, набор услуг, goodTag, "
+        "комплект, позиция для счёта."
     ),
     "get_good_combination": (
         "Get one goodTag combination by tag_id with positions[] and nested goods. "
-        "Use after search_invoice_goods returns a combination_tag_id or when the "
-        "user asks what is inside a combination. Domain synonyms: комбинация, "
-        "набор товаров, набор услуг, goodTag, комплект."
+        "Read combination.is_template: is_template=false means an ordinary grouped "
+        "bundle, is_template=true means a template for inserting separate items, and "
+        "is_template=null means the type is unconfirmed. Use a combination_tag_id "
+        "from search_invoice_goods to inspect its composition. Domain synonyms: "
+        "обычная комбинация, шаблонная комбинация, набор товаров, набор услуг, goodTag, комплект."
     ),
     "calculate_good_combination_price": (
-        "Calculate a goodTag combination price through Vetmanager server logic. "
-        "Use for combination cost, amount, and availability instead of summing "
-        "positions manually. Domain synonyms: комбинация, набор товаров, набор услуг, "
-        "goodTag, стоимость комбинации."
+        "Use Vetmanager's calculation for the combination amount and availability in "
+        "the selected clinic instead of summing positions manually. Ordinary bundles "
+        "can have combination-specific component prices. In an invoice, templates insert "
+        "separate items. Domain synonyms: комбинация, набор товаров, набор услуг, goodTag, "
+        "стоимость комбинации."
     ),
     "send_message_to_all": (
         "Send an in-app notification campaign to all clinic users. This notifies "
