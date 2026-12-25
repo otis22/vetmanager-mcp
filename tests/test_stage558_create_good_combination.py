@@ -283,7 +283,22 @@ async def test_confirmation_is_bound_to_connection_initiator_and_current_options
         upstream.sale.mock(side_effect=changed_sale)
         with pytest.raises(ToolError, match="Confirmation expired, reused or changed"):
             await confirm(proposed)
-    assert not upstream.post.called
+        assert not upstream.post.called
+        refreshed = await preview()
+        assert refreshed["goods"][0]["sale_param_id"] == 999
+        assert refreshed["goods"][1]["sale_param_id"] == 132
+        record = combination()
+        record["positions"][0]["sale_param_id"] = 999
+        record["positions"][0]["good_sale_param"] = sale_option(31, sale_id=999)
+
+        def refreshed_tag(request):
+            filters = json.loads(request.url.params["filter"])
+            rows = [record] if filters[0]["property"] == "id" else []
+            return httpx.Response(200, json=page("goodTag", rows))
+
+        upstream.tags.mock(side_effect=refreshed_tag)
+        assert (await confirm(refreshed))["verification"]["status"] == "verified"
+    assert upstream.post.call_count == 1
 
 
 async def test_boolean_card_flags_do_not_authorize_creation(upstream):
@@ -782,6 +797,7 @@ async def test_other_connection_cannot_obtain_known_post_id_from_a_denied_read(u
         httpx.Response(200, json=page("goodTag", [])),
         httpx.Response(200, json=page("goodTag", [combination(sale_id=999)])),
         httpx.Response(403, json={"success": False}),
+        httpx.Response(403, json={"success": False}),
     ])
     with credentials():
         first = await confirm(await preview())
@@ -790,6 +806,12 @@ async def test_other_connection_cannot_obtain_known_post_id_from_a_denied_read(u
         second = await confirm(await preview())
     assert second["creation_status"] == "unknown"
     assert second["tag_id"] is None
+    with credentials():
+        original_owner = await confirm(await preview())
+    assert (original_owner["creation_status"], original_owner["tag_id"], original_owner["verification"]["status"]) == (
+        "created", 601, "check_failed",
+    )
+    assert not upstream.price.called
     assert upstream.post.call_count == 1
 
 

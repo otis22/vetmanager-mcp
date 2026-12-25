@@ -16,7 +16,7 @@ from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 import storage
-from exceptions import AuthError, ToolInputError, VetmanagerError, reportable_error
+from exceptions import ToolInputError, VetmanagerError, reportable_error
 from filters import JsonList, build_list_query_params, eq
 from observability_logging import RUNTIME_LOGGER
 from pet_status_confirmation import TTL, consume, issue
@@ -102,10 +102,10 @@ async def _single_clinic(client: VetmanagerClient, credentials: RuntimeCredentia
 
 
 async def _candidate_rows(client: VetmanagerClient, endpoint: str, entity: str, filters: list,
-                          *, fresh: bool, extra: dict | None = None) -> list[dict]:
+                          *, extra: dict | None = None) -> list[dict]:
     params = build_list_query_params(limit=2, offset=0, filters=filters, extra=extra)
-    payload = await client.get(endpoint, params=params, cache=not fresh)
-    if fresh and client.last_response_status_code != 200:
+    payload = await client.get(endpoint, params=params, cache=False)
+    if client.last_response_status_code != 200:
         raise reportable_error(f"Ветменеджер не подтвердил результат для {entity} ответом HTTP 200.")
     rows, total = extract_list_page(payload, endpoint=endpoint, entity_key=entity)
     if total is None or len(rows) != min(2, total):
@@ -113,21 +113,21 @@ async def _candidate_rows(client: VetmanagerClient, endpoint: str, entity: str, 
     return rows
 
 
-async def _one_row(client: VetmanagerClient, endpoint: str, entity: str, filters: list, *, fresh: bool) -> dict | None:
-    rows = await _candidate_rows(client, endpoint, entity, filters, fresh=fresh)
+async def _one_row(client: VetmanagerClient, endpoint: str, entity: str, filters: list) -> dict | None:
+    rows = await _candidate_rows(client, endpoint, entity, filters)
     if len(rows) > 1:
         raise reportable_error(f"Ветменеджер не вернул однозначный результат для {entity}.")
     return rows[0] if rows else None
 
 
-async def _check_type(client: VetmanagerClient, type_id: int, *, fresh: bool) -> None:
-    catalogue = await _one_row(client, _TYPE_CATALOGUE, "comboManualName", [eq("name", "combination_type")], fresh=fresh)
+async def _check_type(client: VetmanagerClient, type_id: int) -> None:
+    catalogue = await _one_row(client, _TYPE_CATALOGUE, "comboManualName", [eq("name", "combination_type")])
     if not catalogue or catalogue.get("name") != "combination_type":
         raise reportable_error("Ветменеджер не подтвердил справочник типов комбинаций.")
     catalogue_id = _id(catalogue)
     kind = await _one_row(client, _TYPES, "comboManualItem", [
         eq("combo_manual_id", catalogue_id), eq("value", type_id), eq("is_active", 1),
-    ], fresh=fresh)
+    ])
     if kind is None:
         raise ToolInputError("Укажите действующий тип комбинации.")
     if (_id(kind, "combo_manual_id") != catalogue_id or _id(kind, "value") != type_id
@@ -135,11 +135,11 @@ async def _check_type(client: VetmanagerClient, type_id: int, *, fresh: bool) ->
         raise reportable_error("Ветменеджер вернул противоречивые данные о типе комбинации.")
 
 
-async def _check_good(client: VetmanagerClient, good_id: int, clinic_id: int, *, fresh: bool) -> int:
-    payload = await client.get(f"/rest/api/good/{good_id}", fresh=fresh)
+async def _check_good(client: VetmanagerClient, good_id: int, clinic_id: int) -> int:
+    payload = await client.get(f"/rest/api/good/{good_id}", cache=False)
     data = payload.get("data") if isinstance(payload, dict) and payload.get("success") is True else None
     card = unwrap_single_record(payload, "good")
-    if (fresh and client.last_response_status_code != 200
+    if (client.last_response_status_code != 200
             or not isinstance(data, dict) or str(data.get("totalCount", 1)) != "1"
             or card is None or _id(card) != good_id):
         raise reportable_error("Ветменеджер не подтвердил карточку позиции.")
@@ -147,7 +147,7 @@ async def _check_good(client: VetmanagerClient, good_id: int, clinic_id: int, *,
         raise ToolInputError(f"Позиция {good_id} должна действовать и быть доступной для продажи.")
     option = await _one_row(client, _SALE_PARAMS, "goodSaleParam", [
         eq("good_id", good_id), eq("clinic_id", clinic_id), eq("status", "active"),
-    ], fresh=fresh)
+    ])
     if option is None:
         raise ToolInputError(f"Для позиции {good_id} нужен действующий параметр продажи в филиале.")
     sale_id = _id(option)
@@ -186,7 +186,7 @@ def _tag_matches(record: dict, tag_id: int, plan: dict) -> bool:
 
 async def _read_tags(client: VetmanagerClient, plan: dict, *, tag_id: int | None = None) -> list[dict]:
     filters = [eq("id", tag_id)] if tag_id is not None else [eq("title", plan["title"])]
-    return await _candidate_rows(client, _TAGS, "goodTag", filters, fresh=True, extra={"clinic_id": plan["clinic_id"]})
+    return await _candidate_rows(client, _TAGS, "goodTag", filters, extra={"clinic_id": plan["clinic_id"]})
 
 
 def _creation_id(payload: object, status_code: int | None) -> int | None:
@@ -265,8 +265,6 @@ async def _reconcile(client: VetmanagerClient, plan: dict, *, owner_digest: str,
             return _outcome(plan, status, known_id, {
                 "status": "conflict", "conflicting_tag_id": tag_id,
             })
-    except AuthError:
-        return _outcome(plan, "unknown", None, {"status": "unconfirmed"})
     except (VetmanagerError, ToolError, ValueError):
         pass
     return _outcome(plan, status, known_id, {
@@ -429,10 +427,10 @@ def register(mcp: FastMCP) -> None:
         credentials = _credentials()
         client = VetmanagerClient()
         clinic_id = preview_clinic_id or await _single_clinic(client, credentials, fresh=False)
-        await _check_type(client, type_id, fresh=confirm)
+        await _check_type(client, type_id)
         positions = []
         for item in goods:
-            sale_id = await _check_good(client, item["good_id"], clinic_id, fresh=confirm)
+            sale_id = await _check_good(client, item["good_id"], clinic_id)
             positions.append({**item, "sale_param_id": sale_id})
         plan = {"title": title, "type_id": type_id, "clinic_id": clinic_id, "goods": positions}
         if not confirm:
