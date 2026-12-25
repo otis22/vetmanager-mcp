@@ -165,7 +165,7 @@ def test_measured_expensive_fast_files_get_clean_processes():
     assert set(heavy) <= set(shards[2])
     assert balance[0] in shards[4]
     assert balance[1] in shards[7]
-    assert balance[2] in shards[7]
+    assert balance[2] in shards[5]
     assert set(clinical_profile) <= set(shards[7])
     assert balance[3] in shards[1]
     assert balance[4] in shards[6]

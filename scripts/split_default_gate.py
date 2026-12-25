@@ -58,7 +58,7 @@ def ci_fast_shards(nodes: list[str]) -> list[list[str]]:
                          ("tests/test_stage111_blocker_cleanup.py", 2),
                          ("tests/test_stage159_feedback_product_metrics.py", 4),
                          ("tests/test_stage389_inactive_pets_cursor.py", 7),
-                         ("tests/test_stage490_invoice_diagnostics.py", 7),
+                         ("tests/test_stage490_invoice_diagnostics.py", 5),
                          ("tests/test_stage221_pet_profile_clinical_depth.py", 7),
                          ("tests/test_stage114b_simplicity_followup.py", 1),
                          ("tests/test_stage362_fresh_expected_value.py", 6),
