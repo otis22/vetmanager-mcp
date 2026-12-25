@@ -92,6 +92,10 @@ async def _vm_get(path: str, *, params: dict[str, Any] | None = None) -> dict:
         raise reportable_error(str(exc)) from None
 
 
+def combination_price_query(tag_id: int, qty: float, clinic_id: int) -> dict:
+    return {"good_id": f"-{tag_id}", "tag_id": tag_id, "qty": qty, "clinic_id": clinic_id}
+
+
 async def _fetch_good_tags(
     tag_ids: list[int],
     *,
@@ -418,12 +422,7 @@ def register(mcp: FastMCP) -> None:
             raise ToolInputError("clinic_id must be a positive integer.")
         return await _vm_get(
             "/rest/api/good/checkProductData",
-            params={
-                "good_id": f"-{tag_id}",
-                "tag_id": tag_id,
-                "qty": float(quantity),
-                "clinic_id": clinic_id,
-            },
+            params=combination_price_query(tag_id, float(quantity), clinic_id),
         )
 
     @mcp.tool

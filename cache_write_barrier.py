@@ -31,6 +31,17 @@ async def read_generation(tag: str) -> int | None:
         return int(row.generation) if row.active_writes == 0 else None
 
 
+async def invalidate(tag: str) -> None:
+    """Advance the read generation without finishing any active writes."""
+    async with get_session_factory()() as session:
+        async with session.begin():
+            await session.execute(text(
+                "INSERT INTO vetmanager_cache_barriers "
+                "(tag_hash, generation, active_writes) VALUES (:tag, 1, 0) "
+                "ON CONFLICT (tag_hash) DO UPDATE "
+                "SET generation = vetmanager_cache_barriers.generation + 1"), {"tag": tag})
+
+
 async def begin_write(tag: str) -> None:
     """Commit the barrier before the caller sends anything to Vetmanager."""
     async with get_session_factory()() as session:

@@ -23,6 +23,7 @@ from exceptions import (
 )
 from filters import FilterPropertyValidationError, SortPropertyValidationError
 from privacy_utils import redact_sensitive_output_fields, redact_tool_error
+from tools.good_combination import register as register_good_combination
 from tools.task import register as register_task
 from runtime_auth import use_runtime_credentials
 from token_expiry_notice import set_notice_subject
@@ -301,6 +302,7 @@ def register_all(mcp: FastMCP) -> None:
     register_discharge_history(tool_mcp)
     register_invoice(tool_mcp)
     register_good(tool_mcp)
+    register_good_combination(tool_mcp)
     register_user(tool_mcp)
     register_reference(tool_mcp)
     register_finance(tool_mcp)
