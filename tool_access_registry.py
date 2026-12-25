@@ -174,6 +174,7 @@ TOOL_REQUIRED_SCOPES: dict[str, tuple[str, ...]] = {
     "get_doctor_free_slots": (SCOPE_ADMISSIONS_READ, SCOPE_ANALYTICS_READ),
     "get_good_by_id": (SCOPE_INVENTORY_READ,),
     "get_good_combination": (SCOPE_INVENTORY_READ,),
+    "create_good_combination": (SCOPE_INVENTORY_WRITE, SCOPE_INVENTORY_READ, SCOPE_REFERENCE_READ),
     "get_good_group_by_id": (SCOPE_INVENTORY_READ,),
     "get_good_groups": (SCOPE_INVENTORY_READ,),
     "get_good_sale_param_by_id": (SCOPE_INVENTORY_READ,),

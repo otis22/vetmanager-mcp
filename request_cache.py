@@ -74,7 +74,7 @@ class CacheEntry:
     value: Any
     expires_at: float
     tags: tuple[str, ...]
-    generation: int | None = None
+    generation: int | tuple[int, ...] | None = None
     last_accessed: float = field(default_factory=time.monotonic)
 
 
@@ -98,9 +98,10 @@ class InMemoryTaggedCache:
         self._tag_index: dict[str, set[str]] = {}
         self._lock = asyncio.Lock()
         self._max_entries = max_entries
+        self._invalidation_version = 0
         self.metrics = CacheMetrics()
 
-    async def get(self, key: str, *, generation: int | None = None) -> Any | None:
+    async def get(self, key: str, *, generation: int | tuple[int, ...] | None = None) -> Any | None:
         async with self._lock:
             self._cleanup_expired_unlocked()
             entry = self._entries.get(key)
@@ -114,8 +115,11 @@ class InMemoryTaggedCache:
             return copy.deepcopy(entry.value)
 
     async def set(self, key: str, value: Any, ttl_seconds: float, tags: tuple[str, ...],
-                  *, generation: int | None = None) -> None:
+                  *, generation: int | tuple[int, ...] | None = None,
+                  invalidation_version: int | None = None) -> None:
         async with self._lock:
+            if invalidation_version is not None and invalidation_version != self._invalidation_version:
+                return
             self._cleanup_expired_unlocked()
 
             if key in self._entries:
@@ -145,6 +149,7 @@ class InMemoryTaggedCache:
     async def invalidate_tag(self, tag: str) -> None:
         async with self._lock:
             keys = self._tag_index.pop(tag, set())
+            self._invalidation_version += 1
             self.metrics.invalidations += 1
             _shared_cache_event("cache_invalidations_total")
             for key in keys:
@@ -166,6 +171,10 @@ class InMemoryTaggedCache:
         async with self._lock:
             self._cleanup_expired_unlocked()
             _shared_cache_gauge(len(self._entries))
+
+    @property
+    def invalidation_version(self) -> int:
+        return self._invalidation_version
 
     @property
     def size(self) -> int:

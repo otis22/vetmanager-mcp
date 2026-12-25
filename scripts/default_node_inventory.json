@@ -504,8 +504,8 @@
     "sha256": "863f1b37d43a448f26f0c0c03bb5ad768c7c06d25e06fd28e492428dd48cbeb6"
   },
   "tests/test_stage265_denial_reaches_the_agent.py": {
-    "count": 138,
-    "sha256": "846a26a289801939b15b444d1316669cdc71c98db567586bb6a25bc6dc32866c"
+    "count": 139,
+    "sha256": "72c4e80c3a07089c5695adf75cc934424a25934775d5b6cf7a6e2408a4dc68da"
   },
   "tests/test_stage265_error_text_matching.py": {
     "count": 19,
@@ -640,8 +640,8 @@
     "sha256": "62c6f69f1c6c5c36ec6659cab8edb39f926b812cf536528267d580a5888b264c"
   },
   "tests/test_stage293_timestamp_field_guard.py": {
-    "count": 32,
-    "sha256": "4d45e5d0be4109e9335701701e68f202dbbf9f0e52ecce9aba88b13de28c984e"
+    "count": 33,
+    "sha256": "ee952ea091d41d8ab879afb6233acc3500d6578d0e4c06237ce8d9ce651a7494"
   },
   "tests/test_stage293_whole_day_date_ranges.py": {
     "count": 8,
@@ -1610,6 +1610,10 @@
   "tests/test_stage540_release_policy.py": {
     "count": 9,
     "sha256": "bf7afbdf8bc40dc0817f3a054c5dcde617e790a816936898fc996c663a65ec1a"
+  },
+  "tests/test_stage558_create_good_combination.py": {
+    "count": 40,
+    "sha256": "dfe9695851f1df646bb8c9c3c03b1f6413e628942cf57c22f33bc2e96860e301"
   },
   "tests/test_stage559_good_sale_readiness.py": {
     "count": 25,

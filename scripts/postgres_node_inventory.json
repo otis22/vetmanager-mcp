@@ -27,6 +27,10 @@
     "count": 1,
     "sha256": "b7c74a270ff05aa46f3096b306c2003fb1e6e44c06f91c1a4dcada830aa26bad"
   },
+  "tests/test_stage558_create_good_combination.py": {
+    "count": 1,
+    "sha256": "f633373bce43c4a4369543f549f4dc4a7c859b6a112f5263976a900ca7b8ec45"
+  },
   "tests/test_vetmanager_connection_service.py": {
     "count": 1,
     "sha256": "63054bc5eb0430e2973f99f8cddfb2e579c3d43510b8862a57e28109fc0bd9a6"

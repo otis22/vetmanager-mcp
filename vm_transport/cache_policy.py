@@ -44,3 +44,11 @@ def ttl_for_entity(entity_name: str) -> float:
     if entity_name in SHORT_TTL_ENTITIES:
         return CACHE_TTL_SHORT_SECONDS
     return CACHE_TTL_SECONDS
+
+
+def get_cache_entities(path: str) -> tuple[str, ...]:
+    """Return the entities whose writes can change one GET response."""
+    entity = entity_from_path(path)
+    if path.split("?", 1)[0].strip("/").lower() == "rest/api/good/productsdataforinvoice":
+        return entity, "goodtag"
+    return (entity,)

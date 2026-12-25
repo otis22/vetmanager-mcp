@@ -262,6 +262,18 @@ class VetmanagerCacheBarrier(Base):
     active_writes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
 
+class GoodCombinationAttempt(Base):
+    """One dispatched or potentially dispatched creation for a combination name."""
+
+    __tablename__ = "good_combination_attempts"
+
+    name_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    attempt_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    context_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    owner_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    tag_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
 class VetmanagerConnection(Base):
     """Stored Vetmanager auth configuration for one service account."""
 

@@ -69,6 +69,7 @@ from vm_transport.cache_policy import (
     CACHE_TTL_SHORT_SECONDS,
     SHORT_TTL_ENTITIES as _SHORT_TTL_ENTITIES,
     entity_from_path as _entity_from_path_fn,
+    get_cache_entities,
     ttl_for_entity,
 )
 from vm_transport.pool import (
@@ -198,6 +199,7 @@ class VetmanagerClient:
         self._credentials_lock = asyncio.Lock()
         self.last_outbound_correlation_id: str | None = None
         self.last_response_status_code: int | None = None
+        self.captured_post_response: Any = None
         self.generated_outbound_correlation = False
         self.prepared_correlation_id: str | None = None
         self._write_dispatch_started = False
@@ -419,6 +421,17 @@ class VetmanagerClient:
                 "error_class": type(exc).__name__,
             })
 
+    async def _cache_generation(self, entities: tuple[str, ...]) -> int | tuple[int, ...] | None:
+        versions = []
+        for entity in entities:
+            version = await cache_write_barrier.read_generation(
+                cache_write_barrier.tag_hash(domain=self._domain or "", entity=entity)
+            )
+            if version is None:
+                return None
+            versions.append(version)
+        return versions[0] if len(versions) == 1 else tuple(versions)
+
     async def _request_core(
         self, method: str, path: str, *, _read_deadline: float | None = None,
         _read_budget: asyncio.Timeout | None = None,
@@ -443,6 +456,7 @@ class VetmanagerClient:
         retry_enabled = bool(kwargs.pop("retry", True))
         fresh = bool(kwargs.pop("fresh", False))
         cache_enabled = bool(kwargs.pop("cache", True))
+        capture_post_response = bool(kwargs.pop("capture_post_response", False))
         params = kwargs.get("params")
         cache_key = ""
         entity_tag = self._entity_tag(path)
@@ -451,13 +465,13 @@ class VetmanagerClient:
         shared_cache = os.environ.get("MCP_WORKER_SLOTS") == "3"
         cache_generation = None
         if should_cache_get:
+            cache_entities = get_cache_entities(path)
+            invalidation_version = REQUEST_CACHE.invalidation_version if "goodtag" in cache_entities else None
             full_url = self._canonical_url(url, params if isinstance(params, dict) else None)
             cache_key = self._cache_key(method, full_url)
             if shared_cache:
                 try:
-                    cache_generation = await cache_write_barrier.read_generation(
-                        cache_write_barrier.tag_hash(
-                            domain=self._domain or "", entity=self._entity_from_path(path)))
+                    cache_generation = await self._cache_generation(cache_entities)
                 except Exception as exc:
                     RUNTIME_LOGGER.warning("Cache version unavailable", extra={
                         "event_name": "cache_version_unavailable",
@@ -592,9 +606,11 @@ class VetmanagerClient:
                         _breaker_resolved = True
 
                     self._raise_for_status(response, path=path)
+                    if capture_post_response:
+                        self.captured_post_response = response.json()
                     await _breaker_record_success(domain_key)
                     _breaker_resolved = True
-                    payload = response.json()
+                    payload = self.captured_post_response if capture_post_response else response.json()
                     if should_cache_get:
                         entity_name = self._entity_from_path(path)
                         ttl = (
@@ -605,9 +621,7 @@ class VetmanagerClient:
                         can_store = True
                         if shared_cache:
                             try:
-                                final_generation = await cache_write_barrier.read_generation(
-                                    cache_write_barrier.tag_hash(
-                                        domain=self._domain or "", entity=self._entity_from_path(path)))
+                                final_generation = await self._cache_generation(cache_entities)
                                 can_store = (cache_generation is not None
                                              and final_generation == cache_generation)
                             except Exception as exc:
@@ -619,12 +633,17 @@ class VetmanagerClient:
                         if can_store:
                             await REQUEST_CACHE.set(
                                 key=cache_key, value=payload, ttl_seconds=ttl,
-                                tags=(entity_tag,), generation=cache_generation)
+                                tags=tuple(f"{self._domain}:{entity}" for entity in cache_entities),
+                                generation=cache_generation, invalidation_version=invalidation_version)
                     elif upper_method in {"POST", "PUT", "DELETE"}:
                         await REQUEST_CACHE.invalidate_tag(entity_tag)
                     return payload
                 except httpx.TimeoutException as exc:
                     elapsed = time.monotonic() - started
+                    if isinstance(exc, httpx.PoolTimeout) and attempt == 0 and upper_method in {
+                        "POST", "PUT", "DELETE", "PATCH",
+                    }:
+                        self._write_dispatch_started = False
                     if attempt < max_retries:
                         RUNTIME_LOGGER.debug(
                             "VM upstream timeout on retry attempt",
@@ -830,8 +849,33 @@ class VetmanagerClient:
             "GET", path, params=params, retry=retry, fresh=fresh, cache=cache
         )
 
-    async def post(self, path: str, json: Any = None, *, retry: bool = True) -> Any:
-        return await self._request("POST", path, json=json, retry=retry)
+    @property
+    def write_dispatch_started(self) -> bool:
+        """Whether the current one-shot write reached transport dispatch."""
+        return self._write_dispatch_started
+
+    async def invalidate_cached_reads(self, path: str) -> bool:
+        """Expire reads after an independently verified change in this domain."""
+        await self._ensure_runtime_credentials()
+        self._require_scope("GET", path)
+        await REQUEST_CACHE.invalidate_tag(self._entity_tag(path))
+        if os.environ.get("MCP_WORKER_SLOTS") == "3":
+            try:
+                await cache_write_barrier.invalidate(cache_write_barrier.tag_hash(
+                    domain=self._domain or "", entity=self._entity_from_path(path),
+                ))
+            except Exception as exc:
+                RUNTIME_LOGGER.warning("Shared cache invalidation unavailable", extra={
+                    "event_name": "cache_invalidation_unavailable", "error_class": type(exc).__name__,
+                })
+                return False
+        return True
+
+    async def post(self, path: str, json: Any = None, *, retry: bool = True, capture_response: bool = False) -> Any:
+        self._write_dispatch_started = False
+        self.captured_post_response = None
+        options = {"capture_post_response": True} if capture_response else {}
+        return await self._request("POST", path, json=json, retry=retry, **options)
 
     async def put(self, path: str, json: Any = None) -> Any:
         return await self._request("PUT", path, json=json)
