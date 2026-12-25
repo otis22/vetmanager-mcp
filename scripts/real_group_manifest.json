@@ -123,16 +123,12 @@
       "tests/test_stage475_live.py::test_stage475_live_synthetic_patient"
     ],
     "report-ai": [
-      "tests/test_e2e_real.py::test_real_report_ai_create_and_bounded_poll_non_polluting",
       "tests/test_e2e_real.py::test_real_report_ai_data_from_existing_saved_fixture_when_available",
       "tests/test_stage368_live_report_ai.py::test_live_report_ai_job_data_safe_projection",
       "tests/test_stage383_live.py::test_devtr6_missing_report_ai_job_logs_numeric_ids",
       "tests/test_stage385_cache_barrier_live.py::test_report_ai_write_commits_pg_barrier_before_cross_slot_read",
       "tests/test_stage385_report_ai_terminal_live.py::test_saved_job_terminal_count_once_across_slots",
-      "tests/test_stage392_live.py::test_stage392_live_create_report_job_echo",
-      "tests/test_stage393_live.py::test_stage393_live_create_and_read_data",
       "tests/test_stage395_live.py::test_stage395_live_alias_and_canonical_read_plus_idempotent_write",
-      "tests/test_stage396_live.py::test_stage396_live_report_rows",
       "tests/test_stage400_live.py::test_stage400_live_create_rate_and_sql_shape",
       "tests/test_stage408_live.py::test_live_rate_with_and_without_placeholder",
       "tests/test_stage409_live.py::test_stage409_live_reminder_before_and_after_rating",

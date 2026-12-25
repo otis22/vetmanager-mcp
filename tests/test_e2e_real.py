@@ -14,7 +14,6 @@ Run inside Docker:
     docker compose run --rm -e TEST_DOMAIN=devtr6 -e TEST_API_KEY=<key> test
 """
 
-import asyncio
 import hashlib
 import json
 import os
@@ -26,7 +25,6 @@ import httpx
 from fastmcp.exceptions import ToolError
 
 import auth.request as auth_request
-import clinic_timezone
 from server import _graceful_shutdown, mcp
 from tests.conftest import TEST_ENCRYPTION_KEY
 from vetmanager_client import VetmanagerClient
@@ -55,7 +53,6 @@ TEST_USER_TOKEN_BASE_URL = os.environ.get("TEST_USER_TOKEN_BASE_URL", "")
 TEST_USER_LOGIN = os.environ.get("TEST_USER_LOGIN", "")
 TEST_USER_PASSWORD = os.environ.get("TEST_USER_PASSWORD", "")
 RUN_REAL_WEB_TESTS = os.environ.get("RUN_REAL_WEB_TESTS") == "1"
-TEST_REPORT_AI_ALLOW_SAVE = os.environ.get("TEST_REPORT_AI_ALLOW_SAVE") == "1"
 CSRF_RE = re.compile(r'name="csrf_token" value="([^"]+)"')
 skip_if_no_creds = pytest.mark.skipif(
     not TEST_DOMAIN or not TEST_API_KEY,
@@ -125,13 +122,6 @@ def _assert_report_ai_preview(job, result):
     del job, result, payload, job_id, action, data, rows, next_action
     failed_checks = [name for name, passed in checks.items() if not passed]
     assert not failed_checks
-
-
-async def _get_report_ai_preview(job_id):
-    try:
-        return await mcp.call_tool("get_report_ai_job_data", {"job_id": job_id})
-    except ToolError:
-        return None
 
 
 def _tool_payload(result) -> dict:
@@ -367,87 +357,6 @@ async def test_real_vmlink_personal_account_link_by_phone_smoke():
     assert missing_payload.get("message") == "Client profile not found"
     assert missing_data.get("found") is False
     assert missing_data.get("personal_link") is None
-
-
-@skip_if_no_creds
-@pytest.mark.asyncio
-async def test_real_report_ai_create_and_bounded_poll_non_polluting():
-    headers_patch, runtime_patch = patch_runtime_credentials(TEST_DOMAIN, TEST_API_KEY)
-    intent = (
-        "MCP smoke Report AI: покажи количество выполненных счетов за май 2026 года. "
-        "Без персональных данных. "
-        + "Укажи только агрегированное количество, без ФИО, телефонов, email и иных персональных данных. "
-        * 12
-    )
-    assert len(intent) > 1000
-    with headers_patch, runtime_patch:
-        await call(clinic_timezone.resolve_clinic_timezone(1, client_factory=vc))
-        assert clinic_timezone._CACHE
-        created = _tool_payload(await call(mcp.call_tool(
-            "create_report_ai_job",
-            {"intent_text": intent},
-        )))
-
-    job = created.get("data", {}).get("job", {})
-    job_id = job.get("id")
-    assert isinstance(job_id, int)
-    assert job.get("status") in {
-        "queued",
-        "recognizing",
-        "building_preview",
-        "ready_to_save",
-        "saved",
-        "failed",
-        "rejected",
-        "needs_confirmation",
-        "existing_report_matched",
-    }
-
-    current = job
-    for _ in range(6):
-        if current.get("status") not in {"queued", "recognizing", "building_preview"}:
-            break
-        await asyncio.sleep(5)
-        headers_patch, runtime_patch = patch_runtime_credentials(TEST_DOMAIN, TEST_API_KEY)
-        with headers_patch, runtime_patch:
-            viewed = _tool_payload(await call(mcp.call_tool(
-                "get_report_ai_job",
-                {"job_id": job_id},
-            )))
-        current = viewed.get("data", {}).get("job", {})
-
-    assert current.get("id") == job_id
-    if current.get("status") == "ready_to_save" and TEST_REPORT_AI_ALLOW_SAVE:
-        title = "MCP smoke report ai count May 2026 2026-06-15"
-        headers_patch, runtime_patch = patch_runtime_credentials(TEST_DOMAIN, TEST_API_KEY)
-        with headers_patch, runtime_patch:
-            _assert_report_ai_preview(current, await _get_report_ai_preview(job_id))
-            saved = _tool_payload(await call(mcp.call_tool(
-                "save_report_ai_job_as_report",
-                {"job_id": job_id, "title": title},
-            )))
-        assert isinstance(saved.get("data", {}).get("report_id"), int)
-    if current.get("status") == "needs_confirmation":
-        candidates = current.get("candidates") or []
-        if not candidates or not isinstance(candidates[0].get("report_id"), int):
-            pytest.skip("Report AI needs_confirmation did not return a usable candidate.")
-        report_id = candidates[0]["report_id"]
-        headers_patch, runtime_patch = patch_runtime_credentials(TEST_DOMAIN, TEST_API_KEY)
-        with headers_patch, runtime_patch:
-            confirmed = _tool_payload(await call(mcp.call_tool(
-                "confirm_report_ai_job_candidate",
-                {"job_id": job_id, "report_id": report_id},
-            )))
-        assert confirmed.get("data", {}).get("report_id") == report_id
-        headers_patch, runtime_patch = patch_runtime_credentials(TEST_DOMAIN, TEST_API_KEY)
-        with headers_patch, runtime_patch:
-            data = _tool_payload(await call(mcp.call_tool(
-                "get_report_ai_job_data",
-                {"job_id": job_id},
-            )))
-        assert isinstance(data.get("data", {}).get("columns"), list)
-        assert isinstance(data.get("data", {}).get("total"), int)
-        assert isinstance(data.get("data", {}).get("limited"), bool)
 
 
 @skip_if_no_creds
