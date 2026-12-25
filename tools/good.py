@@ -6,8 +6,11 @@ from fastmcp.exceptions import ToolError
 
 from filters import OptionalFilterList
 from filters import FILTER_FIELDS_BY_ENTITY, eq as _filter_eq, like as _filter_like
-from tools.crud_helpers import crud_list, crud_get_by_id, crud_create, crud_update
-from validators import LimitParam, validate_list_params
+from tools.crud_helpers import (
+    crud_create, crud_get_by_id, crud_list, crud_update, extract_list_page,
+    normalize_record_id, unwrap_single_record,
+)
+from validators import LimitParam, PositiveReferenceIdParam, validate_list_params
 from exceptions import VetmanagerError, ToolInputError, reportable_error
 from vetmanager_client import VetmanagerClient
 
@@ -126,6 +129,87 @@ async def _fetch_good_tags(
         normalized["is_template"] = _normalize_is_template(tag.get("is_template"))
         result[tag_id] = normalized
     return result
+
+
+async def _check_sale_readiness(creation: dict, clinic_id: int | None) -> dict:
+    data = creation.get("data")
+    good = None
+    if isinstance(data, dict) and ("totalCount" not in data or str(data["totalCount"]) == "1"):
+        good = data.get("good")
+    if isinstance(good, list) and len(good) == 1:
+        good = good[0]
+    readiness: dict[str, Any] = {"status": "check_failed", "good_id": None, "clinic_id": clinic_id}
+    try:
+        good_id = normalize_record_id(good.get("id") if isinstance(good, dict) else None, label="good")
+    except (ToolError, ValueError):
+        return {
+            **readiness,
+            "message": "Creation succeeded without a usable card ID. Find the existing card before taking further action.",
+        }
+    readiness["good_id"] = good_id
+    readiness["message"] = (
+        "Card created. Check its sale parameters with get_good_sale_params for the intended branch."
+    )
+    try:
+        clinics_path = "/rest/api/clinics"
+        branch_filters = [_filter_eq("status", "ACTIVE")]
+        if clinic_id is not None:
+            branch_filters.append(_filter_eq("id", clinic_id))
+        branch_payload = await crud_list(
+            clinics_path, limit=2, offset=0, filters=branch_filters, fresh=True,
+        )
+        branches, count = extract_list_page(branch_payload, endpoint=clinics_path, entity_key="clinics")
+        if count != 1 or len(branches) != 1 or branches[0].get("status") != "ACTIVE":
+            return readiness
+        branch_id = normalize_record_id(branches[0].get("id"), label="clinics")
+        if clinic_id is not None and branch_id != clinic_id:
+            return readiness
+        readiness["clinic_id"] = branch_id
+
+        sale_path = "/rest/api/goodSaleParam"
+        sale_payload = await crud_list(
+            sale_path, limit=1, offset=0, fresh=True, filters=[
+                _filter_eq("good_id", good_id), _filter_eq("clinic_id", branch_id),
+                _filter_eq("status", "active"),
+            ],
+        )
+        options, total = extract_list_page(sale_payload, endpoint=sale_path, entity_key="goodSaleParam")
+        if total is None or len(options) != min(total, 1):
+            return readiness
+        if not options:
+            return {
+                **readiness, "status": "missing",
+                "message": "An active sale parameter in this branch is required to add this card to an invoice.",
+            }
+        option = options[0]
+        if (normalize_record_id(option.get("good_id"), label="goodSaleParam.good_id") != good_id
+                or normalize_record_id(option.get("clinic_id"), label="goodSaleParam.clinic_id") != branch_id
+                or option.get("status") != "active"):
+            return readiness
+        sale_param_id = normalize_record_id(option.get("id"), label="goodSaleParam")
+        flag_fields = ("is_active", "is_for_sale")
+        flags = tuple(str(good.get(field)) for field in flag_fields)
+        if any(flag not in ("0", "1") for flag in flags):
+            card_payload = await crud_get_by_id("/rest/api/good", good_id, fresh=True)
+            if not isinstance(card_payload, dict) or card_payload.get("success") is not True:
+                return readiness
+            good = unwrap_single_record(card_payload, "good")
+            if good is None or normalize_record_id(good.get("id"), label="good") != good_id:
+                return readiness
+            flags = tuple(str(good.get(field)) for field in flag_fields)
+            if any(flag not in ("0", "1") for flag in flags):
+                return readiness
+        if "0" in flags:
+            return {
+                **readiness, "status": "missing",
+                "message": "The card must be active and enabled for sale before it can be added to an invoice.",
+            }
+        return {
+            **readiness, "status": "ready", "sale_param_id": sale_param_id,
+            "message": "An active sale option was verified in this branch.",
+        }
+    except (VetmanagerError, ToolError, ValueError):
+        return readiness
 
 
 def register(mcp: FastMCP) -> None:
@@ -406,8 +490,12 @@ def register(mcp: FastMCP) -> None:
         is_for_sale: int = 1,
         prime_cost: float = 0.0,
         description: str = "",
+        clinic_id: PositiveReferenceIdParam | None = None,
     ) -> dict:
         """Create a new good (product or service) in the clinic catalog.
+
+        Returns the creation result with sale_readiness for the existing card.
+        For check_failed, use its ID to check sale options for the intended branch.
 
         Args:
             title: Name of the good or service (required).
@@ -418,6 +506,8 @@ def register(mcp: FastMCP) -> None:
             is_for_sale: Available for sale: 1 = yes (default), 0 = no.
             prime_cost: Cost price (0 = not set).
             description: Product description (optional).
+            clinic_id: Branch for checking sale readiness after creation. If
+                omitted, readiness is checked only when one branch is confirmed.
         """
         payload: dict = {"title": title, "is_active": is_active, "is_for_sale": is_for_sale}
         if group_id:
@@ -430,7 +520,10 @@ def register(mcp: FastMCP) -> None:
             payload["prime_cost"] = prime_cost
         if description:
             payload["description"] = description
-        return await crud_create("/rest/api/good", payload)
+        creation = await crud_create("/rest/api/good", payload)
+        if not isinstance(creation, dict) or creation.get("success") is not True:
+            return creation
+        return {**creation, "sale_readiness": await _check_sale_readiness(creation, clinic_id)}
 
     @mcp.tool
     async def update_good(

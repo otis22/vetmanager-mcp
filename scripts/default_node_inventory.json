@@ -1611,6 +1611,10 @@
     "count": 9,
     "sha256": "bf7afbdf8bc40dc0817f3a054c5dcde617e790a816936898fc996c663a65ec1a"
   },
+  "tests/test_stage559_good_sale_readiness.py": {
+    "count": 21,
+    "sha256": "6a1ce56ce504fde46e1f89824095b591c197e76cf8fdeaa0b4829dc54e49f615"
+  },
   "tests/test_stage87_post_migration.py": {
     "count": 8,
     "sha256": "a57d9b48d50ed35aa08ce1052d8bc74eed75f38064f72945d09ccdb804e83967"
