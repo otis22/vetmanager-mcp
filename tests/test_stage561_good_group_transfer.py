@@ -99,6 +99,24 @@ async def test_unconfirmed_type_is_denied_before_put(routes, kind):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("missing", [11, 12], ids=["source", "target"])
+@pytest.mark.parametrize("kind", [0, 1], ids=["products", "services"])
+async def test_omitted_group_type_is_denied_before_put(routes, missing, kind):
+    routes.get(GOOD).mock(return_value=_record("good", id=51, group_id=11))
+    for group_id in (11, 12):
+        fields = {"id": group_id, "title": f"Группа {group_id}"}
+        if group_id != missing:
+            fields["is_service"] = kind
+        routes.get(f"{GROUP}/{group_id}").mock(return_value=_record("goodGroup", **fields))
+    put = routes.put(GOOD).mock(return_value=_record("good", id=51, group_id=12))
+
+    with pytest.raises(ToolError, match="подтвердить тип"):
+        await _update(group_id=12)
+
+    assert not put.called
+
+
+@pytest.mark.asyncio
 async def test_transfer_ignores_cached_card_group(routes):
     card = routes.get(GOOD).mock(side_effect=[
         _record("good", id=51, group_id=12),

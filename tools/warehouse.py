@@ -7,12 +7,15 @@ import hashlib
 import hmac
 import json
 import time
+from typing import Annotated
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from pydantic import Field
 from exceptions import ToolInputError, VetmanagerError, reportable_error
 from filters import JsonList, OptionalFilterList
 from filters import FILTER_FIELDS_BY_ENTITY, eq as _filter_eq, in_ as _filter_in
+from tools.good import read_catalog_good_group
 from tools.store_stock import read_stock_by_store
 from tools.crud_helpers import (
     crud_list, crud_get_by_id, crud_create, crud_update,
@@ -20,7 +23,7 @@ from tools.crud_helpers import (
 )
 from tool_access_registry import get_presets_allowing_tool, get_presets_granting_scope
 from token_scopes import SCOPE_FINANCE_READ
-from validators import LimitParam
+from validators import LimitParam, PositiveReferenceIdParam
 from vetmanager_client import VetmanagerClient
 from runtime_auth import get_current_runtime_credentials
 
@@ -38,6 +41,77 @@ _STATUS_SNAPSHOT_FIELDS = (
 _STOCK_BATCH_LIMIT = 20
 _STOCK_BATCH_TIMEOUT_SECONDS = 60
 _STOCK_PATH = "/rest/api/stores/RestOfGoodInWarehouse/"
+_GOOD_GROUP_SETTINGS = ("markup", "is_show_in_vaccines", "price_id")
+GoodGroupTitle = Annotated[str, Field(min_length=1, max_length=255)]
+GoodGroupType = Annotated[int, Field(strict=True, ge=0, le=1)]
+
+
+def _created_group_id(receipt: object) -> int | None:
+    if not isinstance(receipt, dict) or receipt.get("success") is not True:
+        return None
+    data = receipt.get("data")
+    if not isinstance(data, dict) or str(data.get("totalCount", 1)) != "1":
+        return None
+    group = data.get("goodGroup")
+    if isinstance(group, list) and len(group) == 1:
+        group = group[0]
+    if not isinstance(group, dict):
+        return None
+    try:
+        return normalize_record_id(group.get("id"), label="created GoodGroup")
+    except (ToolError, ValueError):
+        return None
+
+
+def _group_write_uncertain(client: VetmanagerClient) -> bool:
+    status = client.last_response_status_code
+    return client.write_dispatch_started and (status is None or status == 408 or not 400 <= status < 500)
+
+
+def _confirmed_group_settings(group: dict) -> dict | None:
+    if any(name not in group for name in _GOOD_GROUP_SETTINGS):
+        return None
+    vaccines = group["is_show_in_vaccines"]
+    price_id = group["price_id"]
+    markup = group["markup"]
+    if type(vaccines) is not int or vaccines not in (0, 1):
+        return None
+    if price_id is not None and type(price_id) is not int:
+        return None
+    if markup is not None:
+        if not isinstance(markup, str):
+            return None
+        try:
+            if not Decimal(markup).is_finite():
+                return None
+        except InvalidOperation:
+            return None
+    return {name: group[name] for name in _GOOD_GROUP_SETTINGS}
+
+
+async def _verify_group_write(
+    group_id: int,
+    title: str,
+    is_service: int,
+    *,
+    acknowledged: bool,
+    original_settings: dict | None = None,
+) -> dict:
+    unconfirmed = {
+        "status": "check_failed" if acknowledged else "outcome_unknown",
+        "id": group_id,
+        "message": "Состояние записи ещё требует сверки. Проверьте группу по указанному ID перед повтором.",
+    }
+    try:
+        group = await read_catalog_good_group(group_id)
+    except (VetmanagerError, ToolError, ValueError):
+        return unconfirmed
+    fields = {"id": group_id, "title": group["title"], "is_service": group["is_service"]}
+    if group["title"] != title or group["is_service"] != is_service:
+        return {**unconfirmed, **fields}
+    if original_settings is not None and _confirmed_group_settings(group) != original_settings:
+        return {**unconfirmed, **fields, "message": "Не удалось подтвердить сохранность настроек группы."}
+    return {"status": "confirmed", **fields}
 
 
 async def _get_stock_balance(good_id: int, clinic_id: int) -> dict:
@@ -166,6 +240,68 @@ def register(mcp: FastMCP) -> None:
             group_id: Unique numeric ID of the group.
         """
         return await crud_get_by_id("/rest/api/GoodGroup", group_id)
+
+    @mcp.tool
+    async def create_good_group(title: GoodGroupTitle, is_service: GoodGroupType) -> dict:
+        """Create a catalog group of products (0) or services (1).
+
+        For confirmed, use the returned ID with update_good for each selected
+        position. Titles can be shared by multiple groups. When the result is
+        unconfirmed, establish the exact ID before moving positions or repeating creation.
+
+        Args:
+            title: Name of the group, up to 255 characters.
+            is_service: Explicit group type. 0 for products, 1 for services.
+        """
+        if not title.strip():
+            raise ToolInputError("Укажите название группы прайса.")
+        client = VetmanagerClient()
+        try:
+            receipt = await client.post(
+                "/rest/api/GoodGroup", json={"title": title, "is_service": is_service},
+                retry=False, capture_response=True,
+            )
+        except (VetmanagerError, ValueError):
+            if not _group_write_uncertain(client):
+                raise
+            receipt = client.captured_post_response
+        if isinstance(receipt, dict) and receipt.get("success") is False:
+            return receipt
+        group_id = _created_group_id(receipt)
+        if group_id is None:
+            return {
+                "status": "outcome_unknown",
+                "message": "ID создания не подтверждён. Установите точный ID перед переносом или повтором.",
+            }
+        return await _verify_group_write(group_id, title, is_service, acknowledged=True)
+
+    @mcp.tool
+    async def rename_good_group(group_id: PositiveReferenceIdParam, title: GoodGroupTitle) -> dict:
+        """Rename a catalog group by ID and confirm its saved title and type.
+
+        Args:
+            group_id: Exact ID of the catalog group, even when titles coincide.
+            title: New name, up to 255 characters.
+        """
+        if not title.strip():
+            raise ToolInputError("Укажите название группы прайса.")
+        original = await read_catalog_good_group(group_id)
+        settings = _confirmed_group_settings(original)
+        if settings is None:
+            raise ToolInputError(f"Не удалось подтвердить настройки группы прайса №{group_id}.")
+        client = VetmanagerClient()
+        try:
+            receipt = await client.put(f"/rest/api/GoodGroup/{group_id}", json={"title": title})
+        except (VetmanagerError, ValueError):
+            if not _group_write_uncertain(client):
+                raise
+            receipt = None
+        if isinstance(receipt, dict) and receipt.get("success") is False:
+            return receipt
+        acknowledged = isinstance(receipt, dict) and receipt.get("success") is True
+        return await _verify_group_write(
+            group_id, title, original["is_service"], acknowledged=acknowledged, original_settings=settings,
+        )
 
     @mcp.tool
     async def get_good_sale_params(

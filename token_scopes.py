@@ -309,6 +309,13 @@ def required_scope_for_request(method: str, path: str) -> str | None:
     entity = parts[2]
     if entity == "goodtag" and normalized_method in {"POST", "PUT"}:
         return SCOPE_INVENTORY_WRITE if normalized_method == "POST" and len(parts) == 3 else REQUEST_NOT_MAPPED
+    if entity == "goodgroup" and normalized_method in {"POST", "PUT"}:
+        if normalized_method == "POST" and len(parts) == 3:
+            return SCOPE_INVENTORY_WRITE
+        if (normalized_method == "PUT" and len(parts) == 4 and parts[3].isascii()
+                and parts[3].isdecimal() and parts[3].lstrip("0")):
+            return SCOPE_INVENTORY_WRITE
+        return REQUEST_NOT_MAPPED
     if entity == "task":
         return SCOPE_TASKS_WRITE if normalized_method == "POST" and len(parts) == 3 else REQUEST_NOT_MAPPED
     if entity == "usercalls":
