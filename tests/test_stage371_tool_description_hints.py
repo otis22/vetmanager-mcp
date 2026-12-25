@@ -82,7 +82,25 @@ async def test_raw_clause_guidance_in_all_tools_list_schemas():
 
 @pytest.mark.asyncio
 async def test_combination_warning_in_tools_list():
-    _assert_combination((await _exports())["create_report_ai_job"].description)
+    tools = await _exports()
+    _assert_combination(tools["create_report_ai_job"].description)
+
+    search = tools["search_invoice_goods"].description
+    assert "single grouped invoice item" in search
+    assert "separate items" in search
+    assert "include_template_combinations=true" in search
+
+    lookup = tools["get_good_combination"].description
+    for meaning in (
+        "is_template=false means an ordinary grouped bundle",
+        "is_template=true means a template for inserting separate items",
+        "is_template=null means the type is unconfirmed",
+    ):
+        assert meaning in lookup
+
+    price = tools["calculate_good_combination_price"].description
+    assert "combination-specific component prices" in price
+    assert "templates insert separate items" in price
 
 
 @pytest.mark.asyncio
