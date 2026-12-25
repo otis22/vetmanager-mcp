@@ -58,11 +58,12 @@ def ci_fast_shards(nodes: list[str]) -> list[list[str]]:
                          ("tests/test_stage111_blocker_cleanup.py", 2),
                          ("tests/test_stage159_feedback_product_metrics.py", 4),
                          ("tests/test_stage389_inactive_pets_cursor.py", 7),
-                         ("tests/test_stage490_invoice_diagnostics.py", 7),
+                         ("tests/test_stage490_invoice_diagnostics.py", 5),
                          ("tests/test_stage221_pet_profile_clinical_depth.py", 7),
                          ("tests/test_stage114b_simplicity_followup.py", 1),
                          ("tests/test_stage362_fresh_expected_value.py", 6),
-                         ("tests/test_stage156_activation_telemetry.py", 7),
+                         ("tests/test_stage430_json_arguments.py", 5),
+                         ("tests/test_stage156_activation_telemetry.py", 5),
                          ("tests/test_stage345_visual_matrix.py", 1),
                          ("tests/test_stage244_245_247_248_250_regressions.py", 0)):
         own = [node for shard in shards[:8] for node in shard if node.split("::", 1)[0] == file]

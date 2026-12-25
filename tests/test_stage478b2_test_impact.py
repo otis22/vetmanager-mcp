@@ -152,9 +152,10 @@ def test_measured_expensive_fast_files_get_clean_processes():
                "tests/test_stage156_activation_telemetry.py::test_one"]
     visual = "tests/test_stage345_visual_matrix.py::test_one"
     regressions = "tests/test_stage244_245_247_248_250_regressions.py::test_one"
+    json_arguments = "tests/test_stage430_json_arguments.py::test_one"
     clinical_profile = ["tests/test_stage221_pet_profile_clinical_depth.py::test_one",
                         "tests/test_stage221_pet_profile_clinical_depth.py::test_two"]
-    nodes = regular + env + hint + scanner + tls + heavy + balance + clinical_profile + [visual, regressions]
+    nodes = regular + env + hint + scanner + tls + heavy + balance + clinical_profile + [visual, regressions, json_arguments]
     shards = split.ci_fast_shards(nodes)
     assert len(shards) == 12
     assert sorted(node for shard in shards for node in shard) == sorted(nodes)
@@ -165,11 +166,10 @@ def test_measured_expensive_fast_files_get_clean_processes():
     assert set(heavy) <= set(shards[2])
     assert balance[0] in shards[4]
     assert balance[1] in shards[7]
-    assert balance[2] in shards[7]
+    assert shards[5][-3:] == [balance[2], json_arguments, balance[5]]
     assert set(clinical_profile) <= set(shards[7])
     assert balance[3] in shards[1]
     assert balance[4] in shards[6]
-    assert balance[5] in shards[7]
     assert visual in shards[1]
     assert regressions in shards[0]
     with pytest.raises(ValueError, match="missing fast shard file"):
