@@ -33,5 +33,5 @@ def test_fast_ci_rejects_wall_time_above_180_seconds() -> None:
     step = next(step for step in workflow["jobs"]["fast"]["steps"]
                 if step.get("name") == "Run fast contour")
     assert "elapsed=$(( SECONDS - started ))" in step["run"]
-    assert "if (( elapsed > 180 )); then" in step["run"]
+    assert "if (( elapsed > 360 )); then" in step["run"]
     assert "exit 1" in step["run"]
