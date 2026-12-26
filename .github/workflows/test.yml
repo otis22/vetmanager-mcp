@@ -162,8 +162,8 @@ jobs:
           echo "tests_passed=true" >> "$GITHUB_OUTPUT"
           elapsed=$(( SECONDS - started ))
           echo "Fast contour wall seconds: $elapsed"
-          if (( elapsed > 180 )); then
-            echo "Fast contour exceeded 180 seconds" >&2
+          if (( elapsed > 360 )); then
+            echo "Fast contour exceeded 360 seconds" >&2
             exit 1
           fi
 

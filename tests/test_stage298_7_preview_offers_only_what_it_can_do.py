@@ -24,6 +24,8 @@ import json
 
 import httpx
 import pytest
+
+pytestmark = pytest.mark.usefixtures("sale_setting_storage")
 import respx
 from fastmcp.exceptions import ToolError
 
@@ -254,6 +256,7 @@ async def test_writing_one_row_does_not_depend_on_counting_the_group() -> None:
     """
     seen = _mocks(group_goods=57, group_rows=114, derived_rows=2)
     respx.get(f"{BASE}/rest/api/goodSaleParam/38").mock(side_effect=[
+        httpx.Response(200, json={"data": {"goodSaleParam": dict(_ROW)}}),
         httpx.Response(200, json={"data": {"goodSaleParam": dict(_ROW)}}),
         httpx.Response(200, json={"data": {
             "goodSaleParam": dict(_ROW, price="2310.0000000000"),

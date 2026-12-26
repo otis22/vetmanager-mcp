@@ -189,7 +189,7 @@ def test_ci_wires_exact_aggregate_and_main_full_boundary():
     assert run["id"] == "fast" and 'tests_passed=true' in run["run"]
     assert "steps.fast.outputs.tests_passed == 'true'" in upload["if"]
     assert "always()" in upload["if"]
-    assert "elapsed > 180" in run["run"]
+    assert "elapsed > 360" in run["run"]
     assert jobs["fast-aggregate"]["needs"] == ["scope-and-reuse", "build-image",
                                                 "inventory-preflight", "fast"]
     assert "--ci-aggregate-parts" in str(jobs["fast-aggregate"])

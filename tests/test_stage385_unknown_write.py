@@ -8,6 +8,8 @@ import respx
 
 from tests.test_stage356_sale_param_status import call, mocks
 
+pytestmark = pytest.mark.usefixtures("sale_setting_storage")
+
 
 @pytest.mark.asyncio
 @respx.mock

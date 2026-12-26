@@ -7,6 +7,8 @@ from unittest.mock import patch
 
 import httpx
 import pytest
+
+pytestmark = pytest.mark.usefixtures("sale_setting_storage")
 import respx
 
 from server import mcp
@@ -44,10 +46,10 @@ def _base_mocks(rows=None):
     respx.get(f"https://billing-api.vetmanager.cloud/host/{DOMAIN}").mock(
         return_value=httpx.Response(200, json={"data": {"url": BASE}})
     )
-    initial = dict(selected[0])
-    respx.get(f"{BASE}/rest/api/goodSaleParam/{initial['id']}").mock(
-        return_value=httpx.Response(200, json={"data": {"goodSaleParam": initial}})
-    )
+    for row in selected:
+        respx.get(f"{BASE}/rest/api/goodSaleParam/{row['id']}").mock(
+            return_value=httpx.Response(200, json={"data": {"goodSaleParam": dict(row)}})
+        )
     respx.get(f"{BASE}/rest/api/good/34").mock(
         return_value=httpx.Response(200, json={"data": {"good": {
             "id": 34, "title": "Stage 322", "group_id": 72,
@@ -71,7 +73,7 @@ async def test_second_put_failure_reports_updated_failed_and_untouched() -> None
     rows = _base_mocks()
     respx.put(f"{BASE}/rest/api/goodSaleParam/38").mock(return_value=_verification(rows[0], "110.00"))
     respx.get(f"{BASE}/rest/api/goodSaleParam/38").mock(
-        side_effect=[_verification(rows[0], rows[0]["price"]), _verification(rows[0], "110.0000000000")]
+        side_effect=[_verification(rows[0], rows[0]["price"]), _verification(rows[0], rows[0]["price"]), _verification(rows[0], "110.0000000000")]
     )
     respx.put(f"{BASE}/rest/api/goodSaleParam/39").mock(
         return_value=httpx.Response(404, json={"success": False, "message": "Record not found"})
@@ -161,7 +163,7 @@ async def test_verification_mismatch_is_not_reported_as_updated() -> None:
     rows = _base_mocks()
     respx.put(f"{BASE}/rest/api/goodSaleParam/38").mock(return_value=_verification(rows[0], "110.00"))
     respx.get(f"{BASE}/rest/api/goodSaleParam/38").mock(
-        side_effect=[_verification(rows[0], rows[0]["price"]), _verification(rows[0], "109.99")]
+        side_effect=[_verification(rows[0], rows[0]["price"]), _verification(rows[0], rows[0]["price"]), _verification(rows[0], "109.99")]
     )
 
     answer = await _call(sale_param_id=38, change_percent=10, scope="good", confirm=True)
@@ -184,7 +186,7 @@ async def test_percentage_target_is_rounded_before_put_and_verification() -> Non
         return_value=_verification(row, "1320.9800000000")
     )
     respx.get(f"{BASE}/rest/api/goodSaleParam/38").mock(
-        side_effect=[_verification(row, row["price"]), _verification(row, "1320.9800000000")]
+        side_effect=[_verification(row, row["price"]), _verification(row, row["price"]), _verification(row, "1320.9800000000")]
     )
 
     answer = await _call(sale_param_id=38, change_percent=7, scope="row", confirm=True)
@@ -246,7 +248,7 @@ async def test_expected_price_equal_with_different_scale_allows_noop_write() -> 
         return_value=_verification(rows[0], "100.0000000000")
     )
     respx.get(f"{BASE}/rest/api/goodSaleParam/38").mock(
-        side_effect=[_verification(rows[0], rows[0]["price"]), _verification(rows[0], "100.0000000000")]
+        side_effect=[_verification(rows[0], rows[0]["price"]), _verification(rows[0], rows[0]["price"]), _verification(rows[0], "100.0000000000")]
     )
 
     answer = await _call(
@@ -274,12 +276,12 @@ async def test_recovery_replay_keeps_the_clinic_filter():
     respx.get(f"{BASE}/rest/api/goodSaleParam").mock(side_effect=_rows)
     respx.put(f"{BASE}/rest/api/goodSaleParam/38").respond(200, json={"success": True})
     respx.get(f"{BASE}/rest/api/goodSaleParam/38").mock(side_effect=[
-        _verification(rows[0], rows[0]["price"]), _verification(rows[0], "110.00"),
+        _verification(rows[0], rows[0]["price"]), _verification(rows[0], rows[0]["price"]), _verification(rows[0], "110.00"),
     ])
     respx.put(f"{BASE}/rest/api/goodSaleParam/39").respond(404, json={"success": False})
     put = respx.put(f"{BASE}/rest/api/goodSaleParam/41").respond(200, json={"success": True})
     respx.get(f"{BASE}/rest/api/goodSaleParam/41").mock(side_effect=[
-        _verification(rows[2], rows[2]["price"]), _verification(rows[2], "330.00"),
+        _verification(rows[2], rows[2]["price"]), _verification(rows[2], rows[2]["price"]), _verification(rows[2], "330.00"),
     ])
 
     answer = await _call(sale_param_id=38, change_percent=10, scope="good", clinic_id=1, confirm=True)
