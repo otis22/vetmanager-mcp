@@ -28925,3 +28925,16 @@ ID со значениями `false → true → false`, вызов с прав�
 результата нет. `need_deploy=true`. Guard RU проверен на изолированной PostgreSQL.
 Для ручного отката EU критерий передан в `rollback-check.md`. Визуальный
 гейт неприменим, изменений пользовательского интерфейса нет.
+
+**Committed diff.** Точный коммит `a778d781dfa1b3c6fca85a0cdbbea09b7a7523da`, дерево `0d17458a1792e2dc1d3b1b5456a104dfd43921be`.
+Spark 1/3 (`gpt-6.2-sol`, 22:17:47–22:18:34 UTC), Astra 1/3 (`gpt-6.3-astra`, 22:18:53–22:19:45 UTC). Вердикты валидны, findings=[] в обоих,
+валидаторы завершились с кодом 0. Принятых или отклонённых замечаний нет.
+Evidence `spark-committed-attempt-1-of-3.*` и
+`astra-committed-attempt-1-of-3.*`.
+
+**Приёмка первого PR CI.** Кодовый коммит `a778d781dfa1b3c6fca85a0cdbbea09b7a7523da`.
+Зелёные обязательные проверки и полный Tests подтвердили дерево
+`0d17458a1792e2dc1d3b1b5456a104dfd43921be`.
+Сверены артефакт `validated-tree` и родители временного merge-коммита GitHub для CI.
+Этап 565 и подзадачи 565.1–565.4 закрыты этим статусным коммитом.
+[PR](https://github.com/otis22/vetmanager-mcp/pull/159) · [первый подтверждённый PR CI](https://github.com/otis22/vetmanager-mcp/actions/runs/52017462142)
