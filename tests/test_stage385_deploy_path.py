@@ -4,6 +4,7 @@ from pathlib import Path
 import json
 import io
 import secrets
+import subprocess
 import tarfile
 import urllib.error
 
@@ -129,7 +130,8 @@ def test_local_nginx_smoke_rejects_missing_mcp_and_redirect(monkeypatch):
 def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=False,
                       fail_nginx=False, repeat=False, partial_new=False, fail_preflight=False,
                       fail_probe=False, site_base_url="https://example.org",
-                      site_env_style="equals", previous_privacy=False, site_privacy=None):
+                      site_env_style="equals", previous_privacy=False, site_privacy=None,
+                      card_rollback_state="clear"):
     monkeypatch.delenv("SITE_BASE_URL", raising=False)
     live = tmp_path / "live"
     release = live / "releases" / ("a" * 40)
@@ -193,6 +195,12 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
                            and volume.get("source") == "./.env"
                            for volume in manifest["services"][service]["volumes"])
             assert (path.parent / ".env").resolve() == live / ".env"
+        if args[:7] == ("run", "-T", "--rm", "--no-deps", "mcp", "python", "-c"):
+            events.append(("card_rollback_state",))
+            assert path == release / "docker-compose.yml" and image == new_image
+            if card_rollback_state == "read-failed":
+                raise subprocess.CalledProcessError(1, args[:7])
+            return card_rollback_state
         if args == ("config", "--format", "json"):
             token = secrets.token_hex(24)
             return json.dumps({"services": {"mcp": {"environment": {
@@ -346,6 +354,46 @@ def test_failed_cutover_rolls_back_pinned_image(monkeypatch, tmp_path):
     assert site.read_text() == PROD_SITE
 
 
+@pytest.mark.parametrize("card_state, can_restore", [
+    ("clear", True),
+    ("pending", False),
+    ("read-failed", False),
+    ("unrecognized", False),
+])
+def test_ru_rollback_requires_clear_card_attempts_after_drain(
+    monkeypatch, tmp_path, card_state, can_restore,
+):
+    events, site, old_image = _simulate_cutover(
+        monkeypatch, tmp_path, repeat=True, fail_smoke=True, card_rollback_state=card_state,
+    )
+    latest_maintenance = max(i for i, event in enumerate(events) if event == ("nginx", "maintenance")
+                             and i < events.index(("stop_slots", tuple(stage385_deploy.SLOTS), True)))
+    drained = events.index(("stop_slots", tuple(stage385_deploy.SLOTS), True))
+    checked = events.index(("card_rollback_state",))
+    assert latest_maintenance < drained < checked
+    restores = [i for i, event in enumerate(events)
+                if event[:3] == ("compose", "rollback.yml", old_image) and "up" in event[3]]
+    if can_restore:
+        assert len(restores) == 1 and checked < restores[0]
+        assert events[-1] == ("nginx", "active")
+    else:
+        assert not restores
+        assert events[-1] == ("nginx", "maintenance")
+        assert "return 503" in site.read_text()
+
+
+def test_ru_rollback_requires_complete_drain_after_admission(monkeypatch, tmp_path):
+    events, site, old_image = _simulate_cutover(
+        monkeypatch, tmp_path, repeat=True, fail_smoke=True, partial_new=True,
+    )
+    assert ("card_rollback_state",) not in events
+    assert not any(event[:3] == ("compose", "rollback.yml", old_image) and "up" in event[3]
+                   for event in events)
+    assert ("stop_slots", ("mcp",), True) in events
+    assert events[-1] == ("nginx", "maintenance")
+    assert "return 503" in site.read_text()
+
+
 def test_failed_smoke_automatically_restores_manifest_and_nginx(monkeypatch, tmp_path):
     events, site, old_image = _simulate_cutover(monkeypatch, tmp_path, fail_smoke=True)
     assert ("smoke_token", True) in events
@@ -429,6 +477,7 @@ def test_failed_stateless_preflight_keeps_maintenance_until_rollback(monkeypatch
                     if event[0] == "compose" and event[1] == "rollback.yml"
                     and "up" in event[3])
     assert events.index(("protocol", 8001)) < rollback < events.index(("nginx", "active"))
+    assert ("card_rollback_state",) not in events
     assert events.count(("stop_old",)) == 2
     assert "mcp_session_backend" in site.read_text()
 

@@ -43,6 +43,10 @@
     "count": 1,
     "sha256": "cbdb7fd787cbf490bc4810c4b212423745d52a5ac273226c74812c982bc48185"
   },
+  "tests/test_stage565_good_for_combination.py": {
+    "count": 1,
+    "sha256": "815d68dbd788d899c0e003a90f5c11d267bc38b4bf8deca6b7a349f9fae2b435"
+  },
   "tests/test_vetmanager_connection_service.py": {
     "count": 1,
     "sha256": "63054bc5eb0430e2973f99f8cddfb2e579c3d43510b8862a57e28109fc0bd9a6"

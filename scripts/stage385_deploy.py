@@ -338,6 +338,47 @@ def _stop_old(project: str, slots: tuple[str, ...], *, fence: bool = False) -> N
             raise RuntimeError(f"{service} did not prove graceful drain; reconcile writes before proceeding")
 
 
+_CARD_ROLLBACK_CHECK = """
+import asyncio
+from sqlalchemy import exists, select, text
+from storage import get_database_url, get_engine, shutdown_storage
+from storage_models import SaleSettingAttempt
+
+
+async def check():
+    if not get_database_url().startswith("postgresql+asyncpg://"):
+        raise RuntimeError("RU rollback requires the configured PostgreSQL database")
+    query = select(exists().where(
+        SaleSettingAttempt.kind.in_(("good_flag", "good_edit")),
+        SaleSettingAttempt.dispatched.is_(True),
+    ))
+    try:
+        async with get_engine().connect() as connection:
+            await connection.execute(text("SET TRANSACTION READ ONLY"))
+            pending = await connection.scalar(query)
+    finally:
+        await shutdown_storage()
+    if type(pending) is not bool:
+        raise RuntimeError("Card attempt status is unconfirmed")
+    print("pending" if pending else "clear")
+
+
+asyncio.run(check())
+"""
+
+
+def _require_card_rollback_clear(release_compose) -> None:
+    try:
+        outcome = release_compose("run", "-T", "--rm", "--no-deps", "mcp",
+                                  "python", "-c", _CARD_ROLLBACK_CHECK, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        raise RuntimeError("Could not verify outstanding card writes before rollback") from None
+    if outcome == "pending":
+        raise RuntimeError("Unresolved card writes require reconciliation before rollback")
+    if outcome != "clear":
+        raise RuntimeError("Could not verify outstanding card writes before rollback")
+
+
 def deploy(release: Path, live: Path, sha: str, *, site: Path = SITE, pepper: str) -> None:
     with operation_lock(live):
         require_operation_owner(live)
@@ -434,6 +475,7 @@ def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pe
     maintenance_entered = False
     old_stopped = False
     new_launch_attempted = False
+    new_ingress_attempted = False
     try:
         _write_site(maintenance, site)
         maintenance_entered = True
@@ -447,6 +489,7 @@ def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pe
         for port in SLOTS.values():
             _ready(port)
             _stateless_protocol_ready(port)
+        new_ingress_attempted = True
         _write_site(active, site)
         _nginx_local_smoke(hostname)
         _run("bash", "scripts/post_deploy_smoke_checks.sh", "http://127.0.0.1:8000",
@@ -471,6 +514,10 @@ def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pe
                     new_slots = _running_new_slots(project, new_image)
                     if new_slots:
                         _stop_old(project, new_slots, fence=True)
+                    if new_ingress_attempted:
+                        if new_slots != tuple(SLOTS):
+                            raise RuntimeError("New writers did not prove complete drain before rollback")
+                        _require_card_rollback_clear(release_compose)
                 _compose(rollback_file, project, old_image, "up", "-d", "--no-build",
                          "--force-recreate", *slots, timeout=300)
                 try:

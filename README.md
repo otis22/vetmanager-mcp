@@ -738,7 +738,19 @@ COMMIT;
 сначала установите точный ID группы. Совпадающие названия допустимы.
 Для переименования используйте `rename_good_group` с точным ID группы.
 
-**145 инструментов** по 17 группам:
+Чтобы настроить «Для комбинаций», прочитайте `for_combination` через
+`get_good_by_id`. Вызовите `set_good_for_combination` с ID карточки и
+`for_combination=true` для включения или `false` для снятия. Покажите
+пользователю предпросмотр. После согласия передайте те же параметры,
+`confirm=true` и полученный токен `confirmation`.
+
+`search_invoice_goods` возвращает `for_combination` у самостоятельных
+строк товара или услуги. `true` показывает включённый признак, `false` —
+выключенный, `null` — значение не удалось подтвердить. При подборе
+для отдельной продажи учитывайте признак вместе с остальными условиями
+доступности. Для перечня результатов сохраняйте подходящие строки с признаком.
+
+**146 инструментов** по 17 группам:
 
 | Группа | Инструменты | Кол-во |
 |--------|-------------|--------|
@@ -748,7 +760,7 @@ COMMIT;
 | MedicalCard | `get_medical_cards`, `get_medical_cards_by_date`, `get_medical_cards_by_client_id`, `get_medical_card_by_id`, `create_medical_card`, `update_medical_card`, `get_vaccinations`, `get_pet_discharge_history`, `get_laboratory_results` | 9 |
 | Invoice | `get_invoices`, `get_average_invoice`, `get_invoice_by_id`, `update_invoice` | 4 |
 | Finance | `get_payments`, `get_payment_by_id`, `get_client_payment_applications`, `get_revenue_summary`, `get_invoice_documents`, `get_invoice_documents_by_period`, `get_invoice_document_by_id`, `get_closing_of_invoices`, `get_closing_of_invoice_by_id`, `get_cassas`, `get_cassa_by_id`, `get_cassa_closes`, `get_cassa_close_by_id` | 13 |
-| Good | `get_goods`, `get_good_by_id`, `search_invoice_goods`, `get_good_combination`, `calculate_good_combination_price`, `create_good_combination`, `create_good`, `update_good` | 8 |
+| Good | `get_goods`, `get_good_by_id`, `search_invoice_goods`, `get_good_combination`, `calculate_good_combination_price`, `create_good_combination`, `create_good`, `update_good`, `set_good_for_combination` | 9 |
 | User | `get_users`, `get_user_by_id`, `update_user` | 3 |
 | Warehouse | `get_good_groups`, `get_good_group_by_id`, `create_good_group`, `rename_good_group`, `get_good_sale_params`, `get_good_sale_param_by_id`, `get_party_accounts`, `get_party_account_by_id`, `get_party_account_docs`, `get_party_account_doc_by_id`, `get_store_documents`, `get_store_document_by_id`, `get_suppliers`, `get_supplier_by_id`, `create_supplier`, `update_supplier`, `get_good_stock_balance`, `get_good_stock_balance_by_store`, `get_goods_stock_balances`, `update_good_sale_price`, `update_good_sale_markup`, `update_good_sale_price_range`, `set_good_sale_param_status` | 23 |
 | Clinical | `get_hospitalizations`, `get_hospitalization_by_id`, `create_hospitalization`, `update_hospitalization`, `get_hospital_blocks`, `get_hospital_block_by_id`, `get_diagnoses`, `list_diagnosis_catalog`, `get_diagnosis_catalog_by_id` | 9 |

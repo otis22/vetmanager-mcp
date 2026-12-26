@@ -1,4 +1,4 @@
-"""Persist one potentially dispatched sale-setting write for each upstream row."""
+"""Persist one potentially dispatched price-list write for each upstream row."""
 
 import asyncio
 from contextlib import asynccontextmanager
@@ -8,7 +8,7 @@ import json
 import time
 from uuid import uuid4
 
-from sqlalchemy import delete, update
+from sqlalchemy import delete, or_, update
 from sqlalchemy.exc import IntegrityError
 
 import storage
@@ -24,7 +24,8 @@ STATUS_SNAPSHOT_FIELDS = (
 )
 
 _FIELDS = {"markup": ("markup",), "range": ("min_price", "max_price"),
-           "price": ("price",), "status": ("status",)}
+           "price": ("price",), "status": ("status",),
+           "good_flag": ("for_combination",), "good_edit": ()}
 
 
 def digest(value: object) -> str:
@@ -33,11 +34,13 @@ def digest(value: object) -> str:
     return hashlib.sha256(b"sale-setting-attempt-v1:" + raw).hexdigest()
 
 
-def resource_key(sale_param_id: int) -> str:
+def resource_key(sale_param_id: int, *, kind: str | None = None) -> str:
     """Share the reservation across actors and credentials of the same upstream row."""
     credentials = get_current_runtime_credentials()
     if credentials is None:
         raise ToolInputError("No active connection for sale settings.")
+    if kind in ("good_flag", "good_edit"):
+        return digest([credentials.domain, "good", sale_param_id])
     return digest([credentials.domain, sale_param_id])
 
 
@@ -52,14 +55,14 @@ def state_digest(snapshot: dict, kind: str, targets: dict | None = None) -> str:
         snapshot = {"row": row}
     for field in _FIELDS[kind]:
         value = row[field]
-        if field != "status":
+        if field not in ("status", "for_combination"):
             row[field] = None if value is None else format(Decimal(str(value)).normalize(), "f")
     return digest({**snapshot, "row": row})
 
 
-async def pending(sale_param_id: int) -> SaleSettingAttempt | None:
+async def pending(sale_param_id: int, *, kind: str | None = None) -> SaleSettingAttempt | None:
     """Read an unresolved reservation without modifying its outcome."""
-    key = resource_key(sale_param_id)
+    key = resource_key(sale_param_id, kind=kind)
     async with storage.get_session_factory()() as session:
         return await session.get(SaleSettingAttempt, key)
 
@@ -69,11 +72,11 @@ async def claim(
 ) -> SaleSettingAttempt:
     """Commit an exclusive reservation before any potentially dispatched PUT."""
     attempt = SaleSettingAttempt(
-        resource_digest=resource_key(int(snapshot["row"]["id"])), attempt_id=str(uuid4()),
+        resource_digest=resource_key(int(snapshot["row"]["id"]), kind=kind), attempt_id=str(uuid4()),
         kind=kind, expected_digest=state_digest(snapshot, kind, targets),
         expected_catalogue_digest=None if catalogue_id is None else digest(catalogue_id),
         before_digest=(state_digest(snapshot, kind)
-                       if all(field in snapshot["row"] for field in _FIELDS[kind]) else None),
+                       if kind != "good_edit" and all(field in snapshot["row"] for field in _FIELDS[kind]) else None),
         dispatched=False, uncertain=False, acknowledged=False, reserved_until=int(time.time()) + 600,
         terminal_status=None,
         terminal_receipt=None,
@@ -106,7 +109,7 @@ async def mark_dispatched(attempt: SaleSettingAttempt) -> None:
                 SaleSettingAttempt.resource_digest == attempt.resource_digest,
                 SaleSettingAttempt.attempt_id == attempt.attempt_id,
                 SaleSettingAttempt.dispatched.is_(False),
-                SaleSettingAttempt.before_digest.is_not(None),
+                or_(SaleSettingAttempt.kind == "good_edit", SaleSettingAttempt.before_digest.is_not(None)),
                 SaleSettingAttempt.reserved_until >= int(time.time()),
             ).values(dispatched=True))
             if result.rowcount != 1:
