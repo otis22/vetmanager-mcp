@@ -44,6 +44,11 @@ _STOCK_PATH = "/rest/api/stores/RestOfGoodInWarehouse/"
 _GOOD_GROUP_SETTINGS = ("markup", "is_show_in_vaccines", "price_id")
 GoodGroupTitle = Annotated[str, Field(min_length=1, max_length=255)]
 GoodGroupType = Annotated[int, Field(strict=True, ge=0, le=1)]
+MarkupPercent = Annotated[str, Field(strict=True, pattern=r"^[0-9]{1,15}(\.[0-9]{1,10})?$")]
+_SALE_SETTING_FIELDS = frozenset({
+    "id", "good_id", "clinic_id", "unit_sale_id", "status", "price_formation",
+    "price", "coefficient", "min_price", "max_price", "markup",
+})
 
 
 def _created_group_id(receipt: object) -> int | None:
@@ -197,14 +202,16 @@ def _status_snapshot(row: dict) -> dict:
     return {field: row.get(field) for field in _STATUS_SNAPSHOT_FIELDS}
 
 
-def _status_signature(snapshot: dict, target_status: str, issued: int) -> str:
+def _sale_signature(
+    snapshot: dict, target: str | dict, issued: int, *, purpose: bytes = b"good-sale-status-preview-v1",
+) -> str:
     credentials = get_current_runtime_credentials()
     if credentials is None or not credentials.vetmanager_auth.credential:
         raise ToolInputError("No active connection for sale status preview.")
     auth = credentials.vetmanager_auth
-    key = hmac.new(auth.credential.encode(), b"good-sale-status-preview-v1", hashlib.sha256).digest()
+    key = hmac.new(auth.credential.encode(), purpose, hashlib.sha256).digest()
     message = json.dumps({
-        "snapshot": snapshot, "target": target_status, "issued": issued,
+        "snapshot": snapshot, "target": target, "issued": issued,
         "account_id": credentials.account_id, "connection_id": credentials.connection_id,
         "domain": auth.domain, "auth_mode": auth.auth_mode,
     }, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str).encode()
@@ -515,6 +522,148 @@ def register(mcp: FastMCP) -> None:
             raise reportable_error("Vetmanager returned no sale parameter record.")
         return row
 
+    async def _sale_setting_state(sale_param_id: int, good_id: int, clinic_id: int) -> dict:
+        payload = await crud_get_by_id("/rest/api/goodSaleParam", sale_param_id, fresh=True)
+        row = _price_row(payload)
+        if payload.get("success") is not True or not _SALE_SETTING_FIELDS <= row.keys():
+            raise reportable_error("Vetmanager returned incomplete sale parameter settings.")
+        if normalize_record_id(row["id"], label="goodSaleParam") != sale_param_id:
+            raise reportable_error("Vetmanager returned a different sale parameter.")
+        if (normalize_record_id(row["good_id"], label="goodSaleParam.good_id") != good_id
+                or normalize_record_id(row["clinic_id"], label="goodSaleParam.clinic_id") != clinic_id):
+            raise ToolInputError("The sale parameter belongs to a different good or clinic.")
+        if row["status"] != "active":
+            raise ToolInputError("Select an active sale parameter.")
+        normalize_record_id(row["coefficient"], label="goodSaleParam.coefficient")
+        if not str(row["unit_sale_id"]).isascii() or not str(row["unit_sale_id"]).isdecimal():
+            raise reportable_error("Vetmanager returned an invalid sale unit.")
+        for field in ("price", "min_price", "max_price", "markup"):
+            value = row[field]
+            if value is not None and not _money(value, field=field).is_finite():
+                raise reportable_error(f"Vetmanager returned an invalid {field}.")
+
+        payload = await crud_get_by_id("/rest/api/good", good_id, fresh=True)
+        data = payload.get("data") if isinstance(payload, dict) else None
+        good = data.get("good") if isinstance(data, dict) else None
+        if (not isinstance(good, dict) or payload.get("success") is not True
+                or normalize_record_id(good.get("id"), label="good") != good_id
+                or not isinstance(good.get("title"), str) or "prime_cost" not in good):
+            raise reportable_error("Vetmanager returned incomplete good details.")
+        if not _money(good["prime_cost"], field="prime_cost").is_finite():
+            raise reportable_error("Vetmanager returned an invalid prime_cost.")
+        return {"row": row, "good": {"id": good_id, "title": good["title"], "prime_cost": good["prime_cost"]}}
+
+    @mcp.tool
+    async def update_good_sale_markup(
+        sale_param_id: PositiveReferenceIdParam,
+        good_id: PositiveReferenceIdParam,
+        clinic_id: PositiveReferenceIdParam,
+        new_markup_percent: MarkupPercent,
+        confirm: Annotated[bool, Field(strict=True)] = False,
+        confirmation: str = "",
+    ) -> dict:
+        """Preview and confirm a markup percentage for one active sale parameter.
+
+        Locate the card and choose the clinic and sale unit with get_good_sale_params.
+        Present the preview to the user. Apply it only after the user explicitly confirms,
+        by setting confirm=true and supplying the returned confirmation.
+
+        Domain synonyms: наценка от закупки, процент наценки, параметры продажи.
+
+        Args:
+            sale_param_id: Exact sale parameter row ID.
+            good_id: Expected card ID.
+            clinic_id: Expected clinic ID.
+            new_markup_percent: Nonnegative decimal percentage as a string, such as "30"
+                for 30%. Zero uses the group markup in the purchase-based mode.
+            confirm: False previews. True applies the confirmed preview.
+            confirmation: Token from the preview, valid for 10 minutes.
+        """
+        if bool(confirm) != bool(confirmation):
+            raise ToolInputError("Confirmation is required only with confirm=true.")
+        snapshot = await _sale_setting_state(sale_param_id, good_id, clinic_id)
+        row = snapshot["row"]
+        target = Decimal(new_markup_percent)
+        target_fields = {"markup": format(target.normalize(), "f")}
+        current = row["markup"]
+        mode = row["price_formation"]
+        unit = row.get("unitSale")
+        result = {
+            "applied": False, "sale_param_id": sale_param_id, "clinic_id": clinic_id,
+            "good": {"id": good_id, "title": snapshot["good"]["title"]},
+            "unit_sale_id": int(row["unit_sale_id"]),
+            "unit_sale_title": unit.get("title") if isinstance(unit, dict) else None,
+            "price_formation": mode if mode in ("fixed", "increase") else "unknown",
+            "current_markup_percent": current, "new_markup_percent": target_fields["markup"],
+            "applicable": mode == "increase",
+        }
+        if mode != "increase":
+            effect = ("The fixed pricing mode uses the saved price. Markup applies in purchase-based pricing."
+                      if mode == "fixed" else "The current pricing mode is unavailable for a markup change.")
+            if confirm:
+                raise ToolInputError(effect)
+            return {**result, "effect": effect}
+        effect = (
+            "The price uses the purchase cost of the selected lot in the sale unit. "
+            "A zero individual markup uses the group markup."
+        )
+        purpose = b"good-sale-settings-preview-v1"
+        now = int(time.time())
+        if not confirm:
+            signature = _sale_signature(snapshot, target_fields, now, purpose=purpose)
+            return {**result, "effect": effect, "confirmation": f"{now}.{signature}"}
+
+        issued_text, _, _ = confirmation.partition(".")
+        if not issued_text.isascii() or not issued_text.isdecimal() or len(issued_text) > 12:
+            raise ToolInputError("Invalid confirmation. Please preview again.")
+        issued = int(issued_text)
+        if not 0 <= now - issued <= _STATUS_PREVIEW_TTL:
+            raise ToolInputError("Confirmation expired or is from the future. Please preview again.")
+        signature = _sale_signature(snapshot, target_fields, issued, purpose=purpose)
+        if not confirmation.isascii() or not hmac.compare_digest(confirmation, f"{issued}.{signature}"):
+            raise ToolInputError("Sale parameter or proposed markup changed. Please preview again.")
+
+        if current is not None and _money(current, field="markup") == target:
+            return {**result, "verified": True, "status": "unchanged", "after": current}
+        client = VetmanagerClient()
+        try:
+            receipt = await client.put(f"/rest/api/goodSaleParam/{sale_param_id}", json=target_fields)
+        except Exception:
+            if not _group_write_uncertain(client):
+                raise
+            receipt = None
+        if isinstance(receipt, dict) and receipt.get("success") is False:
+            raise reportable_error("Vetmanager rejected the markup update.")
+        data = receipt.get("data") if isinstance(receipt, dict) else None
+        written = data.get("goodSaleParam") if isinstance(data, dict) else None
+        if isinstance(written, list) and len(written) == 1:
+            written = written[0]
+        acknowledged = (
+            isinstance(written, dict) and receipt.get("success") is True
+            and str(written.get("id")) == str(sale_param_id)
+        )
+
+        try:
+            after = await _sale_setting_state(sale_param_id, good_id, clinic_id)
+            after_markup = after["row"]["markup"]
+            expected = dict(snapshot, row=dict(row, markup=after_markup))
+            verified = (
+                _money(after_markup, field="markup") == target
+                and json.dumps(after, sort_keys=True) == json.dumps(expected, sort_keys=True)
+            )
+        except Exception:
+            verified = False
+        if not verified:
+            return {
+                **result, "verified": False, "write_acknowledged": acknowledged,
+                "status": "verification_unknown",
+                "next_step": "Read the sale parameter and verify its current settings before any new write.",
+            }
+        return {
+            **result, "applied": acknowledged, "verified": True, "write_acknowledged": acknowledged,
+            "status": "updated" if acknowledged else "target_verified", "after": after_markup,
+        }
+
     @mcp.tool
     async def set_good_sale_param_status(
         sale_param_id: int,
@@ -571,7 +720,7 @@ def register(mcp: FastMCP) -> None:
             age = int(time.time()) - issued
             if age < 0 or age > _STATUS_PREVIEW_TTL:
                 raise ToolInputError("Confirmation expired or is from the future; preview again.")
-            expected = _status_signature(snapshot, target_status, issued)
+            expected = _sale_signature(snapshot, target_status, issued)
             if not hmac.compare_digest(signature, expected):
                 raise ToolInputError("Sale option changed or confirmation does not match; preview again.")
             if current == target_status:
@@ -624,7 +773,7 @@ def register(mcp: FastMCP) -> None:
                     active_rows[0].get("id") or 0) == sale_param_id
 
         issued = int(time.time())
-        signature = _status_signature(snapshot, target_status, issued)
+        signature = _sale_signature(snapshot, target_status, issued)
         return {
             "applied": False, "sale_param_id": sale_param_id, "clinic_id": clinic_id,
             "clinic": {"id": clinic_id, "title": clinic.get("title")},

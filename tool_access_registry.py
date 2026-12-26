@@ -266,6 +266,7 @@ TOOL_REQUIRED_SCOPES: dict[str, tuple[str, ...]] = {
     "update_client": (SCOPE_CLIENTS_WRITE,),
     "update_good": (SCOPE_INVENTORY_WRITE,),
     "update_good_sale_price": (SCOPE_INVENTORY_WRITE,),
+    "update_good_sale_markup": (SCOPE_INVENTORY_WRITE,),
     "set_good_sale_param_status": (SCOPE_INVENTORY_WRITE,),
     "update_hospitalization": (SCOPE_MEDICAL_CARDS_WRITE,),
     "update_invoice": (SCOPE_FINANCE_WRITE,),
