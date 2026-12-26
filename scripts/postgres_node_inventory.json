@@ -31,6 +31,18 @@
     "count": 1,
     "sha256": "f633373bce43c4a4369543f549f4dc4a7c859b6a112f5263976a900ca7b8ec45"
   },
+  "tests/test_stage564_operator_postgres.py": {
+    "count": 2,
+    "sha256": "c239d19bca2a8dc000d01be31c75bbe6f68bed730a060403307e6987875a437e"
+  },
+  "tests/test_stage564_operator_row_settlement.py": {
+    "count": 29,
+    "sha256": "4a6518e58f3371918279207df06ed48709601cb7d807a92bf9ab5c9e86e5eb91"
+  },
+  "tests/test_stage564_sale_price_range.py": {
+    "count": 1,
+    "sha256": "cbdb7fd787cbf490bc4810c4b212423745d52a5ac273226c74812c982bc48185"
+  },
   "tests/test_vetmanager_connection_service.py": {
     "count": 1,
     "sha256": "63054bc5eb0430e2973f99f8cddfb2e579c3d43510b8862a57e28109fc0bd9a6"

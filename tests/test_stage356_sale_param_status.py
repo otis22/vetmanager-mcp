@@ -4,11 +4,13 @@ import json
 
 import httpx
 import pytest
+
+pytestmark = pytest.mark.usefixtures("sale_setting_storage")
 import respx
 
 from server import mcp
 from tests.runtime_factories import patch_runtime_credentials
-from token_scopes import SCOPE_INVENTORY_WRITE
+from token_scopes import SCOPE_INVENTORY_READ, SCOPE_INVENTORY_WRITE
 from tool_access_registry import TOOL_REQUIRED_SCOPES, TOKEN_PRESET_SCOPES
 from tool_scope_security import visible_tools_for_scopes
 
@@ -136,18 +138,17 @@ async def test_expired_and_future_confirmation_never_write(monkeypatch):
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_write_failure_and_mismatched_readback_are_explicit():
+@pytest.mark.parametrize(("http_status", "message"), [
+    (503, "outcome is unknown"), (200, "readback differs"),
+])
+async def test_write_failure_and_mismatched_readback_are_explicit(http_status, message):
     _, put = mocks()
     preview = await call(sale_param_id=38, clinic_id=1, target_status="disabled")
-    put.mock(return_value=httpx.Response(503, json={"success": False}))
-    with pytest.raises(Exception, match="outcome is unknown"):
+    put.mock(return_value=httpx.Response(http_status, json={"success": http_status == 200}))
+    with pytest.raises(Exception, match=message):
         await call(sale_param_id=38, clinic_id=1, target_status="disabled",
                    confirm=True, confirmation=preview["confirmation"])
-
-    put.mock(return_value=httpx.Response(200, json={"success": True}))
-    with pytest.raises(Exception, match="readback differs"):
-        await call(sale_param_id=38, clinic_id=1, target_status="disabled",
-                   confirm=True, confirmation=preview["confirmation"])
+    assert put.call_count == 1
 
 
 @pytest.mark.asyncio
@@ -170,7 +171,7 @@ async def test_concurrent_change_between_check_and_put_is_reported():
 
 def test_write_scope_is_visible_only_to_inventory_presets():
     name = "set_good_sale_param_status"
-    assert TOOL_REQUIRED_SCOPES[name] == (SCOPE_INVENTORY_WRITE,)
+    assert TOOL_REQUIRED_SCOPES[name] == (SCOPE_INVENTORY_READ, SCOPE_INVENTORY_WRITE)
     assert SCOPE_INVENTORY_WRITE in TOKEN_PRESET_SCOPES["inventory"]
     assert SCOPE_INVENTORY_WRITE not in TOKEN_PRESET_SCOPES["read_only"]
 

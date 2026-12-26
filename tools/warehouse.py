@@ -2,7 +2,9 @@
 PartyAccountDoc, StoreDocument, Suppliers."""
 
 import asyncio
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+
+import sale_setting_attempts
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 import hashlib
 import hmac
 import json
@@ -15,6 +17,7 @@ from pydantic import Field
 from exceptions import ToolInputError, VetmanagerError, reportable_error
 from filters import JsonList, OptionalFilterList
 from filters import FILTER_FIELDS_BY_ENTITY, eq as _filter_eq, in_ as _filter_in
+from pet_status_confirmation import consume, issue
 from tools.good import read_catalog_good_group
 from tools.store_stock import read_stock_by_store
 from tools.crud_helpers import (
@@ -33,11 +36,7 @@ _PRICE_SCOPES = ("row", "good", "group")
 _MONEY = Decimal("0.01")
 _SALE_STATUSES = frozenset({"active", "disabled"})
 _STATUS_PREVIEW_TTL = 600
-_STATUS_SNAPSHOT_FIELDS = (
-    "id", "good_id", "clinic_id", "unit_sale_id", "status", "price",
-    "coefficient", "min_price", "max_price", "markup", "price_formation",
-    "is_partial_sale", "is_skip_marking", "barcode",
-)
+_STATUS_SNAPSHOT_FIELDS = sale_setting_attempts.STATUS_SNAPSHOT_FIELDS
 _STOCK_BATCH_LIMIT = 20
 _STOCK_BATCH_TIMEOUT_SECONDS = 60
 _STOCK_PATH = "/rest/api/stores/RestOfGoodInWarehouse/"
@@ -45,6 +44,9 @@ _GOOD_GROUP_SETTINGS = ("markup", "is_show_in_vaccines", "price_id")
 GoodGroupTitle = Annotated[str, Field(min_length=1, max_length=255)]
 GoodGroupType = Annotated[int, Field(strict=True, ge=0, le=1)]
 MarkupPercent = Annotated[str, Field(strict=True, pattern=r"^[0-9]{1,15}(\.[0-9]{1,10})?$")]
+SaleBound = Annotated[str, Field(strict=True, pattern=r"^[0-9]{1,15}$")]
+_SALE_PERCENT_STEP = Decimal("0.0000000001")
+_SALE_PERCENT_LIMIT = Decimal(10) ** 15
 _SALE_SETTING_FIELDS = frozenset({
     "id", "good_id", "clinic_id", "unit_sale_id", "status", "price_formation",
     "price", "coefficient", "min_price", "max_price", "markup",
@@ -202,6 +204,46 @@ def _status_snapshot(row: dict) -> dict:
     return {field: row.get(field) for field in _STATUS_SNAPSHOT_FIELDS}
 
 
+def _legacy_sale_receipt_acknowledged(receipt: object, sale_param_id: int) -> bool:
+    if not isinstance(receipt, dict) or receipt.get("success", True) is not True:
+        return False
+    if "data" not in receipt:
+        return receipt.get("success") is True
+    data = receipt["data"]
+    written = data.get("goodSaleParam") if isinstance(data, dict) else None
+    if isinstance(written, list) and len(written) == 1:
+        written = written[0]
+    if not isinstance(written, dict):
+        return False
+    try:
+        return normalize_record_id(written.get("id"), label="goodSaleParam receipt") == sale_param_id
+    except (ToolError, ValueError):
+        return False
+
+
+def _terminal_sale_receipt(receipt: object, sale_param_id: int, status: int | None) -> str | None:
+    """Keep a bounded exact-ID terminal receipt and the canonical response digest."""
+    if status != 201 or not isinstance(receipt, dict) or receipt.get("success") is not True:
+        return None
+    data = receipt.get("data")
+    if not isinstance(data, dict) or str(data.get("totalCount", 1)) != "1":
+        return None
+    row = data.get("goodSaleParam")
+    if isinstance(row, list) and len(row) == 1:
+        row = row[0]
+    if not isinstance(row, dict):
+        return None
+    try:
+        if normalize_record_id(row.get("id"), label="goodSaleParam receipt") != sale_param_id:
+            return None
+        raw = json.dumps(receipt, sort_keys=True, ensure_ascii=False,
+                         separators=(",", ":"), allow_nan=False).encode()
+    except (ToolError, ValueError, TypeError):
+        return None
+    return json.dumps({"status": 201, "success": True, "sale_param_id": sale_param_id,
+                       "response_sha256": hashlib.sha256(raw).hexdigest()}, sort_keys=True)
+
+
 def _sale_signature(
     snapshot: dict, target: str | dict, issued: int, *, purpose: bytes = b"good-sale-status-preview-v1",
 ) -> str:
@@ -216,6 +258,130 @@ def _sale_signature(
         "domain": auth.domain, "auth_mode": auth.auth_mode,
     }, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str).encode()
     return hmac.new(key, message, hashlib.sha256).hexdigest()
+
+
+def _price_row(payload: dict) -> dict:
+    if isinstance(payload, dict) and payload.get("success") is False:
+        raise reportable_error("Vetmanager returned an unsuccessful sale parameter read.")
+    data = payload.get("data", {}) if isinstance(payload, dict) else {}
+    row = data.get("goodSaleParam") if isinstance(data, dict) else None
+    if not isinstance(row, dict) or not row.get("id"):
+        raise reportable_error("Vetmanager returned no sale parameter record.")
+    return row
+
+
+async def _sale_setting_state(sale_param_id: int, good_id: int, clinic_id: int) -> dict:
+    payload = await crud_get_by_id("/rest/api/goodSaleParam", sale_param_id, fresh=True)
+    row = _price_row(payload)
+    if payload.get("success") is not True or not _SALE_SETTING_FIELDS <= row.keys():
+        raise reportable_error("Vetmanager returned incomplete sale parameter settings.")
+    if normalize_record_id(row["id"], label="goodSaleParam") != sale_param_id:
+        raise reportable_error("Vetmanager returned a different sale parameter.")
+    if (normalize_record_id(row["good_id"], label="goodSaleParam.good_id") != good_id
+            or normalize_record_id(row["clinic_id"], label="goodSaleParam.clinic_id") != clinic_id):
+        raise ToolInputError("The sale parameter belongs to a different good or clinic.")
+    if row["status"] != "active":
+        raise ToolInputError("Select an active sale parameter.")
+    coefficient = _money(row["coefficient"], field="coefficient")
+    if not coefficient.is_finite() or coefficient <= 0:
+        raise reportable_error("Vetmanager returned an invalid sale coefficient.")
+    if not str(row["unit_sale_id"]).isascii() or not str(row["unit_sale_id"]).isdecimal():
+        raise reportable_error("Vetmanager returned an invalid sale unit.")
+    for field in ("price", "min_price", "max_price", "markup"):
+        value = row[field]
+        if value is not None and not _money(value, field=field).is_finite():
+            raise reportable_error(f"Vetmanager returned an invalid {field}.")
+
+    payload = await crud_get_by_id("/rest/api/good", good_id, fresh=True)
+    data = payload.get("data") if isinstance(payload, dict) else None
+    good = data.get("good") if isinstance(data, dict) else None
+    if (not isinstance(good, dict) or payload.get("success") is not True
+            or normalize_record_id(good.get("id"), label="good") != good_id
+            or not isinstance(good.get("title"), str) or "prime_cost" not in good):
+        raise reportable_error("Vetmanager returned incomplete good details.")
+    if not _money(good["prime_cost"], field="prime_cost").is_finite():
+        raise reportable_error("Vetmanager returned an invalid prime_cost.")
+    return {"row": row, "good": {"id": good_id, "title": good["title"], "prime_cost": good["prime_cost"]}}
+
+
+async def _complete_invoice_catalogue(params: dict) -> list[dict]:
+    """Require an explicit empty continuation without trusting a short page."""
+    client = VetmanagerClient()
+    collected = []
+    seen = set()
+    total = None
+    for _ in range(6):
+        payload = await client.get(
+            "/rest/api/good/productsDataForInvoice",
+            params={**params, "limit": 100, "offset": len(collected)}, fresh=True,
+        )
+        if client.last_response_status_code != 200:
+            raise ToolInputError("Could not read the complete invoice catalogue with HTTP 200.")
+        try:
+            rows, _ = extract_list_page(payload, endpoint="good/productsDataForInvoice", entity_key="good")
+        except ToolError:
+            raise ToolInputError("Could not read a complete successful invoice catalogue.") from None
+        if "totalCount" in payload["data"]:
+            value = payload["data"]["totalCount"]
+            if (isinstance(value, bool) or not isinstance(value, (int, str))
+                    or not str(value).isascii() or not str(value).isdecimal()):
+                raise ToolInputError("The invoice catalogue counter is unconfirmed.")
+            value = int(value)
+            if value > 500 or total is not None and value != total:
+                raise ToolInputError("The invoice catalogue counter changed or exceeds the limit.")
+            total = value
+        if not rows:
+            if total is not None and len(collected) != total:
+                raise ToolInputError("The invoice catalogue ended before its complete counter.")
+            return collected
+        if len(rows) > 100 or len(collected) + len(rows) > 500:
+            raise ToolInputError("The complete invoice catalogue exceeds the supported limit.")
+        for row in rows:
+            identity = row.get("id")
+            if not isinstance(identity, str) or not identity or identity in seen:
+                raise ToolInputError("The invoice catalogue repeated or omitted an identity.")
+            seen.add(identity)
+        collected.extend(rows)
+        if total is not None and len(collected) > total:
+            raise ToolInputError("The invoice catalogue exceeded its complete counter.")
+    raise ToolInputError("The complete invoice catalogue exceeded its page limit.")
+
+
+async def _invoice_price_range(snapshot: dict, *, sale_param_id: int, clinic_id: int) -> dict:
+    good = snapshot["good"]
+    rows = await _complete_invoice_catalogue({"clinic_id": clinic_id, "search_query": good["title"]})
+    pair = [str(good["id"]), str(sale_param_id)]
+    matching = [row for row in rows
+                if str(row.get("id")).split("_")[:2] == pair]
+    if len(matching) != 1:
+        raise ToolInputError("Could not verify a unique invoice catalogue row for this sale parameter.")
+    entry = matching[0]
+    segments = entry["id"].split("_")
+    if len(segments) != 3 or not segments[2].isascii() or not segments[2].isdecimal():
+        raise ToolInputError("The invoice catalogue row has an unexpected identifier.")
+    row = snapshot["row"]
+    base = _money(row["price"], field="price")
+    with localcontext() as context:
+        context.prec = 60
+        lower = base * (1 - _money(row["min_price"] or 0, field="min_price") / 100)
+        upper = base * (1 + _money(row["max_price"] or 0, field="max_price") / 100)
+    fields = {"price": base, "default_price": base, "min_price": lower, "max_price": upper}
+    if (str(entry.get("editable")) != "1"
+            or any(_money(entry.get(field), field=field) != value for field, value in fields.items())):
+        raise ToolInputError("The invoice catalogue does not match the saved sale price and range.")
+    return {"id": entry["id"], "main_price": _sale_amount(base),
+            "range": {"min": _sale_amount(lower), "max": _sale_amount(upper)}}
+
+
+def _sale_amount(amount: Decimal) -> str:
+    return format(amount.normalize(), "f")
+
+
+def _money(value, *, field: str) -> Decimal:
+    try:
+        return Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        raise reportable_error(f"Sale parameter carries an unusable {field}: {value!r}")
 
 
 def register(mcp: FastMCP) -> None:
@@ -515,43 +681,27 @@ def register(mcp: FastMCP) -> None:
             payload["note"] = note
         return await crud_create("/rest/api/Suppliers", payload)
 
-    def _price_row(payload: dict) -> dict:
-        data = payload.get("data", {}) if isinstance(payload, dict) else {}
-        row = data.get("goodSaleParam") if isinstance(data, dict) else None
-        if not isinstance(row, dict) or not row.get("id"):
-            raise reportable_error("Vetmanager returned no sale parameter record.")
-        return row
 
-    async def _sale_setting_state(sale_param_id: int, good_id: int, clinic_id: int) -> dict:
-        payload = await crud_get_by_id("/rest/api/goodSaleParam", sale_param_id, fresh=True)
-        row = _price_row(payload)
-        if payload.get("success") is not True or not _SALE_SETTING_FIELDS <= row.keys():
-            raise reportable_error("Vetmanager returned incomplete sale parameter settings.")
-        if normalize_record_id(row["id"], label="goodSaleParam") != sale_param_id:
-            raise reportable_error("Vetmanager returned a different sale parameter.")
-        if (normalize_record_id(row["good_id"], label="goodSaleParam.good_id") != good_id
-                or normalize_record_id(row["clinic_id"], label="goodSaleParam.clinic_id") != clinic_id):
-            raise ToolInputError("The sale parameter belongs to a different good or clinic.")
-        if row["status"] != "active":
-            raise ToolInputError("Select an active sale parameter.")
-        normalize_record_id(row["coefficient"], label="goodSaleParam.coefficient")
-        if not str(row["unit_sale_id"]).isascii() or not str(row["unit_sale_id"]).isdecimal():
-            raise reportable_error("Vetmanager returned an invalid sale unit.")
-        for field in ("price", "min_price", "max_price", "markup"):
-            value = row[field]
-            if value is not None and not _money(value, field=field).is_finite():
-                raise reportable_error(f"Vetmanager returned an invalid {field}.")
 
-        payload = await crud_get_by_id("/rest/api/good", good_id, fresh=True)
-        data = payload.get("data") if isinstance(payload, dict) else None
-        good = data.get("good") if isinstance(data, dict) else None
-        if (not isinstance(good, dict) or payload.get("success") is not True
-                or normalize_record_id(good.get("id"), label="good") != good_id
-                or not isinstance(good.get("title"), str) or "prime_cost" not in good):
-            raise reportable_error("Vetmanager returned incomplete good details.")
-        if not _money(good["prime_cost"], field="prime_cost").is_finite():
-            raise reportable_error("Vetmanager returned an invalid prime_cost.")
-        return {"row": row, "good": {"id": good_id, "title": good["title"], "prime_cost": good["prime_cost"]}}
+    async def _sale_setting_preview(sale_param_id: int, good_id: int, clinic_id: int) -> dict:
+        pending = await sale_setting_attempts.pending(sale_param_id)
+        snapshot = await _sale_setting_state(sale_param_id, good_id, clinic_id)
+        if pending is None:
+            return snapshot
+        if not pending.dispatched and await sale_setting_attempts.abandon_expired(pending):
+            return snapshot
+        if not sale_setting_attempts.can_reconcile(pending, sale_param_id=sale_param_id):
+            raise ToolInputError("A sale setting write is pending or unconfirmed. Verify this row before a new preview.")
+        if sale_setting_attempts.state_digest(snapshot, pending.kind) != pending.expected_digest:
+            raise ToolInputError("A sale setting write is pending or unconfirmed. Verify this row before a new preview.")
+        if pending.kind == "range":
+            catalogue = await _invoice_price_range(snapshot, sale_param_id=sale_param_id, clinic_id=clinic_id)
+            if sale_setting_attempts.digest(catalogue["id"]) != pending.expected_catalogue_digest:
+                raise ToolInputError("The pending sale setting has an unconfirmed invoice catalogue identity.")
+        if not await VetmanagerClient().invalidate_cached_reads("/rest/api/goodSaleParam"):
+            raise ToolInputError("The sale setting is verified, but catalogue refresh is unconfirmed. Verify again.")
+        await sale_setting_attempts.release(pending)
+        return snapshot
 
     @mcp.tool
     async def update_good_sale_markup(
@@ -581,7 +731,7 @@ def register(mcp: FastMCP) -> None:
         """
         if bool(confirm) != bool(confirmation):
             raise ToolInputError("Confirmation is required only with confirm=true.")
-        snapshot = await _sale_setting_state(sale_param_id, good_id, clinic_id)
+        snapshot = await _sale_setting_preview(sale_param_id, good_id, clinic_id)
         row = snapshot["row"]
         target = Decimal(new_markup_percent)
         target_fields = {"markup": format(target.normalize(), "f")}
@@ -607,62 +757,278 @@ def register(mcp: FastMCP) -> None:
             "The price uses the purchase cost of the selected lot in the sale unit. "
             "A zero individual markup uses the group markup."
         )
-        purpose = b"good-sale-settings-preview-v1"
-        now = int(time.time())
+        token = _sale_settings_confirmation(snapshot, target_fields, confirmation)
         if not confirm:
-            signature = _sale_signature(snapshot, target_fields, now, purpose=purpose)
-            return {**result, "effect": effect, "confirmation": f"{now}.{signature}"}
+            return {**result, "effect": effect, "confirmation": token}
 
-        issued_text, _, _ = confirmation.partition(".")
-        if not issued_text.isascii() or not issued_text.isdecimal() or len(issued_text) > 12:
-            raise ToolInputError("Invalid confirmation. Please preview again.")
-        issued = int(issued_text)
-        if not 0 <= now - issued <= _STATUS_PREVIEW_TTL:
-            raise ToolInputError("Confirmation expired or is from the future. Please preview again.")
-        signature = _sale_signature(snapshot, target_fields, issued, purpose=purpose)
-        if not confirmation.isascii() or not hmac.compare_digest(confirmation, f"{issued}.{signature}"):
-            raise ToolInputError("Sale parameter or proposed markup changed. Please preview again.")
-
-        if current is not None and _money(current, field="markup") == target:
+        if _same_sale_setting(current, target_fields["markup"], field="markup"):
             return {**result, "verified": True, "status": "unchanged", "after": current}
+        async with sale_setting_attempts.verification_owner() as owner:
+            outcome, after, attempt = await _apply_sale_settings(snapshot, target_fields, setting="markup", owner=owner)
+            if outcome["verified"] and attempt.acknowledged:
+                await sale_setting_attempts.release(attempt)
+            return {**result, **outcome, **({"after": after["row"]["markup"]} if after else {})}
+
+    def _sale_settings_confirmation(snapshot: dict, target_fields: dict, confirmation: str) -> str:
+        context = {"snapshot": snapshot, "target": target_fields}
+        purpose = "good-sale-settings"
+        if not confirmation:
+            return issue(context, purpose=purpose)
+        consume(confirmation, context, purpose=purpose)
+        return confirmation
+
+    def _same_sale_setting(value, target: str | None, *, field: str) -> bool:
+        if value is None or target is None:
+            return value is target
+        return _money(value, field=field) == Decimal(target)
+
+    def _unverified_sale_settings(acknowledged: bool) -> dict:
+        return {
+            "applied": False, "verified": False, "write_acknowledged": acknowledged,
+            "status": "verification_unknown",
+            "next_step": "Read the sale parameter and verify its current settings before any new write.",
+        }
+
+    async def _apply_sale_settings(
+        snapshot: dict, target_fields: dict, *, setting: str,
+        owner: list[sale_setting_attempts.SaleSettingAttempt], catalogue_id: str | None = None,
+    ) -> tuple[dict, dict | None, sale_setting_attempts.SaleSettingAttempt]:
+        row = snapshot["row"]
+        sale_param_id = normalize_record_id(row["id"], label="goodSaleParam")
+        good_id = snapshot["good"]["id"]
+        clinic_id = normalize_record_id(row["clinic_id"], label="goodSaleParam.clinic_id")
+        kind = "markup" if setting == "markup" else "range"
+        attempt = await sale_setting_attempts.claim(snapshot, target_fields, kind, catalogue_id=catalogue_id)
+        owner.append(attempt)
+        try:
+            current = await _sale_setting_state(sale_param_id, good_id, clinic_id)
+            if json.dumps(current, sort_keys=True) != json.dumps(snapshot, sort_keys=True):
+                raise ToolInputError("Sale parameter changed. Please preview again.")
+            if catalogue_id is not None:
+                current_catalogue = await _invoice_price_range(
+                    current, sale_param_id=sale_param_id, clinic_id=clinic_id,
+                )
+                if current_catalogue["id"] != catalogue_id:
+                    raise ToolInputError("The invoice catalogue changed. Please preview again.")
+            await sale_setting_attempts.mark_dispatched(attempt)
+        except BaseException:
+            await asyncio.shield(sale_setting_attempts.release(attempt))
+            raise
         client = VetmanagerClient()
         try:
             receipt = await client.put(f"/rest/api/goodSaleParam/{sale_param_id}", json=target_fields)
+        except asyncio.CancelledError:
+            if not client.write_dispatch_started:
+                await asyncio.shield(sale_setting_attempts.release(attempt))
+            else:
+                await asyncio.shield(sale_setting_attempts.record_outcome(attempt, uncertain=True, acknowledged=False))
+                await asyncio.shield(client.invalidate_cached_reads("/rest/api/goodSaleParam"))
+            raise
         except Exception:
             if not _group_write_uncertain(client):
+                await sale_setting_attempts.release(attempt)
                 raise
             receipt = None
         if isinstance(receipt, dict) and receipt.get("success") is False:
-            raise reportable_error("Vetmanager rejected the markup update.")
-        data = receipt.get("data") if isinstance(receipt, dict) else None
-        written = data.get("goodSaleParam") if isinstance(data, dict) else None
-        if isinstance(written, list) and len(written) == 1:
-            written = written[0]
-        acknowledged = (
-            isinstance(written, dict) and receipt.get("success") is True
-            and str(written.get("id")) == str(sale_param_id)
-        )
+            if client.last_response_status_code in (200, 201):
+                await sale_setting_attempts.release(attempt)
+                raise reportable_error(f"Vetmanager rejected the {setting} update.")
+            receipt = None
+        terminal_receipt = _terminal_sale_receipt(receipt, sale_param_id, client.last_response_status_code)
+        acknowledged = terminal_receipt is not None
 
+        attempt.acknowledged = acknowledged
+        attempt.terminal_status = 201 if acknowledged else None
+        attempt.terminal_receipt = terminal_receipt
+        await sale_setting_attempts.record_outcome(
+            attempt, uncertain=not acknowledged, acknowledged=acknowledged,
+        )
+        cache_refreshed = await client.invalidate_cached_reads("/rest/api/goodSaleParam")
+        after = None
         try:
             after = await _sale_setting_state(sale_param_id, good_id, clinic_id)
-            after_markup = after["row"]["markup"]
-            expected = dict(snapshot, row=dict(row, markup=after_markup))
+            observed_fields = {field: after["row"][field] for field in target_fields}
+            expected = dict(snapshot, row={**row, **observed_fields})
             verified = (
-                _money(after_markup, field="markup") == target
+                cache_refreshed and all(_same_sale_setting(observed_fields[field], target, field=field)
+                    for field, target in target_fields.items())
                 and json.dumps(after, sort_keys=True) == json.dumps(expected, sort_keys=True)
             )
         except Exception:
             verified = False
         if not verified:
-            return {
-                **result, "verified": False, "write_acknowledged": acknowledged,
-                "status": "verification_unknown",
-                "next_step": "Read the sale parameter and verify its current settings before any new write.",
-            }
+            await sale_setting_attempts.record_outcome(attempt, uncertain=True, acknowledged=acknowledged)
+            return _unverified_sale_settings(acknowledged), after, attempt
         return {
-            **result, "applied": acknowledged, "verified": True, "write_acknowledged": acknowledged,
-            "status": "updated" if acknowledged else "target_verified", "after": after_markup,
+            "applied": acknowledged, "verified": True, "write_acknowledged": acknowledged,
+            "status": "updated" if acknowledged else "target_verified",
+        }, after, attempt
+
+
+
+    def _sale_bound_percent(base: Decimal, difference: Decimal) -> str:
+        with localcontext() as context:
+            context.prec = 60
+            numerator = difference * 100
+            percent = (numerator / base).quantize(_SALE_PERCENT_STEP)
+            if percent >= _SALE_PERCENT_LIMIT or percent * base != numerator:
+                raise ToolInputError("The requested range cannot be represented exactly as a Vetmanager percentage.")
+        return _sale_amount(percent)
+
+    @mcp.tool
+    async def update_good_sale_price_range(
+        sale_param_id: PositiveReferenceIdParam,
+        good_id: PositiveReferenceIdParam,
+        clinic_id: PositiveReferenceIdParam,
+        new_min_price: SaleBound | None,
+        new_max_price: SaleBound | None,
+        confirm: Annotated[bool, Field(strict=True)] = False,
+        confirmation: str = "",
+    ) -> dict:
+        """Preview and confirm the allowed invoice price range for one fixed sale option.
+
+        Choose the existing card, clinic and sale unit with get_good_sale_params.
+        Show the current and proposed range. Apply only after explicit user
+        confirmation, using confirm=true and the returned confirmation token.
+
+        Domain synonyms: допустимая цена в счёте, плавающая цена, минимум и максимум цены.
+
+        Args:
+            sale_param_id: Exact sale parameter row ID.
+            good_id: Expected card ID.
+            clinic_id: Expected clinic ID.
+            new_min_price: Nonnegative whole amount in the price list currency, as a string.
+                Null fixes this bound at the main price. Zero allows a zero invoice price.
+            new_max_price: Whole amount at or above the main price, as a string.
+                Null fixes this bound at the main price. Explicit amounts require exact percentage conversion.
+            confirm: False previews without writing. True applies the confirmed preview.
+            confirmation: Token from the preview, valid for 10 minutes.
+        """
+        if bool(confirm) != bool(confirmation):
+            raise ToolInputError("Confirmation is required only with confirm=true.")
+        snapshot = await _sale_setting_preview(sale_param_id, good_id, clinic_id)
+        row = snapshot["row"]
+        mode = row["price_formation"]
+        unit = row.get("unitSale")
+        result = {
+            "applied": False, "sale_param_id": sale_param_id, "clinic_id": clinic_id,
+            "good": {"id": good_id, "title": snapshot["good"]["title"]},
+            "unit_sale_id": int(row["unit_sale_id"]),
+            "unit_sale_title": unit.get("title") if isinstance(unit, dict) else None,
+            "price_formation": mode if mode in ("fixed", "increase") else "unknown",
+            "applicable": mode == "fixed",
         }
+        if mode != "fixed":
+            effect = "This range change uses the main price of a fixed sale option."
+            if confirm:
+                raise ToolInputError(effect)
+            return {**result, "effect": effect}
+
+        base = _money(row["price"], field="price")
+        if base <= 0:
+            raise ToolInputError("The fixed sale option must have a positive main price.")
+        lower = base if new_min_price is None else Decimal(new_min_price)
+        upper = base if new_max_price is None else Decimal(new_max_price)
+        if not 0 <= lower <= base <= upper:
+            raise ToolInputError("The bounds must surround the main price and the minimum must be nonnegative.")
+        target = {
+            "min_price": None if new_min_price is None else _sale_bound_percent(base, base - lower),
+            "max_price": None if new_max_price is None else _sale_bound_percent(base, upper - base),
+        }
+        catalogue = await _invoice_price_range(snapshot, sale_param_id=sale_param_id, clinic_id=clinic_id)
+        proposed = {"min": _sale_amount(lower), "max": _sale_amount(upper)}
+        result.update(main_price=catalogue["main_price"], current_range=catalogue["range"], proposed_range=proposed)
+        token = _sale_settings_confirmation(
+            dict(snapshot, catalogue=catalogue), target, confirmation,
+        )
+        if not confirm:
+            return {**result, "confirmation": token}
+        if all(_same_sale_setting(row[field], value, field=field) for field, value in target.items()):
+            return {**result, "verified": True, "status": "unchanged", "after_range": catalogue["range"]}
+
+        async with sale_setting_attempts.verification_owner() as owner:
+            outcome, after, attempt = await _apply_sale_settings(
+                snapshot, target, setting="price range", catalogue_id=catalogue["id"], owner=owner,
+            )
+            try:
+                after_catalogue = await _invoice_price_range(after or snapshot, sale_param_id=sale_param_id, clinic_id=clinic_id)
+            except Exception:
+                after_catalogue = None
+            if not outcome["verified"] or after_catalogue != dict(catalogue, range=proposed):
+                await sale_setting_attempts.record_outcome(attempt, uncertain=True, acknowledged=attempt.acknowledged)
+                return {**result, **_unverified_sale_settings(outcome["write_acknowledged"])}
+            if attempt.acknowledged:
+                await sale_setting_attempts.release(attempt)
+            return {**result, **outcome, "after_range": after_catalogue["range"]}
+
+    async def _reconcile_legacy_sale(sale_param_id: int) -> None:
+        """Verify a prior legacy target without starting another price write."""
+        pending = await sale_setting_attempts.pending(sale_param_id)
+        if pending is not None:
+            reclaimed = not pending.dispatched and await sale_setting_attempts.abandon_expired(pending)
+            if reclaimed:
+                return
+            if (not reclaimed and pending.kind in ("price", "status")
+                    and sale_setting_attempts.can_reconcile(pending)):
+                payload = await crud_get_by_id("/rest/api/goodSaleParam", sale_param_id, fresh=True)
+                if payload.get("success") is not True:
+                    raise reportable_error("Vetmanager returned an unconfirmed sale parameter read.")
+                row = _price_row(payload)
+                if normalize_record_id(row["id"], label="goodSaleParam") != sale_param_id:
+                    raise reportable_error("Vetmanager returned a different sale parameter during recovery.")
+                if sale_setting_attempts.state_digest({"row": row}, pending.kind) == pending.expected_digest:
+                    if not await VetmanagerClient().invalidate_cached_reads("/rest/api/goodSaleParam"):
+                        raise ToolInputError("The sale setting is verified, but catalogue refresh is unconfirmed. Verify again.")
+                    await sale_setting_attempts.release(pending)
+                    return
+            raise ToolInputError(
+                "A sale setting write is pending or unconfirmed. Use the original setting's fresh preview before a new price write."
+            )
+
+    async def _guarded_sale_update(
+        sale_param_id: int, target_fields: dict, *, expected_value: str,
+        expected_snapshot: dict | None = None,
+        owner: list[sale_setting_attempts.SaleSettingAttempt],
+    ) -> tuple[dict, sale_setting_attempts.SaleSettingAttempt]:
+        kind = "price" if "price" in target_fields else "status"
+        if kind == "status":
+            await _reconcile_legacy_sale(sale_param_id)
+        attempt = await sale_setting_attempts.claim(
+            {"row": expected_snapshot or {"id": sale_param_id}}, target_fields, kind,
+        )
+        owner.append(attempt)
+        client = VetmanagerClient()
+        try:
+            row = _price_row(await crud_get_by_id("/rest/api/goodSaleParam", sale_param_id, fresh=True))
+            if normalize_record_id(row["id"], label="goodSaleParam") != sale_param_id:
+                raise ToolInputError("Vetmanager returned a different sale parameter.")
+            if kind == "price" and str(row.get("price_formation") or "") == "increase":
+                raise ToolInputError("Sale parameter pricing mode changed. Please preview again.")
+            matches = (row["status"] == expected_value if kind == "status"
+                       else _same_sale_setting(row["price"], expected_value, field="price"))
+            if not matches or (expected_snapshot is not None
+                               and sale_setting_attempts.digest(_status_snapshot(row)) != sale_setting_attempts.digest(expected_snapshot)):
+                raise ToolInputError("Sale parameter changed. Please preview again.")
+            await sale_setting_attempts.capture_before(attempt, {"row": row})
+            await sale_setting_attempts.mark_dispatched(attempt)
+            receipt = await crud_update("/rest/api/goodSaleParam", sale_param_id, target_fields, client=client)
+            if client.last_response_status_code not in (200, 201):
+                attempt.terminal_status = client.last_response_status_code
+                raise reportable_error("Vetmanager returned a nonterminal sale update response; the outcome is unknown.")
+            attempt.acknowledged = _legacy_sale_receipt_acknowledged(receipt, sale_param_id)
+            if not attempt.acknowledged and not (isinstance(receipt, dict) and receipt.get("success") is False):
+                raise reportable_error("Vetmanager returned an unusable sale update receipt.")
+        except BaseException:
+            if not _group_write_uncertain(client):
+                await asyncio.shield(sale_setting_attempts.release(attempt))
+            else:
+                await asyncio.shield(sale_setting_attempts.record_outcome(attempt, uncertain=True, acknowledged=False))
+            raise
+        if isinstance(receipt, dict) and receipt.get("success") is False:
+            await asyncio.shield(sale_setting_attempts.release(attempt))
+            return receipt, attempt
+        await sale_setting_attempts.record_outcome(attempt, uncertain=False, acknowledged=True)
+        return receipt, attempt
 
     @mcp.tool
     async def set_good_sale_param_status(
@@ -726,26 +1092,36 @@ def register(mcp: FastMCP) -> None:
             if current == target_status:
                 return {"applied": False, "sale_param_id": sale_param_id,
                         "clinic_id": clinic_id, "before": current, "after": current}
-            try:
-                await crud_update("/rest/api/goodSaleParam", sale_param_id,
-                                  {"status": target_status})
-            except Exception as exc:
-                raise reportable_error(
-                    "Sale status write outcome is unknown; read the row before retrying."
-                ) from exc
-            try:
-                after = _price_row(await crud_get_by_id("/rest/api/goodSaleParam", sale_param_id,
-                                                        fresh=True))
-            except Exception as exc:
-                raise reportable_error(
-                    "Sale status write was sent, but verification failed; read the row."
-                ) from exc
-            if (_status_snapshot(after) != dict(snapshot, status=target_status)):
-                raise reportable_error(
-                    "Sale status write was sent, but readback differs; read the row."
-                )
-            return {"applied": True, "sale_param_id": sale_param_id,
-                    "clinic_id": clinic_id, "before": current, "after": after["status"]}
+            async with sale_setting_attempts.verification_owner() as owner:
+                try:
+                    receipt, attempt = await _guarded_sale_update(
+                        sale_param_id, {"status": target_status}, expected_value=current, expected_snapshot=snapshot, owner=owner,
+                    )
+                except Exception as exc:
+                    raise reportable_error(
+                        "Sale status write outcome is unknown; read the row before retrying."
+                    ) from exc
+                if isinstance(receipt, dict) and receipt.get("success") is False:
+                    raise reportable_error("Vetmanager rejected the sale status update.")
+                try:
+                    after = _price_row(await crud_get_by_id("/rest/api/goodSaleParam", sale_param_id,
+                                                            fresh=True))
+                    if normalize_record_id(after["id"], label="goodSaleParam") != sale_param_id:
+                        raise reportable_error("Vetmanager returned a different sale parameter during verification.")
+                except Exception as exc:
+                    await sale_setting_attempts.record_outcome(attempt, uncertain=True, acknowledged=True)
+                    raise reportable_error(
+                        "Sale status write was sent, but verification failed; read the row."
+                    ) from exc
+                if (sale_setting_attempts.digest(_status_snapshot(after))
+                        != sale_setting_attempts.digest(dict(snapshot, status=target_status))):
+                    await sale_setting_attempts.record_outcome(attempt, uncertain=True, acknowledged=True)
+                    raise reportable_error(
+                        "Sale status write was sent, but readback differs; read the row."
+                    )
+                await sale_setting_attempts.release(attempt)
+                return {"applied": True, "sale_param_id": sale_param_id,
+                        "clinic_id": clinic_id, "before": current, "after": after["status"]}
 
         good_payload = await crud_get_by_id("/rest/api/good", good_id)
         data = good_payload.get("data", {}) if isinstance(good_payload, dict) else {}
@@ -853,11 +1229,6 @@ def register(mcp: FastMCP) -> None:
     def _writable_count(rows: list[dict]) -> int:
         return sum(1 for row in rows if _is_writable(row))
 
-    def _money(value, *, field: str) -> Decimal:
-        try:
-            return Decimal(str(value))
-        except (InvalidOperation, TypeError, ValueError):
-            raise reportable_error(f"Sale parameter carries an unusable {field}: {value!r}")
 
     def _fetch_limit_message(what: str, total: int) -> str:
         return (
@@ -1078,10 +1449,14 @@ def register(mcp: FastMCP) -> None:
                 "expected_price is only valid with scope='row' and confirm=true."
             )
 
+        if not confirm:
+            await _reconcile_legacy_sale(sale_param_id)
         row = _price_row(await crud_get_by_id(
             "/rest/api/goodSaleParam", sale_param_id,
             fresh=bool(confirm and expected_price),
         ))
+        if normalize_record_id(row["id"], label="goodSaleParam") != sale_param_id:
+            raise reportable_error("Vetmanager returned a different sale parameter.")
         if str(row.get("price_formation") or "") == "increase":
             raise ToolInputError(
                 f"Sale parameter {sale_param_id} derives its price from a markup "
@@ -1248,6 +1623,13 @@ def register(mcp: FastMCP) -> None:
                 "that large is done from a report and by hand, not by one agent call."
             )
 
+        for item in targets:
+            item_id = normalize_record_id(item.get("id"), label="goodSaleParam")
+            if await sale_setting_attempts.pending(item_id) is not None:
+                raise ToolInputError(
+                    "A sale setting write is pending or unconfirmed. Verify the failed row with a fresh preview before a new price write."
+                )
+
         plan: list[dict] = []
         for item in writable:
             item_id = int(item.get("id") or 0)
@@ -1334,47 +1716,58 @@ def register(mcp: FastMCP) -> None:
 
         for index, item in enumerate(plan):
             item_id = item["sale_param_id"]
-            try:
-                await crud_update(
-                    "/rest/api/goodSaleParam", item_id, {"price": item["target"]}
-                )
-                acknowledged_writes += 1
-            except Exception as exc:
-                status_code = getattr(exc, "status_code", None)
-                return _incomplete(
-                    index,
-                    phase="put",
-                    reason=_reason(exc),
-                    acknowledged=False,
-                    write_state="not_written" if status_code == 404 else "unknown",
-                )
+            async with sale_setting_attempts.verification_owner() as owner:
+                try:
+                    receipt, attempt = await _guarded_sale_update(
+                        item_id, {"price": item["target"]}, expected_value=item["before"], owner=owner,
+                    )
+                    if isinstance(receipt, dict) and receipt.get("success") is False:
+                        return _incomplete(
+                            index, phase="put", reason={"code": "upstream_rejected", "message": "Vetmanager rejected the price update."},
+                            acknowledged=False, write_state="not_written",
+                        )
+                    acknowledged_writes += 1
+                except Exception as exc:
+                    status_code = getattr(exc, "status_code", None)
+                    return _incomplete(
+                        index,
+                        phase="put",
+                        reason=_reason(exc),
+                        acknowledged=False,
+                        write_state="not_written" if status_code == 404 else "unknown",
+                    )
 
-            try:
-                after = _price_row(await crud_get_by_id("/rest/api/goodSaleParam", item_id))
-                after_price = _money(after.get("price"), field="price")
-            except Exception as exc:
-                return _incomplete(
-                    index, phase="verify", reason=_reason(exc),
-                    acknowledged=True, write_state="unknown",
-                )
-            if after_price != Decimal(item["target"]):
-                return _incomplete(
-                    index,
-                    phase="verify",
-                    reason={
-                        "code": "verification_mismatch",
-                        "message": "The read-back price did not match the requested target.",
-                    },
-                    acknowledged=True,
-                    write_state="unknown",
-                )
-            updated.append({
-                "sale_param_id": item_id,
-                "clinic_id": item["clinic_id"],
-                "before": item["before"],
-                "target": item["target"],
-                "after": after.get("price"),
-            })
+                try:
+                    after = _price_row(await crud_get_by_id("/rest/api/goodSaleParam", item_id, fresh=True))
+                    if normalize_record_id(after["id"], label="goodSaleParam") != item_id:
+                        raise reportable_error("Vetmanager returned a different sale parameter during verification.")
+                    after_price = _money(after.get("price"), field="price")
+                except Exception as exc:
+                    await sale_setting_attempts.record_outcome(attempt, uncertain=True, acknowledged=True)
+                    return _incomplete(
+                        index, phase="verify", reason=_reason(exc),
+                        acknowledged=True, write_state="unknown",
+                    )
+                if after_price != Decimal(item["target"]):
+                    await sale_setting_attempts.record_outcome(attempt, uncertain=True, acknowledged=True)
+                    return _incomplete(
+                        index,
+                        phase="verify",
+                        reason={
+                            "code": "verification_mismatch",
+                            "message": "The read-back price did not match the requested target.",
+                        },
+                        acknowledged=True,
+                        write_state="unknown",
+                    )
+                await sale_setting_attempts.release(attempt)
+                updated.append({
+                    "sale_param_id": item_id,
+                    "clinic_id": item["clinic_id"],
+                    "before": item["before"],
+                    "target": item["target"],
+                    "after": after.get("price"),
+                })
 
         first = updated[0] if updated else {}
         return {

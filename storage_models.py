@@ -274,6 +274,25 @@ class GoodCombinationAttempt(Base):
     tag_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
+class SaleSettingAttempt(Base):
+    """An exclusive, durable reservation for one upstream sale parameter."""
+
+    __tablename__ = "sale_setting_attempts"
+
+    resource_digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    attempt_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    expected_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    expected_catalogue_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    before_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    uncertain: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    acknowledged: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    dispatched: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    reserved_until: Mapped[int] = mapped_column(Integer, nullable=False)
+    terminal_status: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    terminal_receipt: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
 class VetmanagerConnection(Base):
     """Stored Vetmanager auth configuration for one service account."""
 

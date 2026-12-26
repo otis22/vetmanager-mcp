@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import httpx
 import pytest
+
+pytestmark = pytest.mark.usefixtures("sale_setting_storage")
 import respx
 
 from server import mcp

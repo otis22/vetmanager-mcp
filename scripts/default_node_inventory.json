@@ -504,8 +504,8 @@
     "sha256": "863f1b37d43a448f26f0c0c03bb5ad768c7c06d25e06fd28e492428dd48cbeb6"
   },
   "tests/test_stage265_denial_reaches_the_agent.py": {
-    "count": 142,
-    "sha256": "561c01d308042fb95803c50b5b34631c76b49dfbd04ed0a6e7a829a48c57ae75"
+    "count": 143,
+    "sha256": "38882cf923ede5ac5f2afcdb5fbe5278451d97e7a8a1cb8a84bb427593878f7e"
   },
   "tests/test_stage265_error_text_matching.py": {
     "count": 19,
@@ -872,8 +872,8 @@
     "sha256": "0b888684a92100364d82b7e0785955740af5250f8523d4ffe2b9503da2fd99c8"
   },
   "tests/test_stage356_sale_param_status.py": {
-    "count": 9,
-    "sha256": "d88378fcbc413da6901d1ffe151c7632f25b2d7eaedbd7d71e9c9da09888da57"
+    "count": 10,
+    "sha256": "e2179051ebc83de662df452c5ae0cdbeebf29bdf8000a15f4303fc7866de9224"
   },
   "tests/test_stage359_activation_journal_scan.py": {
     "count": 3,
@@ -1630,6 +1630,30 @@
   "tests/test_stage563_sale_markup.py": {
     "count": 13,
     "sha256": "6feaec8b69afd35090b303c196c497249327e1ab6ac6c16adb35bd5328fc6e7b"
+  },
+  "tests/test_stage564_operator_entrypoints.py": {
+    "count": 1,
+    "sha256": "4bea7d4e43942880baebfea35aaa72e588d1d4b20befac72b2b5b8fbdc514de6"
+  },
+  "tests/test_stage564_operator_host.py": {
+    "count": 52,
+    "sha256": "393c999523128984d180e5fbdbf7e2ae1cb637b373a35612454970186ed8cca4"
+  },
+  "tests/test_stage564_operator_pagination.py": {
+    "count": 3,
+    "sha256": "f43a559848c1d2143742307c02d48a4ee93334cbd542e3483a9de69a16535852"
+  },
+  "tests/test_stage564_operator_recovery.py": {
+    "count": 39,
+    "sha256": "f33db07e7f5597a7cc530b6cd317a2423b680201954bf2e7ac7b48f3cfa794e7"
+  },
+  "tests/test_stage564_operator_ru.py": {
+    "count": 44,
+    "sha256": "3c316a1a44605d56c13db772734117f157e4faade829fa2220432cb5d88e8dbf"
+  },
+  "tests/test_stage564_sale_price_range.py": {
+    "count": 63,
+    "sha256": "9c5ba84d80a8c319a69bfdbfda5b4122a32fb1596a40ecef57657e00552cf533"
   },
   "tests/test_stage87_post_migration.py": {
     "count": 8,

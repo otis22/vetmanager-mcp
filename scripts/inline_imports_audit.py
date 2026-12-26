@@ -32,6 +32,10 @@ EXCLUDED_PARTS = {
 
 ALLOWLIST: dict[tuple[str, str, str], str] = {
     (
+        "scripts/sale_setting_operator.py", "main",
+        "from scripts.sale_setting_operator_ru import PublishedRU",
+    ): "Breaks the operator CLI -> RU implementation -> shared EU operator cycle.",
+    (
         "secret_manager.py",
         "validate_required_secrets",
         "from web_auth import get_web_session_secret",

@@ -25,6 +25,7 @@ from scripts.stage385_release import IMAGE_ID, SHA, make_rollback_manifest, writ
 from scripts.quiesce_mcp_slot import _drain_finished, _wait_write_fence
 from scripts.update_env_secret import update_env_secret
 from scripts.availability_probe import _service_health_url
+from scripts.sale_setting_operation_lock import operation_lock, require_operation_owner
 from oauth_metadata import DEFAULT_SITE_BASE_URL
 
 
@@ -338,6 +339,12 @@ def _stop_old(project: str, slots: tuple[str, ...], *, fence: bool = False) -> N
 
 
 def deploy(release: Path, live: Path, sha: str, *, site: Path = SITE, pepper: str) -> None:
+    with operation_lock(live):
+        require_operation_owner(live)
+        _deploy_locked(release, live, sha, site=site, pepper=pepper)
+
+
+def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pepper: str) -> None:
     if not SHA.fullmatch(sha) or release.name != sha or not (release / "docker-compose.yml").is_file():
         raise ValueError("Release directory/SHA mismatch")
     if not pepper or "\n" in pepper or "\r" in pepper:

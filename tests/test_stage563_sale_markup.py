@@ -4,15 +4,18 @@ import json
 
 import httpx
 import pytest
+
 import respx
 
 from exceptions import AuthError
 from server import mcp
 from tests.runtime_factories import patch_runtime_credentials
-from token_scopes import SCOPE_INVENTORY_WRITE, required_scope_for_request
+from token_scopes import SCOPE_INVENTORY_READ, SCOPE_INVENTORY_WRITE, required_scope_for_request
 from tool_access_registry import TOOL_REQUIRED_SCOPES, TOKEN_PRESET_SCOPES
 from tool_scope_security import visible_tools_for_scopes
 from vetmanager_client import VetmanagerClient
+
+pytestmark = pytest.mark.usefixtures("sale_setting_storage")
 
 TOOL = "update_good_sale_markup"
 BASE = "https://stage563.vetmanager.cloud"
@@ -23,6 +26,8 @@ ROW = {
     "min_price": "10.0000000000", "max_price": "20.0000000000", "coefficient": 1,
     "is_last": 1, "unitSale": {"title": "шт."},
 }
+
+
 
 
 def mocks():
@@ -59,6 +64,7 @@ async def call(*, scopes=None, **changes):
 @respx.mock
 async def test_preview_confirmation_preserves_all_other_fields():
     row, card, read, put = mocks()
+    row["coefficient"] = "0.5"
     preview = await call()
     assert preview["applicable"] is True
     assert preview["current_markup_percent"] == ROW["markup"]
@@ -75,12 +81,13 @@ async def test_preview_confirmation_preserves_all_other_fields():
         await call(confirm=True, confirmation=preview["confirmation"], new_markup_percent="0")
     assert put.call_count == 0
 
+    preview = await call()
     result = await call(confirm=True, confirmation=preview["confirmation"])
     assert put.call_count == 1
     assert read.call_count >= 4
     assert result["applied"] is result["verified"] is True
     assert result["after"] == "30.1250000000"
-    assert row == dict(ROW, markup=result["after"])
+    assert row == dict(ROW, coefficient="0.5", markup=result["after"])
     with pytest.raises(Exception, match="preview again"):
         await call(confirm=True, confirmation=preview["confirmation"])
     assert put.call_count == 1
@@ -114,6 +121,7 @@ async def test_stale_price_or_cost_blocks_confirmation():
     with pytest.raises(Exception, match="preview again"):
         await call(confirm=True, confirmation=preview["confirmation"])
     row["price"] = ROW["price"]
+    preview = await call()
     card["prime_cost"] = "200.00"
     with pytest.raises(Exception, match="preview again"):
         await call(confirm=True, confirmation=preview["confirmation"])
@@ -133,7 +141,7 @@ async def test_unknown_put_reconciles_once_without_claiming_acknowledgement():
     preview = await call()
     result = await call(confirm=True, confirmation=preview["confirmation"])
     assert put.call_count == 1
-    assert read.call_count == 3
+    assert read.call_count == 4
     assert result["applied"] is False
     assert result["verified"] is True
     assert result["write_acknowledged"] is False
@@ -154,7 +162,7 @@ async def test_definitive_put_denial_remains_an_error(http_status, message):
     with pytest.raises(Exception, match=message):
         await call(confirm=True, confirmation=preview["confirmation"])
     assert put.call_count == 1
-    assert read.call_count == 2
+    assert read.call_count == 3
 
 
 @pytest.mark.asyncio
@@ -244,7 +252,7 @@ async def test_decimal_bounds_and_read_only_denial():
 
 
 def test_catalogue_and_rest_write_scope():
-    assert TOOL_REQUIRED_SCOPES[TOOL] == (SCOPE_INVENTORY_WRITE,)
+    assert TOOL_REQUIRED_SCOPES[TOOL] == (SCOPE_INVENTORY_READ, SCOPE_INVENTORY_WRITE)
     assert required_scope_for_request("PUT", "/rest/api/goodSaleParam/38") == SCOPE_INVENTORY_WRITE
 
     class Tool:
@@ -253,3 +261,4 @@ def test_catalogue_and_rest_write_scope():
 
     assert visible_tools_for_scopes([Tool()], TOKEN_PRESET_SCOPES["inventory"])
     assert not visible_tools_for_scopes([Tool()], TOKEN_PRESET_SCOPES["read_only"])
+    assert not visible_tools_for_scopes([Tool()], (SCOPE_INVENTORY_WRITE,))

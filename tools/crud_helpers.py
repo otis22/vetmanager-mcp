@@ -206,12 +206,14 @@ async def crud_create(endpoint: str, payload: dict) -> dict:
     )
 
 
-async def crud_update(endpoint: str, entity_id: int, payload: dict) -> dict:
+async def crud_update(
+    endpoint: str, entity_id: int, payload: dict, *, client: VetmanagerClient | None = None,
+) -> dict:
     """PUT an updated entity."""
     return await _instrumented_call(
         endpoint,
         "PUT",
-        lambda: VetmanagerClient().put(f"{endpoint}/{entity_id}", json=payload),
+        lambda: (client or VetmanagerClient()).put(f"{endpoint}/{entity_id}", json=payload),
         operation="update",
     )
 

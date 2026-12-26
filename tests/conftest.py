@@ -468,6 +468,15 @@ def browser_account_cleanup(prepared_web_db) -> Generator[BrowserAccountCleanup,
 
 
 @pytest_asyncio.fixture
+async def sale_setting_storage(tmp_path, monkeypatch, sqlite_session_factory_builder):
+    """Keep sale-row reservations isolated for each public-tool scenario."""
+    factory = await sqlite_session_factory_builder(tmp_path / "sale-settings.db")
+    monkeypatch.setattr(storage, "get_session_factory", lambda: factory)
+    monkeypatch.setenv("WEB_SESSION_SECRET", "synthetic-sale-settings-secret")
+    return factory
+
+
+@pytest_asyncio.fixture
 async def sqlite_session_factory_builder():
     """Build disposable SQLite session factories for async tests."""
     engines = []
