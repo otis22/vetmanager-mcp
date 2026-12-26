@@ -177,7 +177,7 @@ async def test_update_good():
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_update_good_tool():
+async def test_update_good_tool(sale_setting_storage):
     billing_mock()
     route = respx.put(f"{BASE}/rest/api/good/15").mock(
         return_value=httpx.Response(200, json={"data": {"id": 15, "title": "Updated Good"}})
@@ -513,6 +513,7 @@ async def test_delete_client_tool_404_raises_not_found_error():
     ],
 )
 @respx.mock
+@pytest.mark.usefixtures("sale_setting_storage")
 async def test_mutation_tools_error_paths_raise_toolerror(
     tool_name,
     route_method,

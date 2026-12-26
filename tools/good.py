@@ -1,11 +1,15 @@
+import asyncio
 import json
 from typing import Any
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from pydantic import StrictBool
 
-from filters import OptionalFilterList
+import sale_setting_attempts as attempts
+from filters import OptionalFilterList, build_list_query_params, in_ as _filter_in
 from filters import FILTER_FIELDS_BY_ENTITY, eq as _filter_eq, like as _filter_like
+from pet_status_confirmation import consume, issue
 from tools.crud_helpers import (
     crud_create, crud_get_by_id, crud_list, crud_update, extract_list_page,
     normalize_record_id, unwrap_single_record,
@@ -20,6 +24,10 @@ INVOICE_GOODS_MAX_PAGES = 5
 INVOICE_GOODS_MAX_INSPECTED = 500
 INVOICE_GOODS_MAX_TAG_IDS = 50
 INVOICE_GOODS_MAX_OFFSET = 10_000
+_GOOD_PATH = "/rest/api/good"
+_FLAG_PURPOSE = "good-for-combination"
+_CARD_FIELDS = frozenset({"id", "title", "group_id", "unit_storage_id", "is_active", "is_for_sale", "for_combination"})
+_CARD_RELATIONS = frozenset({"goodSaleParams", "group", "unitStorage"})
 
 
 def _data_rows(payload: dict, key: str) -> list[dict]:
@@ -83,6 +91,45 @@ def _normalize_invoice_good_row(row: dict, *, tag: dict | None) -> dict:
     if tag is not None:
         normalized["combination"] = tag
     return normalized
+
+
+def _invoice_card_id(invoice_good_id: object) -> int | None:
+    parts = str(invoice_good_id).split("_")
+    if len(parts) not in (1, 3) or any(not part.isascii() or not part.isdecimal() for part in parts):
+        return None
+    return _positive_int(parts[0])
+
+
+async def _add_invoice_card_flags(items: list[dict]) -> None:
+    standalone = [(row, _invoice_card_id(row["invoice_good_id"])) for row in items if not row["is_combination"]]
+    for row, _ in standalone:
+        row["for_combination"] = None
+    ids = {card_id for _, card_id in standalone if card_id is not None}
+    if not ids:
+        return
+
+    client = VetmanagerClient()
+    params = build_list_query_params(len(ids), 0, filters=[_filter_in("id", sorted(ids))])
+    flags: dict[int, bool | None] = {}
+    try:
+        payload = await client.get(_GOOD_PATH, params=params, cache=False, retry=False)
+        if client.last_response_status_code != 200:
+            return
+        cards, total = extract_list_page(payload, endpoint=_GOOD_PATH, entity_key="good")
+        if len(cards) > len(ids) or (total is not None and total != len(cards)):
+            return
+        for card in cards:
+            card_id = normalize_record_id(card.get("id"), label="good")
+            if card_id not in ids or card_id in flags:
+                return
+            flag = str(card.get("for_combination"))
+            flags[card_id] = (flag == "1") if flag in ("0", "1") else None
+    except (VetmanagerError, ToolError, json.JSONDecodeError, UnicodeDecodeError):
+        return
+
+    for row, card_id in standalone:
+        if card_id is not None:
+            row["for_combination"] = flags.get(card_id)
 
 
 async def _vm_get(path: str, *, params: dict[str, Any] | None = None) -> dict:
@@ -261,6 +308,86 @@ async def _should_transfer_good(good_id: int, target_group_id: int) -> bool:
     return True
 
 
+async def _flag_snapshot(good_id: int) -> dict:
+    client = VetmanagerClient()
+    result = await client.get(f"{_GOOD_PATH}/{good_id}", cache=False)
+    card = unwrap_single_record(result, "good")
+    if (client.last_response_status_code != 200 or card is None or result.get("success") is not True
+            or str(card.get("id")) != str(good_id) or not _CARD_FIELDS <= card.keys()
+            or not isinstance(card["title"], str) or not card["title"].strip()):
+        raise reportable_error(f"Ветменеджер вернул неполную или другую карточку вместо позиции №{good_id}.")
+    flag = str(card["for_combination"])
+    if flag not in ("0", "1"):
+        raise reportable_error(f"Ветменеджер не подтвердил признак «Для комбинаций» у позиции №{good_id}.")
+    return {key: int(flag) if key == "for_combination" else value
+            for key, value in card.items() if key not in _CARD_RELATIONS}
+
+
+async def _check_card_attempt(good_id: int, *, reconcile_flag: bool = False) -> None:
+    pending = await attempts.pending(good_id, kind="good_flag")
+    if pending is None or (not pending.dispatched and await attempts.abandon_expired(pending)):
+        return
+    if (reconcile_flag and pending.kind == "good_flag" and pending.dispatched and pending.uncertain
+            and pending.acknowledged and pending.terminal_status == 201):
+        card = await _flag_snapshot(good_id)
+        if (pending.terminal_receipt == _flag_receipt(good_id, card["for_combination"])
+                and attempts.state_digest({"row": card}, pending.kind) == pending.expected_digest
+                and await VetmanagerClient().invalidate_cached_reads(_GOOD_PATH)):
+            await attempts.release(pending)
+            return
+    raise ToolInputError("Исход записи карточки ещё не подтверждён. Сначала сверьте предыдущую попытку.")
+
+
+def _flag_receipt(good_id: int, flag: int) -> str:
+    return json.dumps({"good_id": good_id, "for_combination": flag})
+
+
+def _card_write_record(receipt: object, good_id: int, *, allow_flat: bool = False) -> dict | None:
+    data = receipt.get("data") if isinstance(receipt, dict) else None
+    if not isinstance(data, dict):
+        return None
+    expected_id = str(good_id)
+    for envelope in (receipt, data):
+        if str(envelope.get("id", good_id)) != expected_id or str(envelope.get("totalCount", 1)) != "1":
+            return None
+    record = data.get("good", data if allow_flat else None)
+    if not isinstance(record, dict) or str(record.get("id")) != expected_id:
+        return None
+    return record
+
+
+def _card_write_uncertain(client: VetmanagerClient) -> bool:
+    status = client.last_response_status_code
+    return client.write_dispatch_started and (status is None or status == 408 or not 400 <= status < 500)
+
+
+async def _reserve_good_card(good_id: int, card: dict, target: dict, kind: str) -> attempts.SaleSettingAttempt:
+    attempt = await attempts.claim({"row": card}, target, kind)
+    try:
+        if kind == "good_flag":
+            current = await _flag_snapshot(good_id)
+            if attempts.state_digest({"row": current}, kind) != attempt.before_digest:
+                raise ToolInputError("Карточка изменилась. Выполните предпросмотр заново.")
+        await attempts.mark_dispatched(attempt)
+    except BaseException:
+        await asyncio.shield(attempts.release(attempt))
+        raise
+    return attempt
+
+
+async def _write_reserved_card(
+    good_id: int, target: dict, attempt: attempts.SaleSettingAttempt, client: VetmanagerClient,
+) -> dict:
+    try:
+        return await crud_update(_GOOD_PATH, good_id, target, client=client)
+    except BaseException:
+        if not _card_write_uncertain(client):
+            await asyncio.shield(attempts.release(attempt))
+        elif attempt.kind == "good_flag":
+            await asyncio.shield(client.invalidate_cached_reads(_GOOD_PATH))
+        raise
+
+
 def register(mcp: FastMCP) -> None:
 
     @mcp.tool
@@ -272,7 +399,7 @@ def register(mcp: FastMCP) -> None:
         category_id: int = 0,
         include_template_combinations: bool = False,
     ) -> dict:
-        """Search invoice-ready goods, services, and ordinary combinations.
+        """Search goods, services, and ordinary combinations for an invoice.
 
         Args:
             query: Text search mapped to Vetmanager search_query.
@@ -398,6 +525,7 @@ def register(mcp: FastMCP) -> None:
         if upstream_pages_fetched >= INVOICE_GOODS_MAX_PAGES and len(accepted) < limit:
             overfetch_cap_reached = True
 
+        await _add_invoice_card_flags(accepted)
         return {
             "success": True,
             "message": "",
@@ -519,6 +647,8 @@ def register(mcp: FastMCP) -> None:
     ) -> dict:
         """Get a good (product or service) by its unique ID.
 
+        The card includes for_combination (1 = Для комбинаций, 0 = off).
+
         Args:
             good_id: Unique numeric ID of the good.
         """
@@ -612,4 +742,95 @@ def register(mcp: FastMCP) -> None:
             payload["prime_cost"] = prime_cost
         if description:
             payload["description"] = description
-        return await crud_update("/rest/api/good", good_id, payload)
+        await _check_card_attempt(good_id)
+        client = VetmanagerClient()
+        attempt = await _reserve_good_card(good_id, {"id": good_id}, payload, "good_edit")
+        receipt = await _write_reserved_card(good_id, payload, attempt, client)
+        if isinstance(receipt, dict) and client.last_response_status_code in (200, 201):
+            if (receipt.get("success") is False
+                    or (receipt.get("success", True) is True
+                        and _card_write_record(receipt, good_id, allow_flat=True) is not None)):
+                await attempts.release(attempt)
+        return receipt
+
+    @mcp.tool
+    async def set_good_for_combination(
+        good_id: PositiveReferenceIdParam,
+        for_combination: StrictBool,
+        confirm: StrictBool = False,
+        confirmation: str = "",
+    ) -> dict:
+        """Preview or confirm the «Для комбинаций» flag of one existing product or service.
+
+        Preview explains standalone invoice selection. Present it to the user before
+        asking them to approve. Run again with confirm=true and the preview token.
+
+        Domain synonyms: для комбинаций, отдельный подбор, позиция прайса.
+
+        Args:
+            good_id: Exact catalog card ID, as returned by get_good_by_id.
+            for_combination: True enables «Для комбинаций». False clears it.
+            confirm: False previews the change. True applies the approved preview.
+            confirmation: Single-use token from the preview, valid for 10 minutes.
+        """
+        if confirm != bool(confirmation):
+            raise ToolInputError("Confirmation is required only with confirm=true.")
+        await _check_card_attempt(good_id, reconcile_flag=True)
+        card = await _flag_snapshot(good_id)
+        await _check_card_attempt(good_id)
+        current = bool(card["for_combination"])
+        target = {"for_combination": int(for_combination)}
+        context = {"snapshot": card, "target": target}
+        effect = (
+            "Позиция скрывается при самостоятельном подборе в обычном и быстром счёте Ветменеджера."
+            if for_combination else
+            "Ограничение самостоятельного подбора снимается. Действуют остальные условия продажи."
+        )
+        result = {
+            "good": {"id": good_id, "title": card["title"]},
+            "current_for_combination": current, "new_for_combination": for_combination,
+            "standalone_invoice_selection": "hidden" if for_combination else "subject_to_sale_conditions",
+            "effect": f"{effect} Признак действует на карточку во всех филиалах. "
+                      "Подбор MCP search_invoice_goods сохраняет строку и показывает значение признака.",
+            "applied": False,
+        }
+        if confirm:
+            consume(confirmation, context, purpose=_FLAG_PURPOSE)
+        if current == for_combination:
+            return {**result, "status": "unchanged", "verified": True, "after": current}
+        if not confirm:
+            return {**result, "status": "preview", "confirmation": issue(context, purpose=_FLAG_PURPOSE)}
+
+        client = VetmanagerClient()
+        attempt = await _reserve_good_card(good_id, card, target, "good_flag")
+        try:
+            receipt = await _write_reserved_card(good_id, target, attempt, client)
+        except (VetmanagerError, json.JSONDecodeError, UnicodeDecodeError):
+            if not _card_write_uncertain(client):
+                raise
+            receipt = None
+        status = client.last_response_status_code
+        if isinstance(receipt, dict) and receipt.get("success") is False and status in (200, 201):
+            await attempts.release(attempt)
+            raise reportable_error("Ветменеджер отклонил изменение признака «Для комбинаций».")
+        updated = _card_write_record(receipt, good_id)
+        acknowledged = (status == 201 and updated is not None and receipt.get("success") is True
+                        and str(updated.get("for_combination")) == str(target["for_combination"]))
+        attempt.terminal_status = 201 if acknowledged else None
+        attempt.terminal_receipt = _flag_receipt(good_id, target["for_combination"]) if acknowledged else None
+        verified = False
+        try:
+            observed = await _flag_snapshot(good_id)
+            verified = acknowledged and attempts.state_digest({"row": observed}, "good_flag") == attempt.expected_digest
+        except (VetmanagerError, ToolError, json.JSONDecodeError, UnicodeDecodeError):
+            pass
+        finally:
+            if not verified:
+                await asyncio.shield(attempts.record_outcome(attempt, uncertain=True, acknowledged=acknowledged))
+        if verified:
+            await asyncio.shield(attempts.release(attempt))
+            return {**result, "status": "updated", "applied": True, "verified": True,
+                    "write_acknowledged": True, "after": for_combination}
+        return {**result, "status": "verification_unknown", "verified": False,
+                "write_acknowledged": acknowledged,
+                "next_step": "Перечитайте карточку и сверьте исход предыдущей попытки перед записью."}

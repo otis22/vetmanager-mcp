@@ -1080,9 +1080,13 @@ SPECIAL_TOOL_DESCRIPTIONS: dict[str, str] = {
         "тип расписания, тип смены, рабочие часы, timesheet type."
     ),
     "search_invoice_goods": (
-        "Search invoice-ready goods, services, and goodTag combinations for adding "
-        "to an invoice. Use instead of get_goods when the user needs номенклатура "
-        "для счёта, прайс-позиции, ordinary combinations, or invoice-ready IDs. "
+        "Search goods, services, and goodTag combinations for an invoice. Use "
+        "instead of get_goods when the user needs номенклатура для счёта, "
+        "прайс-позиции, ordinary combinations, or invoice item IDs. "
+        "For standalone rows, for_combination=true marks «Для комбинаций», "
+        "false means the flag is off, and null means the flag could not be verified. "
+        "Exclude marked rows when choosing an item to sell on its own, and "
+        "retain them when the task needs the full result list. "
         "Use get_goods instead for plain catalog lookup or product metadata. "
         "Default excludes template combinations; set include_template_combinations=true "
         "only when templates are explicitly needed. Domain synonyms: комбинация, "

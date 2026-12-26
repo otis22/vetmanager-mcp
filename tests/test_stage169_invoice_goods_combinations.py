@@ -91,6 +91,9 @@ async def test_search_invoice_goods_returns_plain_good_without_goodtag_enrichmen
     goodtag_route = respx.get(f"{BASE}/rest/api/goodTag").mock(
         return_value=httpx.Response(200, json=_goodtag_payload([]))
     )
+    cards_route = respx.get(f"{BASE}/rest/api/good").respond(
+        200, json=_products_payload([{"id": 494, "for_combination": 0}], total=1),
+    )
 
     headers_patch, runtime_patch = bearer_runtime_patch()
     with headers_patch, runtime_patch:
@@ -108,8 +111,73 @@ async def test_search_invoice_goods_returns_plain_good_without_goodtag_enrichmen
     assert row["is_combination"] is False
     assert row["combination_tag_id"] is None
     assert row["is_template"] is False
+    assert row["for_combination"] is False
+    assert cards_route.call_count == 1
     assert "combination" not in row
     assert payload["metadata"]["warnings"] == []
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_search_reads_flags_once_for_returned_standalone_cards_and_keeps_all_items():
+    billing_mock()
+    rows = [
+        {"id": "494_968_0", "name": "First"},
+        {"id": "494_969_0", "name": "First in another sale unit"},
+        {"id": "495_970_0", "name": "Second"},
+        {"id": "496_971_0", "name": "Unknown"},
+        _combination_row(7),
+        {"id": "497_972_0", "name": "Beyond limit"},
+    ]
+    respx.get(f"{BASE}/rest/api/good/productsDataForInvoice").respond(200, json=_products_payload(rows))
+    respx.get(f"{BASE}/rest/api/goodTag").respond(
+        200, json=_goodtag_payload([{"id": 7, "is_template": 0}]),
+    )
+    cards = [{"id": 494, "for_combination": 1}, {"id": 495, "for_combination": "0"}]
+    cards_route = respx.get(f"{BASE}/rest/api/good").mock(side_effect=lambda _: httpx.Response(
+        200, json=_products_payload(cards, total=len(cards)),
+    ))
+    headers, runtime = bearer_runtime_patch()
+    with headers, runtime:
+        first = _structured(await mcp.call_tool("search_invoice_goods", {"limit": 5}))["data"]
+        cards[0]["for_combination"] = 0
+        fresh = _structured(await mcp.call_tool("search_invoice_goods", {"limit": 5}))["data"]
+
+    assert [row["invoice_good_id"] for row in first["items"]] == [row["id"] for row in rows[:5]]
+    assert first["metadata"]["accepted_count"] == 5
+    assert [row["for_combination"] for row in first["items"][:4]] == [True, True, False, None]
+    assert [row["for_combination"] for row in fresh["items"][:4]] == [False, False, False, None]
+    assert "for_combination" not in first["items"][4]
+    assert first["items"][4]["is_combination"] is True
+    assert cards_route.call_count == 2
+    for request in cards_route.calls:
+        params = request.request.url.params
+        assert params["limit"] == "3" and params["offset"] == "0"
+        assert json.loads(params["filter"]) == [{"property": "id", "value": [494, 495, 496], "operator": "IN"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply", ["duplicate", "other-card", "timeout"])
+@respx.mock
+async def test_search_keeps_the_item_when_the_card_flag_cannot_be_confirmed(reply):
+    billing_mock()
+    row = {"id": "494_968_0", "name": "Consultation"}
+    respx.get(f"{BASE}/rest/api/good/productsDataForInvoice").respond(200, json=_products_payload([row]))
+    route = respx.get(f"{BASE}/rest/api/good")
+    if reply == "timeout":
+        route.mock(side_effect=httpx.ReadTimeout("flag lookup timed out"))
+    else:
+        cards = [{"id": 494, "for_combination": 0}, {"id": 494, "for_combination": 1}]
+        if reply == "other-card":
+            cards = [{"id": 495, "for_combination": 0}]
+        route.respond(200, json=_products_payload(cards, total=len(cards)))
+    headers, runtime = bearer_runtime_patch()
+    with headers, runtime:
+        result = _structured(await mcp.call_tool("search_invoice_goods", {"limit": 1}))["data"]
+    assert result["metadata"]["accepted_count"] == 1
+    assert result["items"][0]["invoice_good_id"] == row["id"]
+    assert result["items"][0]["for_combination"] is None
+    assert route.call_count == 1
 
 
 @pytest.mark.asyncio

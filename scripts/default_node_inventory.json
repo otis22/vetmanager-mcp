@@ -360,8 +360,8 @@
     "sha256": "bdaaf69d427a2053a958bbc457655b5a2f9c4ed5b4210e12fb2fda30a9163932"
   },
   "tests/test_stage169_invoice_goods_combinations.py": {
-    "count": 15,
-    "sha256": "73b3df63ba966770827f37eb346ad5a8b555abb8059cfdd6bd5f8d6df237c4d2"
+    "count": 19,
+    "sha256": "2ffebe8614a4728643ffc31ced406dea6be98573e886e76e6cd5f5542bdbd3bd"
   },
   "tests/test_stage170_report_ai_tools.py": {
     "count": 47,
@@ -504,8 +504,8 @@
     "sha256": "863f1b37d43a448f26f0c0c03bb5ad768c7c06d25e06fd28e492428dd48cbeb6"
   },
   "tests/test_stage265_denial_reaches_the_agent.py": {
-    "count": 143,
-    "sha256": "38882cf923ede5ac5f2afcdb5fbe5278451d97e7a8a1cb8a84bb427593878f7e"
+    "count": 144,
+    "sha256": "a223f4fc7d8986222b40ca9dacb9a29690a001a7d58a83e97523123f44bdaf0a"
   },
   "tests/test_stage265_error_text_matching.py": {
     "count": 19,
@@ -976,8 +976,8 @@
     "sha256": "4673f42ab88bb24bd8ed4ee925cd506ba009ed6d663aa161e1b5c7853f7b62f6"
   },
   "tests/test_stage385_deploy_path.py": {
-    "count": 25,
-    "sha256": "d51543c821e5e1cf3df257a587951c82ad5fc527b3b965951380abfac46c17bb"
+    "count": 30,
+    "sha256": "d66d20b9760f5dce66627a53f76edf310a9981f64b8d74ffbcb8ebc5f0be2c0a"
   },
   "tests/test_stage385_execution_admission.py": {
     "count": 1,
@@ -1655,6 +1655,10 @@
     "count": 63,
     "sha256": "9c5ba84d80a8c319a69bfdbfda5b4122a32fb1596a40ecef57657e00552cf533"
   },
+  "tests/test_stage565_good_for_combination.py": {
+    "count": 33,
+    "sha256": "9d8f13fae0aee2452c1f82df2b4f065bafb9f5f697b7c549e8818227ebccdf07"
+  },
   "tests/test_stage87_post_migration.py": {
     "count": 8,
     "sha256": "a57d9b48d50ed35aa08ce1052d8bc74eed75f38064f72945d09ccdb804e83967"
@@ -1700,8 +1704,8 @@
     "sha256": "4a449378447ab77c3f673794e55af0c283d40c5b0e93c50992726c781641c06d"
   },
   "tests/test_tools_list_schema.py": {
-    "count": 40,
-    "sha256": "b2627f1f6b219dff41b97d5b3b068b3fd9a38df03f12698dc5e88c60fbc12440"
+    "count": 41,
+    "sha256": "2773208fbb200c1789018799e110f58ede678381cb2e06e3db84fd864352ad19"
   },
   "tests/test_user_privacy.py": {
     "count": 13,

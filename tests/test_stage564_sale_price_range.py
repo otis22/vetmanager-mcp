@@ -1024,6 +1024,9 @@ async def test_legacy_recovery_refreshes_a_warm_invoice_catalogue():
     row['price'] = '100'
     respx.get(f'{BASE}/rest/api/goodSaleParam').mock(side_effect=lambda _: httpx.Response(200, json={
         'success': True, 'data': {'goodSaleParam': [row], 'totalCount': 1}}))
+    respx.get(f'{BASE}/rest/api/good').respond(200, json={
+        'success': True, 'data': {'good': [{'id': 34, 'for_combination': 0}], 'totalCount': 1},
+    })
 
     def lost_receipt(request):
         row.update(json.loads(request.content))

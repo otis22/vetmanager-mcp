@@ -221,6 +221,14 @@ class TestToolsListSchema:
         assert "get_medical_cards" in tools["get_medical_cards_by_date"]["description"]
         assert "get_medical_cards" in tools["get_medical_cards_by_client_id"]["description"]
 
+    def test_invoice_picker_description_exposes_flag_semantics(self, all_tool_exports):
+        tools = _tools_by_name(all_tool_exports)
+        description = tools["search_invoice_goods"]["description"]
+        assert "for_combination=true" in description
+        assert "false means the flag is off" in description
+        assert "null means the flag could not be verified" in description
+        assert "sell on its own" in description and "full result list" in description
+
         assert "get_average_invoice" in tools["get_revenue_summary"]["description"]
         assert "get_revenue_summary" in tools["get_average_invoice"]["description"]
 

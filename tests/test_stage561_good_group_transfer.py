@@ -22,7 +22,7 @@ def _record(key, **record):
 
 
 @pytest.fixture
-def routes():
+def routes(sale_setting_storage):
     with respx.mock(assert_all_called=False) as router:
         router.get(f"https://billing-api.vetmanager.cloud/host/{DOMAIN}").mock(
             return_value=httpx.Response(200, json={"data": {"url": BASE}})
