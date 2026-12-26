@@ -219,6 +219,48 @@ async def _check_sale_readiness(creation: dict, clinic_id: int | None) -> dict:
         return readiness
 
 
+async def read_catalog_good_group(group_id: int) -> dict:
+    """Read an identified catalog group and confirm its title and type."""
+    result = await crud_get_by_id("/rest/api/GoodGroup", group_id, fresh=True)
+    group = unwrap_single_record(result, "goodGroup")
+    if group is None or result.get("success") is not True:
+        raise ToolInputError(f"Не удалось подтвердить группу прайса №{group_id}.")
+    if normalize_record_id(group.get("id"), label="GoodGroup") != group_id:
+        raise ToolInputError(f"Ветменеджер вернул другую группу вместо группы №{group_id}.")
+    title = group.get("title")
+    if not isinstance(title, str) or not title.strip():
+        raise ToolInputError(f"Не удалось подтвердить название группы прайса №{group_id}.")
+    kind = group.get("is_service")
+    if type(kind) is not int or kind not in (0, 1):
+        raise ToolInputError(f"Не удалось подтвердить тип группы «{title}» (№{group_id}).")
+    return group
+
+
+async def _should_transfer_good(good_id: int, target_group_id: int) -> bool:
+    if target_group_id < 0:
+        raise ToolInputError("Укажите положительный ID группы прайса.")
+    result = await crud_get_by_id("/rest/api/good", good_id, fresh=True)
+    good = unwrap_single_record(result, "good")
+    if good is None or result.get("success") is not True:
+        raise ToolInputError(f"Не удалось подтвердить карточку позиции №{good_id}.")
+    if normalize_record_id(good.get("id"), label="good") != good_id:
+        raise ToolInputError(f"Ветменеджер вернул другую карточку вместо позиции №{good_id}.")
+    if good.get("group_id") in (None, 0, "0"):
+        raise ToolInputError(f"Не удалось подтвердить текущую группу позиции №{good_id}.")
+    source_group_id = normalize_record_id(good["group_id"], label="current group")
+    if target_group_id == source_group_id:
+        return False
+    source = await read_catalog_good_group(source_group_id)
+    target = await read_catalog_good_group(target_group_id)
+    if source["is_service"] != target["is_service"]:
+        labels = ("товары", "услуги")
+        raise ToolInputError(
+            f"Нельзя перенести позицию из группы «{source['title']}» ({labels[source['is_service']]}) "
+            f"в группу «{target['title']}» ({labels[target['is_service']]}). Выберите группу того же типа."
+        )
+    return True
+
+
 def register(mcp: FastMCP) -> None:
 
     @mcp.tool
@@ -544,7 +586,8 @@ def register(mcp: FastMCP) -> None:
         Args:
             good_id: ID of the good to update.
             title: Updated name (leave empty to keep current).
-            group_id: Updated product group ID (0 = no change).
+            group_id: Target catalog group ID (0 = no change). A move requires
+                confirmed source and target groups of the same type.
             unit_storage_id: Updated unit ID (0 = no change).
             is_active: Updated active status: 1 = active, 0 = inactive, -1 = no change.
             code: Updated product code.
@@ -555,7 +598,7 @@ def register(mcp: FastMCP) -> None:
         payload: dict = {}
         if title:
             payload["title"] = title
-        if group_id:
+        if group_id and await _should_transfer_good(good_id, group_id):
             payload["group_id"] = group_id
         if unit_storage_id:
             payload["unit_storage_id"] = unit_storage_id

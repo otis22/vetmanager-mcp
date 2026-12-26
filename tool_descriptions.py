@@ -639,6 +639,20 @@ REPORT_AI_PRIVACY_GUIDANCE = (
 
 
 SPECIAL_TOOL_DESCRIPTIONS: dict[str, str] = {
+    "create_good_group": (
+        "Create a catalog group, with is_service=0 for products or is_service=1 "
+        "for services. For a confirmed result, use its exact ID in update_good "
+        "for each selected position and report moves, refusals and unconfirmed results. Titles "
+        "can coincide. Establish the exact group ID before moving positions "
+        "or repeating an unconfirmed creation. Domain synonyms: группа прайса, "
+        "раздел прайса, группа товаров, группа услуг."
+    ),
+    "rename_good_group": (
+        "Rename an existing catalog group by its exact ID and confirm its "
+        "saved name and type. For an unconfirmed result, check the group by "
+        "ID before repeating the rename. Domain synonyms: группа прайса, "
+        "раздел прайса, группа товаров, группа услуг."
+    ),
     "get_good_sale_param_by_id": (
         "Fetch one pricing parameter record by param_id. Set check_usage=true to check "
         "whether invoice lines reference that parameter with finance.read access. "
