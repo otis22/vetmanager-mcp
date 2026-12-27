@@ -224,15 +224,19 @@ def successful(row):
     return row["status"] == "completed" and row["conclusion"] == "success"
 
 
-def fast_tests(api, repo_id, sha):
-    workflow = workflow_id(api, TESTS_PATH)
+def listed_tests_run(api, repo_id, sha, workflow):
     query = urlencode({"branch": "main", "event": "push", "head_sha": sha, "per_page": 100})
     rows, total = counted_rows(api.get(f"/actions/workflows/{workflow}/runs?{query}"), "workflow_runs")
     require(total == len(rows) == 1, "Expected one exact Tests push run.")
     listed_run = rows[0]
-    run_number = identifier(listed_run["id"])
     require(listed_run["head_sha"] == sha and valid_run(listed_run, repo_id, TESTS_PATH, workflow, "push"),
             "Tests listing does not match the SHA, branch, workflow or first attempt.")
+    return identifier(listed_run["id"])
+
+
+def fast_tests(api, repo_id, sha):
+    workflow = workflow_id(api, TESTS_PATH)
+    run_number = listed_tests_run(api, repo_id, sha, workflow)
     run = api.get(f"/actions/runs/{run_number}")
     require(run["id"] == run_number and run["head_sha"] == sha
             and valid_run(run, repo_id, TESTS_PATH, workflow, "push"),
@@ -266,6 +270,8 @@ def fast_tests(api, repo_id, sha):
             and valid_run(latest, repo_id, TESTS_PATH, workflow, "push")
             and all(latest[key] == run[key] for key in ("status", "conclusion", "check_suite_id")),
             "Tests attempt or result changed while reading its jobs.")
+    require(listed_tests_run(api, repo_id, sha, workflow) == run_number,
+            "The listed Tests run changed while reading its jobs.")
     return run_number, check_id
 
 
