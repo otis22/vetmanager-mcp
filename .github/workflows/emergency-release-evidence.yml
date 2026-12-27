@@ -1,0 +1,54 @@
+name: Emergency Release Evidence
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full lowercase SHA of current main
+        required: true
+        type: string
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/emergency-release-evidence.yml
+      - scripts/emergency_release_evidence.py
+      - scripts/test_emergency_release_evidence.py
+
+permissions:
+  contents: read
+
+jobs:
+  synthetic-evidence-tests:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - run: python3 -W error -m unittest scripts.test_emergency_release_evidence
+
+  check-ru-evidence:
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+      github.repository == 'otis22/vetmanager-mcp' && github.repository_id == '1168765138'
+    permissions:
+      contents: read
+      actions: read
+      checks: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Check RU evidence without deployment
+        env:
+          REQUESTED_SHA: ${{ inputs.source_sha }}
+          EMERGENCY_RELEASE_EVIDENCE_RU: ${{ vars.EMERGENCY_RELEASE_EVIDENCE_RU }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -W error -m scripts.emergency_release_evidence
