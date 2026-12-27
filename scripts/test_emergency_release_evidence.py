@@ -493,6 +493,13 @@ class EvidenceTests(TestCase):
                 newer.update(status=status, conclusion=None)
                 gate.require_same_deployment_history(self.api, snapshot)
 
+    def test_new_attempt_visible_only_in_workflow_listing_blocks_old_jobs(self):
+        run, _ = self.fast_metadata()
+        listing = f"/actions/workflows/11/runs?branch=main&event=push&head_sha={SHA}&per_page=100"
+        self.api.data[listing]["workflow_runs"] = [dict(run, run_attempt=2)]
+        with self.assertRaisesRegex(gate.Blocked, "Tests listing does not match"):
+            gate.fast_tests(self.api, REPO["id"], SHA)
+
     def test_rerun_started_during_fast_job_reads_blocks_old_attempt(self):
         run, _ = self.fast_metadata()
         read = self.api.get

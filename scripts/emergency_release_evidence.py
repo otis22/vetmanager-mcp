@@ -229,7 +229,10 @@ def fast_tests(api, repo_id, sha):
     query = urlencode({"branch": "main", "event": "push", "head_sha": sha, "per_page": 100})
     rows, total = counted_rows(api.get(f"/actions/workflows/{workflow}/runs?{query}"), "workflow_runs")
     require(total == len(rows) == 1, "Expected one exact Tests push run.")
-    run_number = identifier(rows[0]["id"])
+    listed_run = rows[0]
+    run_number = identifier(listed_run["id"])
+    require(listed_run["head_sha"] == sha and valid_run(listed_run, repo_id, TESTS_PATH, workflow, "push"),
+            "Tests listing does not match the SHA, branch, workflow or first attempt.")
     run = api.get(f"/actions/runs/{run_number}")
     require(run["id"] == run_number and run["head_sha"] == sha
             and valid_run(run, repo_id, TESTS_PATH, workflow, "push"),
