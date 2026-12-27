@@ -193,7 +193,7 @@ def test_capture_tool_failure_sets_semantic_tags_transaction_and_status(monkeypa
     monkeypatch.setattr(error_tracking.sentry_sdk, "is_initialized", lambda: True)
 
     with (
-        patch.object(error_tracking.sentry_sdk, "push_scope", return_value=scope_context),
+        patch.object(error_tracking.sentry_sdk, "new_scope", return_value=scope_context),
         patch.object(error_tracking.sentry_sdk, "capture_exception") as capture,
     ):
         error_tracking.capture_tool_failure(tool_error, tool_name="get_payments", account_id=42)
@@ -300,7 +300,7 @@ def test_one_tool_failure_emits_manual_event_and_drops_domain_exception_duplicat
     monkeypatch.setattr(error_tracking.sentry_sdk, "is_initialized", lambda: True)
 
     with (
-        patch.object(error_tracking.sentry_sdk, "push_scope", return_value=scope_context),
+        patch.object(error_tracking.sentry_sdk, "new_scope", return_value=scope_context),
         patch.object(error_tracking.sentry_sdk, "capture_exception") as capture,
     ):
         error_tracking.mark_tool_error_as_handled(tool_error)

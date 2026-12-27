@@ -6,6 +6,7 @@ from fastmcp.exceptions import FastMCPError, ValidationError
 from fastmcp.server.middleware import Middleware, MiddlewareContext
 from fastmcp.tools.tool import ToolResult
 from mcp.types import CallToolRequestParams, TextContent
+from pydantic import ValidationError as PydanticValidationError
 
 from error_tracking import capture_tool_failure, mark_tool_error_as_handled
 from exceptions import ToolInputError
@@ -103,7 +104,9 @@ class ToolErrorTrackingMiddleware(Middleware):
                     except Exception:
                         pass
             return result
-        except ValidationError:
+        except ValidationError as exc:
+            if isinstance(exc.__cause__, PydanticValidationError):
+                mark_tool_error_as_handled(exc)
             raise
         except FastMCPError as exc:
             mark_tool_error_as_handled(exc)

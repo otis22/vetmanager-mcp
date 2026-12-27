@@ -628,7 +628,7 @@ def capture_tool_failure(
     if not _configured or not sentry_sdk.is_initialized():
         return
     try:
-        with sentry_sdk.push_scope() as scope:
+        with sentry_sdk.new_scope() as scope:
             scope.set_tag(_MANUAL_TOOL_FAILURE_TAG, _MANUAL_TOOL_FAILURE_VALUE)
             scope.set_tag(_MANUAL_TOOL_FAILURE_TEXT_TAG, "true")
             scope.set_tag("tool", tool_name)
