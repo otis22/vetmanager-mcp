@@ -1663,6 +1663,10 @@
     "count": 33,
     "sha256": "9d8f13fae0aee2452c1f82df2b4f065bafb9f5f697b7c549e8818227ebccdf07"
   },
+  "tests/test_stage569_daily_schedule_total.py": {
+    "count": 182,
+    "sha256": "311182132ce023e9f5a6518275730c550f2c6a9ded4a3a0b8ece508c3ea26d4b"
+  },
   "tests/test_stage87_post_migration.py": {
     "count": 8,
     "sha256": "a57d9b48d50ed35aa08ce1052d8bc74eed75f38064f72945d09ccdb804e83967"

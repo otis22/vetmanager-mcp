@@ -44,9 +44,8 @@ def _admission_exclusive_day_end(day: str, parameter: str) -> str:
 def _unwrap_admission_list_response(resp: dict | list | None) -> tuple[list[dict], int]:
     """Normalize `/rest/api/admission` list response into `(rows, totalCount)`.
 
-    Stage 108.2 (F8 fix): was duplicated verbatim in
-    `get_client_upcoming_visits` and `get_daily_schedule`. API can return
-    either `{"data": {"admission": [...], "totalCount": N}}` or
+    The upcoming visits tool accepts the legacy list without a count.
+    The API can return either `{"data": {"admission": [...], "totalCount": N}}` or
     `{"data": [...]}` depending on query shape, plus the `admissions`
     plural key on some endpoints.
     """
@@ -417,7 +416,32 @@ def register(mcp: FastMCP) -> None:
             ],
             filters=filters,
         )
-        rows, total = _unwrap_admission_list_response(resp)
+        unconfirmed = (
+            "Не удалось подтвердить полноту страницы расписания. "
+            "Сверьте день в расписании клиники по тем же врачу и филиалу."
+        )
+        data = resp.get("data") if isinstance(resp, dict) and resp.get("success") is not False else None
+        if not isinstance(data, dict):
+            raise reportable_error(unconfirmed)
+
+        rows = data.get("admission")
+        plural = data.get("admissions")
+        if isinstance(plural, list) and not (isinstance(rows, list) and rows):
+            rows = plural
+        if not isinstance(rows, list):
+            raise reportable_error(unconfirmed)
+
+        total_count = data.get("totalCount")
+        if isinstance(total_count, str) and total_count.isascii() and total_count.isdecimal():
+            try:
+                total_count = int(total_count)
+            except ValueError:
+                total_count = None
+        returned_count = len(rows)
+        next_offset_candidate = offset + returned_count
+        if type(total_count) is not int or total_count < 0 or (rows and total_count < next_offset_candidate):
+            raise reportable_error(unconfirmed)
+
         schedule_rows = []
         for row in rows:
             scheduled = dict(row)
@@ -430,9 +454,6 @@ def register(mcp: FastMCP) -> None:
                     "user", user_id, "first_name"
                 )
             schedule_rows.append(scheduled)
-        returned_count = len(schedule_rows)
-        total_count = int(total or 0)
-        next_offset_candidate = offset + returned_count
         truncated = total_count > next_offset_candidate
         pagination_limit_reached = (
             truncated and next_offset_candidate > VETMANAGER_MAX_OFFSET
