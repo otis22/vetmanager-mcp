@@ -131,6 +131,10 @@
     "count": 2,
     "sha256": "f18a304fccddca01d4c0d18748ae38b34b900986e7558809aeb47fdb05358185"
   },
+  "tests/test_mcp_sentry_validation.py": {
+    "count": 4,
+    "sha256": "35321930c0ba9549a910cf9d24df6b2c89c5861fafed901ae7d32eaffc5ba915"
+  },
   "tests/test_migrations.py": {
     "count": 15,
     "sha256": "0b69e52fe12b5cd7eefa154e85905103820b631184b357fab28986b0ac8dcd8d"
