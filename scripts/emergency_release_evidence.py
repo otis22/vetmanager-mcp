@@ -224,6 +224,10 @@ def successful(row):
     return row["status"] == "completed" and row["conclusion"] == "success"
 
 
+def eligible_tests_status(run):
+    return successful(run) or (run["status"] == "in_progress" and run["conclusion"] is None)
+
+
 def listed_tests_run(api, repo_id, sha, workflow):
     query = urlencode({"branch": "main", "event": "push", "head_sha": sha, "per_page": 100})
     rows, total = counted_rows(api.get(f"/actions/workflows/{workflow}/runs?{query}"), "workflow_runs")
@@ -231,6 +235,7 @@ def listed_tests_run(api, repo_id, sha, workflow):
     listed_run = rows[0]
     require(listed_run["head_sha"] == sha and valid_run(listed_run, repo_id, TESTS_PATH, workflow, "push"),
             "Tests listing does not match the SHA, branch, workflow or first attempt.")
+    require(eligible_tests_status(listed_run), "Tests listing has an ineligible status.")
     return identifier(listed_run["id"])
 
 
@@ -241,8 +246,7 @@ def fast_tests(api, repo_id, sha):
     require(run["id"] == run_number and run["head_sha"] == sha
             and valid_run(run, repo_id, TESTS_PATH, workflow, "push"),
             "Tests metadata does not match the SHA, branch, workflow or first attempt.")
-    require(successful(run) or (run["status"] == "in_progress" and run["conclusion"] is None),
-            "Tests run has an ineligible status.")
+    require(eligible_tests_status(run), "Tests run has an ineligible status.")
     jobs = exact_attempt_jobs(api, run, "Tests")
     by_name = {row["name"]: row for row in jobs}
     require(len(by_name) == len(jobs), "Tests jobs have ambiguous names.")

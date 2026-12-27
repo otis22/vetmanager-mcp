@@ -514,6 +514,28 @@ class EvidenceTests(TestCase):
         with patch.object(self.api, "get", side_effect=start_rerun), self.assertRaises(gate.Blocked):
             gate.fast_tests(self.api, REPO["id"], SHA)
 
+    def test_failed_first_attempt_in_listing_blocks_stale_run_details(self):
+        for report_after_jobs in (False, True):
+            with self.subTest(report_after_jobs=report_after_jobs):
+                run, _ = self.fast_metadata()
+                listing = f"/actions/workflows/11/runs?branch=main&event=push&head_sha={SHA}&per_page=100"
+                failure = dict(run, status="completed", conclusion="failure")
+                read = self.api.get
+                if not report_after_jobs:
+                    self.api.data[listing]["workflow_runs"] = [failure]
+
+                def read_with_reported_failure(path):
+                    result = read(path)
+                    if report_after_jobs and path == "/check-runs/2010":
+                        self.api.data[listing]["workflow_runs"] = [failure]
+                    return result
+
+                with (
+                    patch.object(self.api, "get", side_effect=read_with_reported_failure),
+                    self.assertRaisesRegex(gate.Blocked, "Tests listing has an ineligible status"),
+                ):
+                    gate.fast_tests(self.api, REPO["id"], SHA)
+
     def test_rerun_started_during_fast_job_reads_blocks_old_attempt(self):
         run, _ = self.fast_metadata()
         read = self.api.get
