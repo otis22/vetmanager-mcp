@@ -153,6 +153,14 @@ def _extract_medical_cards(data: dict) -> list[dict]:
     )
 
 
+def _owner_history_pet_key(value: object) -> str:
+    if type(value) is int and value > 0:
+        return str(value)
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        return value.lstrip("0")
+    return ""
+
+
 def register(mcp: FastMCP) -> None:
     register_laboratory_results(mcp)
 
@@ -342,7 +350,9 @@ def register(mcp: FastMCP) -> None:
         this page, false when none follow, or None when the total is unknown
         or an empty page contradicts a larger total. The public offset limit
         remains 10000 even if further records exist upstream.
-        If ``pets_truncated`` is true, these fields cover only fetched pets.
+        If ``pets_truncated`` is true, the pet list is incomplete. Card fields
+        cover only identified pets. If none could be identified, the total
+        and has-more flag are unknown.
 
         Args:
             client_id: Unique numeric ID of the client (owner).
@@ -352,68 +362,91 @@ def register(mcp: FastMCP) -> None:
         validate_sort_properties(sort, FILTER_FIELDS_BY_ENTITY["medicalCards"])
         vc = VetmanagerClient()
 
-        pets: list[dict] = []
-        pets_total = 0
+        pet_by_id: dict[str, dict] = {}
+        known_pets_total = None
         pets_truncated = False
+        probed_unknown_total = False
         for page_index in range(_CLIENT_PETS_MAX_PAGES):
+            pet_offset = page_index * _CLIENT_PETS_PAGE_SIZE
             pet_params = build_list_query_params(
                 limit=_CLIENT_PETS_PAGE_SIZE,
-                offset=page_index * _CLIENT_PETS_PAGE_SIZE,
+                offset=pet_offset,
                 filters=[_filter_eq("owner_id", str(client_id))],
             )
             pets_resp = await vc.get("/rest/api/pet", params=pet_params)
-            pets_data = pets_resp.get("data", {})
-            page_pets = pets_data.get("pet", []) if isinstance(pets_data, dict) else []
-            page_total = (
-                pets_data.get("totalCount", len(page_pets))
-                if isinstance(pets_data, dict)
-                else len(page_pets)
-            )
-            pets_total = max(pets_total, int(page_total or 0))
-            pets.extend(page_pets)
-            if not page_pets:
-                if len(pets) < pets_total:
+            if not isinstance(pets_resp, dict) or pets_resp.get("success") is False:
+                pets_truncated = True
+                break
+            pets_data = pets_resp.get("data")
+            page_pets = pets_data.get("pet") if isinstance(pets_data, dict) else None
+            if not isinstance(page_pets, list):
+                pets_truncated = True
+                break
+            for pet in page_pets[:_CLIENT_PETS_PAGE_SIZE]:
+                key = _owner_history_pet_key(pet.get("id")) if isinstance(pet, dict) else ""
+                if not key or key in pet_by_id:
+                    pets_truncated = True
+                    continue
+                pet_by_id[key] = pet
+
+            page_total = pets_data.get("totalCount")
+            if isinstance(page_total, str) and page_total.isascii() and page_total.isdigit():
+                try:
+                    page_total = int(page_total)
+                except ValueError:
+                    page_total = -1
+            if page_total is not None:
+                if type(page_total) is not int or page_total < 0:
+                    pets_truncated = True
+                    break
+                if known_pets_total is not None and page_total != known_pets_total:
+                    known_pets_total = max(known_pets_total, page_total)
+                    pets_truncated = True
+                    break
+                known_pets_total = page_total
+
+            scanned = pet_offset + len(page_pets)
+            if len(page_pets) > _CLIENT_PETS_PAGE_SIZE or (
+                known_pets_total is not None and scanned > known_pets_total
+            ):
+                pets_truncated = True
+                break
+            if len(page_pets) < _CLIENT_PETS_PAGE_SIZE:
+                if known_pets_total is not None and scanned < known_pets_total:
                     pets_truncated = True
                 break
-            if len(pets) >= pets_total:
+            if known_pets_total is not None:
+                if scanned == known_pets_total:
+                    break
+            elif probed_unknown_total:
+                pets_truncated = True
                 break
+            else:
+                probed_unknown_total = True
         else:
             pets_truncated = True
 
-        if not pets:
+        pets_total = max(known_pets_total or 0, len(pet_by_id))
+        if not pet_by_id:
             return {
                 "success": True,
                 "client_id": client_id,
                 "pets_count": 0,
                 "pets_total": pets_total,
                 "pets_truncated": pets_truncated,
-                "medical_cards_total": 0,
-                "medical_cards_has_more": False,
+                "medical_cards_total": None if pets_truncated else 0,
+                "medical_cards_has_more": None if pets_truncated else False,
                 "medical_cards": [],
-                "message": "No pets found for this client.",
-            }
-
-        pet_ids = [pet.get("id") for pet in pets if pet.get("id")]
-        pet_by_id = {pet.get("id"): pet for pet in pets if pet.get("id")}
-
-        if not pet_ids:
-            return {
-                "success": True,
-                "client_id": client_id,
-                "pets_count": len(pets),
-                "pets_total": pets_total,
-                "pets_truncated": pets_truncated,
-                "medical_cards_count": 0,
-                "medical_cards_total": 0,
-                "medical_cards_has_more": False,
-                "medical_cards": [],
+                **({"medical_cards_count": 0} if pets_truncated else {
+                    "message": "No pets found for this client.",
+                }),
             }
 
         params = build_list_query_params(
             limit=limit,
             offset=offset,
             sort=sort,
-            filters=[_filter_in("patient_id", pet_ids)],
+            filters=[_filter_in("patient_id", [pet["id"] for pet in pet_by_id.values()])],
         )
         cards_resp = await vc.get(_MC_ENDPOINT, params=params)
         cards_data = cards_resp.get("data", {})
@@ -442,8 +475,7 @@ def register(mcp: FastMCP) -> None:
             medical_cards_has_more = offset + len(all_cards) < medical_cards_total
         for card in all_cards:
             pid = card.get("patient_id")
-            int_pid = int(pid) if isinstance(pid, str) and pid.isdigit() else pid
-            pet = pet_by_id.get(pid) or pet_by_id.get(int_pid)
+            pet = pet_by_id.get(_owner_history_pet_key(pid))
             if pet:
                 card["_pet_alias"] = pet.get("alias") or pet.get("name") or str(pid)
                 card["_pet_id"] = pid
@@ -451,7 +483,7 @@ def register(mcp: FastMCP) -> None:
         return {
             "success": True,
             "client_id": client_id,
-            "pets_count": len(pets),
+            "pets_count": len(pet_by_id),
             "pets_total": pets_total,
             "pets_truncated": pets_truncated,
             "medical_cards_count": len(all_cards),
