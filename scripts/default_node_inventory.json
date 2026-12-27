@@ -1615,6 +1615,10 @@
     "count": 9,
     "sha256": "bf7afbdf8bc40dc0817f3a054c5dcde617e790a816936898fc996c663a65ec1a"
   },
+  "tests/test_stage542_schedule_page_overlap.py": {
+    "count": 28,
+    "sha256": "bb3019661f070354e7d51a501d9b35396f35eeb0a579a66758c2760ceae6457c"
+  },
   "tests/test_stage558_create_good_combination.py": {
     "count": 40,
     "sha256": "dfe9695851f1df646bb8c9c3c03b1f6413e628942cf57c22f33bc2e96860e301"

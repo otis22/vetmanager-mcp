@@ -10,6 +10,7 @@ from collections import Counter
 from datetime import date, datetime, timedelta
 
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
 
 from exceptions import ToolInputError, reportable_error
 from filters import (
@@ -27,7 +28,7 @@ from tools._slots_helpers import (
     subtract_intervals,
 )
 from tools.admission import ACTIVE_ADMISSION_STATUSES
-from tools.crud_helpers import paginate_all
+from tools.crud_helpers import normalize_record_id, paginate_all
 from validators import is_relative_date_param, parse_date_param
 from clinic_timezone import clinic_local_today
 
@@ -39,6 +40,22 @@ _SAFE_TIMESHEET_TITLES = frozenset({
     "Рабочее время", "Выходной", "Нерабочее время", "Дежурство",
     "Отпуск", "Больничный",
 })
+
+
+class _PageOverlap:
+    def __init__(self) -> None:
+        self.seen_ids: set[int] = set()
+        self.overlap = False
+
+    def observe(self, rows: list[dict]) -> None:
+        page_ids: set[int] = set()
+        for row in rows:
+            try:
+                page_ids.add(normalize_record_id(row.get("id"), label="schedule"))
+            except (ToolError, ValueError):
+                continue
+        self.overlap = self.overlap or not self.seen_ids.isdisjoint(page_ids)
+        self.seen_ids.update(page_ids)
 
 
 def _unknown_timesheet_summary(rows: list[dict]) -> str:
@@ -184,6 +201,8 @@ def register(mcp: FastMCP) -> None:
             ts_filters.append(_filter_in("clinic_id", [0, clinic_id]))
             adm_filters.append(_filter_in("clinic_id", [0, clinic_id]))
 
+        timesheet_pages = _PageOverlap()
+        admission_pages = _PageOverlap()
         timesheet_result, admission_result = await asyncio.gather(
             paginate_all(
                 "/rest/api/timesheet",
@@ -196,6 +215,7 @@ def register(mcp: FastMCP) -> None:
                 page_size=100,
                 entity_key="timesheet",
                 max_rows=_MAX_ROWS_PER_ENTITY,
+                on_page=timesheet_pages.observe,
             ),
             paginate_all(
                 "/rest/api/admission",
@@ -203,6 +223,7 @@ def register(mcp: FastMCP) -> None:
                 page_size=100,
                 entity_key="admission",
                 max_rows=_MAX_ROWS_PER_ENTITY,
+                on_page=admission_pages.observe,
             ),
         )
         timesheet_rows, _ = timesheet_result
@@ -343,6 +364,17 @@ def register(mcp: FastMCP) -> None:
         insufficient_data = diagnostics["skipped_timesheets"] or diagnostics["skipped_admissions"]
         if insufficient_data:
             all_slots.clear()
+        elif timesheet_pages.overlap or admission_pages.overlap:
+            sources = [
+                source for pages, source in (
+                    (timesheet_pages, "табеля"), (admission_pages, "списка приёмов"),
+                )
+                if pages.overlap
+            ]
+            raise reportable_error(
+                f"Записи повторились на разных страницах {' и '.join(sources)}. "
+                "Сверьте расписание в Ветменеджере или сузьте период запроса."
+            )
         all_slots.sort(key=lambda s: s["start"])
 
         result = {
