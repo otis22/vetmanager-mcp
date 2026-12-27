@@ -362,8 +362,9 @@ def register(mcp: FastMCP) -> None:
         Domain synonyms: расписание на день, приёмы сегодня, график на завтра,
         daily schedule, appointments today.
 
-        Returns admissions sorted by time ascending, excluding cancelled
-        (deleted/not_approved) statuses. Each admission with `user_id` includes
+        Returns active admissions sorted by time ascending, then by ascending
+        admission ID for equal times. The schedule excludes deleted and
+        not_approved statuses. Each admission with `user_id` includes
         `doctor_name` as `[user:<user_id>:first_name]` in every access mode:
         this is the final display value, so copy it verbatim rather than calling
         `get_user_by_id`. Этот плейсхолдер обозначает только first_name,
@@ -378,7 +379,10 @@ def register(mcp: FastMCP) -> None:
             clinic_id: Optional. Filter to a specific clinic.
             limit: Max records to return (1–100, default 100).
             offset: Pagination offset (0–10000). When has_more is true, use
-                next_offset to fetch the next page.
+                next_offset, the absolute date from the first response, and
+                the original doctor_id and clinic_id filters to fetch the next
+                page. Restart at offset 0 after a sorting change or rollback.
+                Changes to the schedule between calls can shift page contents.
         """
         validate_list_params(limit, offset)
         resolved = parse_date_param(
@@ -407,7 +411,10 @@ def register(mcp: FastMCP) -> None:
             "/rest/api/admission",
             limit=limit,
             offset=offset,
-            sort=[{"property": "admission_date", "direction": "ASC"}],
+            sort=[
+                {"property": "admission_date", "direction": "ASC"},
+                {"property": "id", "direction": "ASC"},
+            ],
             filters=filters,
         )
         rows, total = _unwrap_admission_list_response(resp)

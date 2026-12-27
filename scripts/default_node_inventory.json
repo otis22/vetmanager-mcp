@@ -52,8 +52,8 @@
     "sha256": "a9249b1f33dfe791270fefea04f99dcceb89584f5210d11cd96a84a0e7353b53"
   },
   "tests/test_convenience_tools.py": {
-    "count": 18,
-    "sha256": "09222582132628eccca6cdb4b78a32ffc4de1529a1b2bf63a3eb883170edf40e"
+    "count": 26,
+    "sha256": "c1a023ed6fa60473c67bc7f30c4db9fae2e64a1ff321c0bed18d43245ee861ba"
   },
   "tests/test_coverage_baseline.py": {
     "count": 2,

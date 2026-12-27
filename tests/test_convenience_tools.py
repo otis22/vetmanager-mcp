@@ -13,6 +13,7 @@ import respx
 
 from server import mcp
 from tests.runtime_factories import patch_runtime_credentials
+from token_scopes import SCOPE_ADMISSIONS_READ
 
 DOMAIN = "testclinic"
 API_KEY = "test-key-mock"
@@ -219,11 +220,79 @@ async def test_daily_schedule_default_today():
     assert data["date"] == date.today().isoformat()
 
     sort = _sort_from(route)
-    assert sort == [{"property": "admission_date", "direction": "ASC"}]
+    assert sort == [
+        {"property": "admission_date", "direction": "ASC"},
+        {"property": "id", "direction": "ASC"},
+    ]
 
     filters = _filter_from(route)
     date_filters = [f for f in filters if f["property"] == "admission_date"]
     assert {f["operator"] for f in date_filters} == {">=", "<"}
+
+
+@pytest.mark.parametrize(
+    ("count", "limit"),
+    [(0, 1), (1, 2), (3, 1), (3, 2), (100, 20), (101, 100), (433, 100)],
+)
+@pytest.mark.asyncio
+@respx.mock
+async def test_daily_schedule_pages_include_each_admission_once(count, limit):
+    billing_mock()
+    day = "2026-04-10"
+    rows = [
+        {
+            "id": row_id, "user_id": 5,
+            "admission_date": f"{day} {'09' if row_id % 4 == 0 else '10'}:00:00",
+        }
+        for row_id in range(1, count + 1)
+    ]
+    expected_ids = sorted(range(1, count + 1), key=lambda row_id: (row_id % 4 != 0, row_id))
+    offsets = []
+
+    def rest_page(request):
+        params = request.url.params
+        offset = int(params["offset"])
+        offsets.append(offset)
+        sort = json.loads(params["sort"])
+        fields = [clause["property"] for clause in sort]
+        physical_order = list(reversed(rows)) if offset else rows
+        ordered = sorted(physical_order, key=lambda row: tuple(row[field] for field in fields))
+        return httpx.Response(200, json={
+            "success": True,
+            "data": {"totalCount": count, "admission": ordered[offset:offset + int(params["limit"])]},
+        })
+
+    route = respx.get(f"{BASE}/rest/api/admission").mock(side_effect=rest_page)
+    headers, runtime = patch_runtime_credentials(DOMAIN, API_KEY, scopes=(SCOPE_ADMISSIONS_READ,))
+    seen = []
+    with headers, runtime:
+        for expected_offset in range(0, max(count, 1), limit):
+            previous_calls = route.call_count
+            result = await mcp.call_tool("get_daily_schedule", {
+                "date": day, "doctor_id": 5, "clinic_id": 2, "limit": limit,
+                "offset": seen[-1]["next_offset"] if seen else 0,
+            })
+            assert route.call_count == previous_calls + 1
+            data = result.structured_content
+            assert data["offset"] == expected_offset
+            assert data["totalCount"] == data["data"]["totalCount"] == count
+            assert all(row["doctor_name"] == "[user:5:first_name]" for row in data["data"]["admission"])
+            seen.append(data)
+
+    assert offsets == list(range(0, max(count, 1), limit))
+    assert seen[-1]["has_more"] is False
+    actual_ids = [row["id"] for page in seen for row in page["data"]["admission"]]
+    assert actual_ids == expected_ids
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_daily_schedule_without_admissions_read_does_not_read_rest():
+    route = respx.get(f"{BASE}/rest/api/admission").mock(return_value=httpx.Response(200))
+    headers, runtime = patch_runtime_credentials(DOMAIN, API_KEY, scopes=())
+    with headers, runtime, pytest.raises(Exception, match="admissions.read"):
+        await mcp.call_tool("get_daily_schedule", {"date": "2026-04-10"})
+    assert not route.called
 
 
 @pytest.mark.asyncio
