@@ -8,7 +8,7 @@ from datetime import date, datetime, timezone
 from fastmcp import FastMCP
 
 from depersonalization import build_addressed_placeholder
-from exceptions import ToolInputError
+from exceptions import ToolInputError, reportable_error
 from runtime_auth import get_current_runtime_credentials
 from clinic_timezone import resolve_clinic_timezone
 from pet_status_confirmation import consume as consume_pet_confirmation, issue as issue_pet_confirmation
@@ -105,13 +105,49 @@ def _reference_title(value: object) -> str | None:
     return str(title) if title else None
 
 
-async def _fetch_owner_summary(vc: VetmanagerClient, owner_id: int) -> tuple[int, dict]:
-    payload = await vc.get(f"/rest/api/client/{owner_id}")
-    data = payload.get("data", {}) if isinstance(payload, dict) else {}
+_ALIAS_OWNER_CONFLICT = "Pet search found inconsistent owner data. Verify the owner manually."
+
+
+def _alias_owner_key(value: object) -> str | None:
+    if type(value) is int and value > 0:
+        return str(value)
+    if isinstance(value, str) and re.fullmatch(r"[1-9][0-9]*", value):
+        return value
+    return None
+
+
+def _verified_alias_owner(owner_id: str | None, owner: object) -> dict | None:
+    if owner_id is None or not isinstance(owner, dict):
+        return None
+    actual_id = _alias_owner_key(owner.get("id"))
+    if actual_id is None:
+        return None
+    if actual_id != owner_id:
+        raise reportable_error(_ALIAS_OWNER_CONFLICT)
+    return owner
+
+
+async def _fetch_alias_owner_response(vc: VetmanagerClient, owner_id: str) -> object:
+    try:
+        return await vc.get(f"/rest/api/client/{owner_id}")
+    except json.JSONDecodeError as exc:
+        if exc.doc.strip():
+            raise
+        return None
+
+
+def _addressed_alias_owner(owner_id: str, payload: object) -> dict | None:
+    if not isinstance(payload, dict):
+        return None
+    if payload.get("success", True) is not True:
+        raise reportable_error("Pet search could not read the owner source. Verify the owner manually.")
+    data = payload.get("data")
     client = data.get("client") if isinstance(data, dict) else None
     if isinstance(client, list):
+        if len(client) > 1:
+            raise reportable_error(_ALIAS_OWNER_CONFLICT)
         client = client[0] if client else None
-    return owner_id, _owner_summary(client)
+    return _verified_alias_owner(owner_id, client)
 
 
 def register(mcp: FastMCP) -> None:
@@ -180,11 +216,12 @@ def register(mcp: FastMCP) -> None:
         Domain synonyms: найти питомца, найти пациента, поиск по кличке,
         кличка животного, find pet by name, patient lookup.
 
-        Pet nicknames are not unique. Each candidate includes owner_id and
-        projected owner name/phone, plus human-readable pet type, breed,
-        birthday, and status. Owner, type, and breed are taken from the
-        embedded list response; the client endpoint is a compatibility fallback
-        only when a particular upstream response omits its embedded owner.
+        Pet nicknames are not unique. Each candidate includes owner_id,
+        owner name/phone, and pet type, breed, birthday, and status. The
+        client endpoint is a fallback when the embedded owner is absent or
+        null and the pet has a usable owner reference. Owner name and phone
+        are shown only when the owner record matches that reference. A
+        conflict stops the page and requires manual verification.
         Never choose the first candidate when several remain plausible: ask a
         clarifying question using the available distinguishing facts. In a
         depersonalized runtime owner name and phone are masked by the global
@@ -201,19 +238,27 @@ def register(mcp: FastMCP) -> None:
         )
         data = payload.get("data", {}) if isinstance(payload, dict) else {}
         rows = data.get("pet", []) if isinstance(data, dict) else []
-        total = int(data.get("totalCount", len(rows)) or 0) if isinstance(data, dict) else 0
         pets = [pet for pet in rows if isinstance(pet, dict)]
+        owner_ids = [_alias_owner_key(pet.get("owner_id")) for pet in pets]
+        embedded_owners = [
+            _verified_alias_owner(owner_id, pet.get("owner"))
+            for pet, owner_id in zip(pets, owner_ids, strict=True)
+        ]
         fallback_owner_ids = list(dict.fromkeys(
-            owner_id for pet in pets
-            if not isinstance(pet.get("owner"), dict)
-            and (owner_id := _positive_owner_id(pet.get("owner_id"))) is not None
+            owner_id for pet, owner_id in zip(pets, owner_ids, strict=True)
+            if owner_id is not None and pet.get("owner") is None
         ))
-        fallback_owners: dict[int, dict] = {}
+        fallback_owners: dict[str, dict | None] = {}
         if fallback_owner_ids:
             vc = VetmanagerClient()
-            fallback_owners = dict(await asyncio.gather(*(
-                _fetch_owner_summary(vc, owner_id) for owner_id in fallback_owner_ids
-            )))
+            responses = await asyncio.gather(*(
+                _fetch_alias_owner_response(vc, owner_id) for owner_id in fallback_owner_ids
+            ))
+            fallback_owners = {
+                owner_id: _addressed_alias_owner(owner_id, response)
+                for owner_id, response in zip(fallback_owner_ids, responses, strict=True)
+            }
+        total = int(data.get("totalCount", len(rows)) or 0) if isinstance(data, dict) else 0
         candidates = [
             {
                 **{
@@ -222,12 +267,11 @@ def register(mcp: FastMCP) -> None:
                 },
                 "type": _reference_title(pet.get("type")),
                 "breed": _reference_title(pet.get("breed")),
-                "owner": _owner_summary(pet.get("owner")) if isinstance(pet.get("owner"), dict) else fallback_owners.get(
-                    _positive_owner_id(pet.get("owner_id")),
-                    {"name": None, "phone": None},
+                "owner": _owner_summary(
+                    fallback_owners.get(owner_id) if pet.get("owner") is None and owner_id is not None else embedded_owner
                 ),
             }
-            for pet in pets
+            for pet, owner_id, embedded_owner in zip(pets, owner_ids, embedded_owners, strict=True)
         ]
         return {
             "success": True,
