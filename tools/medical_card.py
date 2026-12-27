@@ -449,6 +449,8 @@ def register(mcp: FastMCP) -> None:
             filters=[_filter_in("patient_id", [pet["id"] for pet in pet_by_id.values()])],
         )
         cards_resp = await vc.get(_MC_ENDPOINT, params=params)
+        if cards_resp.get("success") is False:
+            raise reportable_error("Vetmanager refused to read medical cards for this client.")
         cards_data = cards_resp.get("data", {})
         if isinstance(cards_data, dict):
             all_cards = (

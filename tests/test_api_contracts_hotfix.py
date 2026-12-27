@@ -1806,3 +1806,72 @@ async def test_owner_history_requires_both_scopes_before_rest(scope, missing_sco
     assert not resolver_route.called
     assert not pet_route.called
     assert not card_route.called
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pet_count", [1, 2])
+@pytest.mark.parametrize("list_key", ["medicalCards", "medicalcards"])
+@pytest.mark.parametrize("offset", [0, 1])
+@pytest.mark.parametrize("has_row", [False, True])
+@pytest.mark.parametrize("status", [False, True, None], ids=["refused", "accepted", "absent"])
+@respx.mock
+async def test_owner_history_card_response_status(pet_count, list_key, offset, has_row, status):
+    billing_mock()
+    pet_route = respx.get(f"{BASE}/rest/api/pet").mock(return_value=httpx.Response(
+        200, json=_owner_pets_page(range(1, pet_count + 1), totalCount=pet_count),
+    ))
+    rows = [{"id": 900, "patient_id": pet_count, "description": "project out"}] if has_row else []
+    total = offset + len(rows) + int(bool(offset and rows))
+    body = {"data": {list_key: rows, "totalCount": total}, "message": "synthetic upstream message"}
+    if status is not None:
+        body["success"] = status
+    card_route = respx.get(f"{BASE}/rest/api/MedicalCards").mock(
+        return_value=httpx.Response(200, json=body),
+    )
+    args = {"client_id": 42, "limit": 1, "offset": offset, "fields": ["id"]}
+    headers, runtime = bearer_runtime_patch()
+    with headers, runtime:
+        if status is False:
+            with pytest.raises(ToolError, match="Vetmanager refused to read medical cards") as error:
+                await mcp.call_tool("get_medical_cards_by_client_id", args)
+            assert "synthetic upstream message" not in str(error.value)
+        else:
+            result = await mcp.call_tool("get_medical_cards_by_client_id", args)
+            data = result.structured_content
+            assert data["success"] is True
+            assert data["medical_cards"] == ([{"id": 900}] if has_row else [])
+            assert data["medical_cards_count"] == len(rows)
+            assert data["medical_cards_total"] == total
+            assert data["medical_cards_has_more"] is bool(offset and rows)
+    assert pet_route.call_count == card_route.call_count == 1
+    assert _query_of(card_route)["offset"] == [str(offset)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("payload", "refused"), [
+    pytest.param({"success": False, "data": {"medicalCards": [None], "totalCount": {}}},
+                 True, id="refused-before-invalid-rows"),
+    pytest.param({"success": False, "data": {"medicalCards": []}},
+                 True, id="refused-with-no-total"),
+    pytest.param({"success": 0, "data": {"medicalCards": [], "totalCount": 0}},
+                 False, id="numeric-zero-is-not-boolean-false"),
+])
+@respx.mock
+async def test_owner_history_only_explicit_false_refuses_before_parsing(payload, refused):
+    billing_mock()
+    respx.get(f"{BASE}/rest/api/pet").mock(return_value=httpx.Response(
+        200, json=_owner_pets_page([1], totalCount=1),
+    ))
+    card_route = respx.get(f"{BASE}/rest/api/MedicalCards").mock(
+        return_value=httpx.Response(200, json=payload),
+    )
+    headers, runtime = bearer_runtime_patch()
+    with headers, runtime:
+        if refused:
+            with pytest.raises(ToolError, match="Vetmanager refused to read medical cards"):
+                await mcp.call_tool("get_medical_cards_by_client_id", {"client_id": 42})
+        else:
+            result = await mcp.call_tool("get_medical_cards_by_client_id", {"client_id": 42})
+            assert result.structured_content["success"] is True
+            assert result.structured_content["medical_cards"] == []
+    assert card_route.call_count == 1
