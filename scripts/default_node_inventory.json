@@ -52,8 +52,8 @@
     "sha256": "a9249b1f33dfe791270fefea04f99dcceb89584f5210d11cd96a84a0e7353b53"
   },
   "tests/test_convenience_tools.py": {
-    "count": 18,
-    "sha256": "09222582132628eccca6cdb4b78a32ffc4de1529a1b2bf63a3eb883170edf40e"
+    "count": 26,
+    "sha256": "c1a023ed6fa60473c67bc7f30c4db9fae2e64a1ff321c0bed18d43245ee861ba"
   },
   "tests/test_coverage_baseline.py": {
     "count": 2,
@@ -1615,6 +1615,10 @@
     "count": 9,
     "sha256": "bf7afbdf8bc40dc0817f3a054c5dcde617e790a816936898fc996c663a65ec1a"
   },
+  "tests/test_stage542_schedule_page_overlap.py": {
+    "count": 28,
+    "sha256": "bb3019661f070354e7d51a501d9b35396f35eeb0a579a66758c2760ceae6457c"
+  },
   "tests/test_stage558_create_good_combination.py": {
     "count": 40,
     "sha256": "dfe9695851f1df646bb8c9c3c03b1f6413e628942cf57c22f33bc2e96860e301"
@@ -1662,6 +1666,10 @@
   "tests/test_stage565_good_for_combination.py": {
     "count": 33,
     "sha256": "9d8f13fae0aee2452c1f82df2b4f065bafb9f5f697b7c549e8818227ebccdf07"
+  },
+  "tests/test_stage569_daily_schedule_total.py": {
+    "count": 182,
+    "sha256": "311182132ce023e9f5a6518275730c550f2c6a9ded4a3a0b8ece508c3ea26d4b"
   },
   "tests/test_stage87_post_migration.py": {
     "count": 8,
