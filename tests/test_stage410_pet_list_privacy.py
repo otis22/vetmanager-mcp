@@ -105,9 +105,8 @@ async def test_alias_owner_embedded_and_fallback_matrix(
     monkeypatch.setattr(module, "crud_list", AsyncMock(return_value={
         "success": True, "data": {"pet": [row], "totalCount": 1},
     }))
-    fallback = AsyncMock(return_value=(42, {"name": "Смирнова Анна",
-                                            "phone": CLIENT["cell_phone"]}))
-    monkeypatch.setattr(module, "_fetch_owner_summary", fallback)
+    fallback = AsyncMock(return_value={"data": {"client": CLIENT}})
+    monkeypatch.setattr(module.VetmanagerClient, "get", fallback)
     result = await _call("find_pets_by_alias", {"alias": "Рекс", "mask_contacts": masked},
                          depersonalized=depersonalized)
     candidate = result["data"]["pets"][0]
@@ -120,7 +119,10 @@ async def test_alias_owner_embedded_and_fallback_matrix(
         assert candidate["owner"]["phone"] != CLIENT["cell_phone"]
     else:
         assert candidate["owner"]["phone"] == CLIENT["cell_phone"]
-    assert fallback.await_count == (0 if embedded else 1)
+    if embedded:
+        fallback.assert_not_awaited()
+    else:
+        fallback.assert_awaited_once_with("/rest/api/client/42")
 
 
 @pytest.mark.asyncio
