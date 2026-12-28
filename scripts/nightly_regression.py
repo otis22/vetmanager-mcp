@@ -31,15 +31,25 @@ def preflight_errors(env, image_id):
 
 
 def blocks_upstream(group: str, exit_code: int, summary: dict | None,
-                    *, evidence_complete: bool = True) -> bool:
+                    *, evidence_complete: bool = True, observations: list | None = None) -> bool:
     """A failed write or unverified cleanup makes later live work unsafe."""
     if (not evidence_complete or not isinstance(summary, dict)
             or not isinstance(summary.get("results"), dict)):
+        if observations is not None:
+            reason = ("summary_unavailable" if not isinstance(summary, dict) else
+                      "results_invalid" if not isinstance(summary.get("results"), dict) else
+                      "evidence_incomplete")
+            observations.append([group, reason])
         return True
     results = summary["results"]
     if results.get("cleanup") != 0:
+        if observations is not None:
+            observations.append([group, "cleanup_failed" if "cleanup" in results else "cleanup_result_missing"])
         return True
-    return group == "write-restore" and exit_code != 0
+    blocked = group == "write-restore" and exit_code != 0
+    if blocked and observations is not None:
+        observations.append([group, "write_failed"])
+    return blocked
 
 
 def final_exit(results: dict[str, int], *, aggregate: int,
@@ -49,13 +59,18 @@ def final_exit(results: dict[str, int], *, aggregate: int,
                any(code != 0 for code in results.values()))
 
 
-def same_image(expected: str) -> bool:
+def same_image(expected: str, *, observations: list | None = None, phase: str = "offline") -> bool:
     try:
         current = subprocess.run(["docker", "image", "inspect", "vetmanager-mcp-test",
                                   "--format", "{{.Id}}"], capture_output=True, text=True)
     except OSError:
+        if observations is not None:
+            observations.append([phase, "image_inspection_unavailable"])
         return False
-    return current.returncode == 0 and current.stdout.strip() == expected
+    verified = current.returncode == 0 and current.stdout.strip() == expected
+    if not verified and observations is not None:
+        observations.append([phase, "image_inspection_failed" if current.returncode else "image_changed"])
+    return verified
 
 
 def group_from_evidence(directory: str, groups: dict) -> str | None:
@@ -69,13 +84,26 @@ def group_artifact_source(root: Path, group: str, groups: dict) -> Path | None:
     return matches[0] if len(matches) == 1 else None
 
 
-def offline_cleanup_ok(directory: Path) -> bool:
+def offline_cleanup_ok(directory: Path, *, diagnostics: dict | None = None) -> bool:
+    if diagnostics is not None:
+        diagnostics["cleanup"][directory.name] = "unverified"
     try:
         summary = json.loads((directory / "summary.json").read_text())
-        return (summary.get("results", {}).get("cleanup") == 0
-                and (directory / "cleanup.log").is_file())
+        verified = (summary.get("results", {}).get("cleanup") == 0
+                    and (directory / "cleanup.log").is_file())
     except (OSError, ValueError, AttributeError):
+        if diagnostics is not None:
+            diagnostics["reasons"].append([directory.name, "cleanup_unreadable"])
         return False
+    except RecursionError:
+        if diagnostics is not None:
+            diagnostics["reasons"].append([directory.name, "cleanup_unreadable"])
+        raise
+    if diagnostics is not None:
+        diagnostics["cleanup"][directory.name] = "verified" if verified else "unverified"
+        if not verified:
+            diagnostics["reasons"].append([directory.name, "cleanup_unverified"])
+    return verified
 
 
 def expected_cases(allowed: set[str]) -> dict[tuple[str, str], str]:
@@ -202,7 +230,8 @@ def main() -> int:
         parser.error("evidence must be a new directory outside checkout")
     private.mkdir(mode=0o700, parents=True)
     results = {}
-    diagnostics = {"offline_reports_failed": [], "offline_stop": None}
+    diagnostics = {"offline_reports_failed": [], "offline_stop": None, "reasons": [],
+                   "cleanup": {"default": "not_checked", "postgres": "not_checked"}}
     outcome = None
     try:
         outcome = run_regression(private, results, diagnostics)
@@ -223,10 +252,16 @@ def save_observation(results: dict, diagnostics: dict, outcome: int | None) -> N
     commands = {name: results.get(name, {}).get("exit")
                 for name in ("inventory", "default", "postgres", "aggregate")}
     record = {"checkout": checkout, "run": run, "attempt": attempt, "exit": outcome,
-              "commands": commands, **diagnostics}
+              "commands": commands, "offline_reports_failed": diagnostics["offline_reports_failed"],
+              "offline_stop": diagnostics["offline_stop"]}
+    read = results.get("read", {})
+    details = {"observation": record, "read": None if read.get("status") == "blocked" else read.get("exit"),
+               "blocked": [name for name, result in results.items() if result.get("status") == "blocked"],
+               "reasons": diagnostics["reasons"], "cleanup": diagnostics["cleanup"]}
     try:
         with Path(target).open("a", encoding="utf-8") as stream:
             stream.write("observation=" + json.dumps(record, separators=(",", ":")) + "\n")
+            stream.write("diagnostics=" + json.dumps(details, separators=(",", ":")) + "\n")
     except OSError:
         pass
 
@@ -275,7 +310,7 @@ def run_regression(private: Path, results: dict, diagnostics: dict) -> int:
                 "--evidence-dir", str(private / "default")], private, results)
             codes["postgres"] = run_command("postgres", [*base, "--suite", "postgres",
                 "--evidence-dir", str(private / "postgres")], private, results)
-            if not same_image(image_id):
+            if not same_image(image_id, observations=diagnostics["reasons"]):
                 codes["image"] = 1
             for contour in ("default", "postgres"):
                 raw = private / contour / f"{contour}.xml"
@@ -295,8 +330,8 @@ def run_regression(private: Path, results: dict, diagnostics: dict) -> int:
             image_unsafe = codes.get("image") == 1
             default_unsafe = False
             unsafe = (image_unsafe
-                      or (default_unsafe := not offline_cleanup_ok(private / "default"))
-                      or not offline_cleanup_ok(private / "postgres"))
+                      or (default_unsafe := not offline_cleanup_ok(private / "default", diagnostics=diagnostics))
+                      or not offline_cleanup_ok(private / "postgres", diagnostics=diagnostics))
             if image_unsafe:
                 diagnostics["offline_stop"] = "image"
             elif default_unsafe:
@@ -321,8 +356,9 @@ def run_regression(private: Path, results: dict, diagnostics: dict) -> int:
                 except (OSError, ValueError, KeyError, IndexError):
                     summary = None
                     complete = False
-                unsafe = blocks_upstream(group, code, summary, evidence_complete=complete)
-                if not same_image(image_id):
+                unsafe = blocks_upstream(group, code, summary, evidence_complete=complete,
+                                         observations=diagnostics["reasons"])
+                if not same_image(image_id, observations=diagnostics["reasons"], phase=group):
                     codes["image"] = 1
                     unsafe = True
             aggregate = run_command("aggregate", [*base, "--aggregate", "--evidence-dir",
@@ -333,6 +369,7 @@ def run_regression(private: Path, results: dict, diagnostics: dict) -> int:
                     continue
                 entry = group_artifact_source(group_root, group, groups)
                 if entry is None:
+                    diagnostics["reasons"].append([group, "artifact_source_unverified"])
                     codes["artifact"] = 1
                     continue
                 allowed = set(groups[group])
@@ -341,6 +378,7 @@ def run_regression(private: Path, results: dict, diagnostics: dict) -> int:
                     try:
                         sanitizer(source, public / f"{group}.{suffix}", allowed)
                     except (OSError, ValueError, ET.ParseError):
+                        diagnostics["reasons"].append([group, "artifact_sanitize_failed"])
                         codes["artifact"] = 1
     outcome = final_exit(codes, aggregate=aggregate,
                          required={"inventory", "default", "postgres", *groups})

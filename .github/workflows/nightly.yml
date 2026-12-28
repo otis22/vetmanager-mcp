@@ -54,6 +54,7 @@ jobs:
           PRE_TRIAGE_STATUS: ${{ job.status }}
           REGRESSION_OUTCOME: ${{ steps.regression.outcome }}
           NIGHTLY_OBSERVATION: ${{ steps.regression.outputs.observation }}
+          NIGHTLY_DIAGNOSTICS: ${{ steps.regression.outputs.diagnostics }}
         run: |
           umask 077
           checkout_sha="$(git rev-parse --verify HEAD)" || checkout_sha=unavailable
@@ -266,6 +267,47 @@ jobs:
           import re
           import sys
 
+          def render_details(record):
+              text = os.environ.get("NIGHTLY_DIAGNOSTICS", "")
+              if not text or len(text) > 8192:
+                  return
+              details = json.loads(text)
+              groups = ("read", "auth-web", "write-restore", "report-ai", "report-ai-420",
+                        "report-ai-422", "export", "workers")
+              reasons = ("summary_unavailable", "results_invalid", "evidence_incomplete",
+                         "cleanup_result_missing", "cleanup_failed", "write_failed",
+                         "image_changed", "image_inspection_failed", "image_inspection_unavailable",
+                         "cleanup_unreadable", "cleanup_unverified",
+                         "artifact_source_unverified", "artifact_sanitize_failed")
+              if (not isinstance(details, dict)
+                      or set(details) != {"observation", "read", "blocked", "reasons", "cleanup"}
+                      or json.dumps(details["observation"], separators=(",", ":")) != json.dumps(record, separators=(",", ":"))
+                      or json.dumps(details, separators=(",", ":")) != text):
+                  return
+              code, blocked, observed, cleanup = (details[key] for key in ("read", "blocked", "reasons", "cleanup"))
+              if ((code is not None and (type(code) is not int or not -255 <= code <= 255))
+                      or not isinstance(blocked, list) or len(blocked) > len(groups)
+                      or any(not isinstance(name, str) or name not in groups for name in blocked)
+                      or len(set(blocked)) != len(blocked)
+                      or not isinstance(observed, list) or len(observed) > 64
+                      or any(not isinstance(item, list) or len(item) != 2
+                             or not isinstance(item[0], str) or item[0] not in ("offline", "default", "postgres", *groups)
+                             or not isinstance(item[1], str) or item[1] not in reasons for item in observed)
+                      or not isinstance(cleanup, dict) or set(cleanup) != {"default", "postgres"}
+                      or any(value not in ("not_checked", "verified", "unverified") for value in cleanup.values())
+                      or (code is not None and (record["commands"]["postgres"] is None or "read" in blocked))
+                      or (record["exit"] == 0 and (code != 0 or blocked or observed))):
+                  return
+              detail = "not observed" if code is None else (
+                  f"contour_command_failed (exit {code})" if code else "exit 0")
+              lines = [f"- read: {detail}", "- Root cause: unavailable"]
+              lines.append("- Observed blocked groups: " + (", ".join(blocked) if blocked else "none"))
+              for phase, reason in observed:
+                  lines.append(f"- Guard observation ({phase}): {reason}")
+              for name, state in cleanup.items():
+                  lines.append(f"- {name} cleanup: " + ("not checked" if state == "not_checked" else state))
+              print("\n".join(lines))
+
           def render_observation():
               checkout = sys.argv[1]
               run, attempt = (os.environ[key] for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
@@ -319,6 +361,7 @@ jobs:
                   if stop in ("image", "default_cleanup"):
                       lines.append("- postgres cleanup: not checked")
               print("\n".join(lines))
+              render_details(record)
 
           try:
               render_observation()
