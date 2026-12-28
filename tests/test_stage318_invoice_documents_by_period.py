@@ -244,3 +244,141 @@ async def test_period_goods_filter_counts_full_encoded_query_size():
     await _filtered_period_call(good_ids=goods_ids)
     assert len(requests) > 1
     assert [item for batch in requests for item in batch] == invoice_ids
+
+
+def _period_document(position_id, *, invoice_id=1, good_id=10, quantity=1):
+    return {"id": position_id, "document_id": invoice_id, "good_id": good_id,
+            "sale_param_id": 3, "quantity": quantity}
+
+
+def _mock_period_invoices(count=1):
+    _billing_mock()
+
+    def respond(request):
+        offset = int(_query(request)["offset"][0])
+        rows = [{"id": number, "invoice_date": "2026-09-12 10:00:00"}
+                for number in range(offset + 1, min(offset + 100, count) + 1)]
+        return httpx.Response(200, json={"success": True, "data": {"invoice": rows, "totalCount": count}})
+
+    return respx.get(f"{BASE}/rest/api/invoice").mock(side_effect=respond)
+
+
+def _document_response(rows, total):
+    return httpx.Response(200, json={"success": True, "data": {
+        "invoiceDocument": rows, "totalCount": total,
+    }})
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize("scenario", ["same-page", "short-page", "across-batches", "locally-excluded"])
+async def test_period_rejects_repeated_normalized_position_id(scenario):
+    invoice_calls = _mock_period_invoices(501 if scenario == "across-batches" else 1)
+    if scenario == "short-page":
+        pages = [
+            _document_response([_period_document(i) for i in range(1, 101)], 102),
+            _document_response([_period_document("0100")], 102),
+            _document_response([_period_document(102)], 102),
+        ]
+    elif scenario == "across-batches":
+        pages = [
+            _document_response([_period_document(11)], 1),
+            _document_response([_period_document("11", invoice_id=501)], 1),
+        ]
+    else:
+        invoice_id = 2 if scenario == "locally-excluded" else 1
+        pages = [
+            _document_response([_period_document(11), _period_document("011", invoice_id=invoice_id)], 3),
+            _document_response([_period_document(12)], 3),
+        ]
+    documents = respx.get(f"{BASE}/rest/api/invoiceDocument").mock(side_effect=pages)
+    goods = {"good_ids": [10, 11]} if scenario == "across-batches" else {}
+    with pytest.raises(ToolError, match="repeated invoiceDocument id"):
+        await _filtered_period_call(limit=1, offset=1, **goods)
+    assert documents.call_count == (2 if scenario in {"short-page", "across-batches"} else 1)
+    assert invoice_calls.call_count == (6 if scenario == "across-batches" else 1)
+    queries = [_query(call.request) for call in documents.calls]
+    if scenario == "across-batches":
+        batches = [json.loads(query["filter"][0])[0]["value"] for query in queries]
+        assert batches == [list(range(1, 501)), [501]]
+    if scenario == "short-page":
+        assert [int(query["offset"][0]) for query in queries] == [0, 100]
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize(("last_row", "message"), [
+    (_period_document(31, good_id=11), "does not match the requested invoice and goods filters"),
+    (_period_document(None), "invalid record id in invoiceDocument response"),
+    (None, "malformed invoiceDocument rows"),
+], ids=["filter", "id", "shape"])
+async def test_period_keeps_page_error_priority_over_repeated_id(last_row, message):
+    _mock_period_invoices()
+    documents = respx.get(f"{BASE}/rest/api/invoiceDocument").mock(return_value=_document_response([
+        _period_document(30), _period_document("30"), last_row,
+    ], 4))
+    with pytest.raises(ToolError, match=message):
+        await _filtered_period_call(good_id=10)
+    assert documents.call_count == 1
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize(("budget", "repeated"), [
+    ("upstream_call_budget", True), ("upstream_call_budget", False),
+    ("time_budget", True), ("time_budget", False),
+], ids=["calls-repeat", "calls-clean", "time-repeat", "time-clean"])
+async def test_period_checks_received_page_before_budget(monkeypatch, budget, repeated):
+    _mock_period_invoices()
+    clock = [0.0]
+    monkeypatch.setattr(finance, "monotonic", lambda: clock[0])
+    if budget == "upstream_call_budget":
+        monkeypatch.setattr(finance, "_INVOICE_DOCUMENT_PERIOD_CALL_BUDGET", 2)
+
+    def respond(request):
+        assert _query(request)["offset"] == ["0"]
+        if budget == "time_budget":
+            clock[0] = 1800.0
+        return _document_response([_period_document(11), _period_document("11" if repeated else 12)], 3)
+
+    documents = respx.get(f"{BASE}/rest/api/invoiceDocument").mock(side_effect=respond)
+    if repeated:
+        with pytest.raises(ToolError, match="repeated invoiceDocument id"):
+            await _filtered_period_call(limit=1, good_id=10)
+    else:
+        result = await _filtered_period_call(limit=1, good_id=10)
+        data = result.structured_content["data"]
+        assert data["limited"] is True and data["limited_reason"] == budget
+        assert data["invoiceDocument"] == [] and data["totalCount"] is None
+        assert data["upstream_calls"] == 2 and data["next_offset"] is None
+    assert documents.call_count == 1
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize(("control", "goods"), [
+    (7, {}), (10, {"good_id": 10}), (106, {"good_ids": [10, 11]}),
+], ids=["two-quantities", "equal-quantities", "two-pages"])
+async def test_period_preserves_distinct_positions_and_quantity_by_unit(control, goods):
+    _mock_period_invoices()
+    rows = ([_period_document(i) for i in range(1, 101)] + [_period_document(101, quantity=6)]
+            if control == 106 else
+            [_period_document(11, quantity=5), _period_document(12, quantity=control - 5)])
+
+    def respond(request):
+        offset = int(_query(request)["offset"][0])
+        return _document_response(rows[offset:offset + 100], len(rows))
+
+    documents = respx.get(f"{BASE}/rest/api/invoiceDocument").mock(side_effect=respond)
+    actual = []
+    for offset in range(0, len(rows), 100):
+        result = await _filtered_period_call(limit=100, offset=offset, **goods)
+        data = result.structured_content["data"]
+        assert data["totalCount"] == len(rows) and data["limited"] is False
+        assert data["next_offset"] == (100 if len(rows) > 100 and offset == 0 else None)
+        actual.extend(data["invoiceDocument"])
+    assert [row["id"] for row in actual] == ([11, 12] if control < 100 else list(range(1, 102)))
+    assert [row["quantity"] for row in actual] == [row["quantity"] for row in rows]
+    assert {(row["good_id"], row["sale_param_id"], row["invoice_id"]) for row in actual} == {(10, 3, 1)}
+    assert sum(row["quantity"] for row in actual) == control
+    assert documents.call_count == (2 if control == 106 else 1)

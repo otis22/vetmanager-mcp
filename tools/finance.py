@@ -665,6 +665,7 @@ def register(mcp: FastMCP) -> None:
         }
         positions: list[dict] = []
         seen_document_pages: set[tuple[int, ...]] = set()
+        seen_document_ids: set[int] = set()
         document_sort = [
             {"property": "document_id", "direction": "ASC"},
             {"property": "id", "direction": "ASC"},
@@ -689,17 +690,27 @@ def register(mcp: FastMCP) -> None:
                 _reject_repeated_full_period_page(
                     rows, seen_document_pages, "invoiceDocument",
                 )
+                if requested_goods:
+                    for row in rows:
+                        if (
+                            row["document_id"] not in batch_ids
+                            or normalize_record_id(row.get("good_id"), label="invoiceDocument.good_id")
+                            not in requested_goods
+                        ):
+                            raise reportable_error(
+                                "invoiceDocument response does not match the requested invoice and goods filters"
+                            )
                 for row in rows:
-                    invoice_id = _coerce_invoice_id(row.get("document_id"))
-                    if requested_goods and (
-                        invoice_id not in batch_ids
-                        or normalize_record_id(row.get("good_id"), label="invoiceDocument.good_id")
-                        not in requested_goods
-                    ):
+                    position_id = row["id"]
+                    if position_id in seen_document_ids:
                         raise reportable_error(
-                            "invoiceDocument response does not match the requested invoice and goods filters"
+                            "Cannot confirm invoice positions: repeated invoiceDocument id. "
+                            "Check the invoice positions before calculating totals."
                         )
-                    if invoice_id is not None and invoice_id in invoice_dates:
+                    seen_document_ids.add(position_id)
+                for row in rows:
+                    invoice_id = row["document_id"]
+                    if invoice_id in invoice_dates:
                         positions.append({
                             **row,
                             "invoice_id": invoice_id,
