@@ -1,7 +1,7 @@
 {
   "tests/test_api_contracts_hotfix.py": {
-    "count": 140,
-    "sha256": "f6cb72ac5ac996e3053724ea6495884ee3142132094340418888be1a7efd6a91"
+    "count": 179,
+    "sha256": "0608fba3333ccefe8a68b863bfadd1dc53e87944e79d9acd26be1d97e8b1112f"
   },
   "tests/test_auth_audit.py": {
     "count": 2,

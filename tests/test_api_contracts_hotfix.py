@@ -1197,14 +1197,15 @@ async def test_get_client_payment_applications_pet_filter_rejects_large_invoice_
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_get_client_payment_applications_pet_filter_rejects_unknown_full_invoice_page():
+@pytest.mark.parametrize("total_fields", [{}, {"totalCount": None}], ids=["omitted", "null"])
+async def test_get_client_payment_applications_pet_filter_rejects_unknown_full_invoice_page(total_fields):
     billing_mock()
     respx.get(f"{BASE}/rest/api/invoice").mock(
         return_value=httpx.Response(
             200,
             json={
                 "success": True,
-                "data": {"invoice": [{"id": i} for i in range(1, 101)]},
+                "data": {"invoice": [{"id": i} for i in range(1, 101)], **total_fields},
             },
         )
     )
@@ -1213,13 +1214,154 @@ async def test_get_client_payment_applications_pet_filter_rejects_unknown_full_i
     )
     headers_patch, runtime_patch = bearer_runtime_patch()
     with headers_patch, runtime_patch:
-        with pytest.raises(ToolError, match="unknown total"):
+        with pytest.raises(ToolError, match="unknown total") as error:
             await mcp.call_tool(
                 "get_client_payment_applications",
                 {"client_id": 42, "pet_id": 9, "limit": 20},
             )
 
+    assert "Check the pet invoices and payment applications manually." in str(error.value)
     assert len(closing_route.calls) == 0
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize("invoice_data", [
+    pytest.param({"invoice": []}, id="empty-without-total"),
+    pytest.param({"invoice": [], "totalCount": None}, id="empty-null-total"),
+    pytest.param([], id="legacy-empty"),
+    pytest.param({"totalCount": 0}, id="absent-array"),
+    pytest.param({"invoice": None, "totalCount": 0}, id="null-array"),
+    pytest.param({"invoice": {"1": {"id": 7}}, "totalCount": 1}, id="object-array"),
+    pytest.param({"invoice": [{"id": 7}, None], "totalCount": 2}, id="damaged-row"),
+    pytest.param({"invoice": [{"id": 7}], "totalCount": 2}, id="missing-invoice"),
+    pytest.param({"invoice": [{"id": 7}, {"id": 8}], "totalCount": 1}, id="extra-invoice"),
+    pytest.param({"invoice": [], "totalCount": 1}, id="contradictory-empty"),
+    pytest.param({"invoice": [{"id": 7}], "totalCount": 0}, id="contradictory-zero"),
+    pytest.param({"invoice": [{"id": 7}], "totalCount": True}, id="boolean-total"),
+    pytest.param({"invoice": [{"id": 7}], "totalCount": -1}, id="negative-total"),
+    pytest.param({"invoice": [{"id": 7}], "totalCount": "1.0"}, id="fractional-string-total"),
+    pytest.param({"invoice": [{"id": 7}], "totalCount": 1.0}, id="float-total"),
+    pytest.param({"invoice": [{"id": 7}], "totalCount": "unknown"}, id="unparseable-total"),
+    pytest.param({"invoice": [{"id": 7}, {}], "totalCount": 2}, id="absent-id"),
+    pytest.param({"invoice": [{"id": 7}, {"id": "007"}], "totalCount": 2}, id="duplicate-id"),
+    pytest.param({"invoice": [{"id": True}], "totalCount": 1}, id="boolean-id"),
+    pytest.param({"invoice": [{"id": 0}], "totalCount": 1}, id="zero-id"),
+    pytest.param({"invoice": [{"id": -1}], "totalCount": 1}, id="negative-id"),
+    pytest.param({"invoice": [{"id": 7.0}], "totalCount": 1}, id="float-id"),
+    pytest.param({"invoice": [{"id": "bad"}], "totalCount": 1}, id="unparseable-id"),
+    pytest.param({"invoice": [{"id": i} for i in range(1, 102)], "totalCount": 100}, id="row-cap"),
+])
+async def test_pet_payment_refuses_unconfirmed_invoices_before_closing(invoice_data):
+    billing_mock()
+    invoice_route = respx.get(f"{BASE}/rest/api/invoice").mock(return_value=httpx.Response(
+        200, json={"success": True, "data": invoice_data},
+    ))
+    closing_route = respx.get(f"{BASE}/rest/api/closingOfInvoices").mock(return_value=httpx.Response(
+        200, json={"success": True, "data": {"totalCount": 0, "closingOfInvoices": []}},
+    ))
+    headers, runtime = bearer_runtime_patch()
+    with headers, runtime, pytest.raises(ToolError, match="Cannot confirm completeness of the pet invoice list"):
+        await mcp.call_tool("get_client_payment_applications", {"client_id": 42, "pet_id": 9})
+    assert invoice_route.call_count == 1
+    assert closing_route.call_count == 0
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize(("shape", "count"), [
+    ("omitted", 1), ("omitted", 99), ("null", 1), ("null", 99),
+    ("legacy", 1), ("legacy", 99), ("confirmed", 2), ("confirmed", 100),
+    ("decimal", 2), ("decimal", 100),
+])
+async def test_pet_payment_preserves_accepted_invoice_lists(shape, count):
+    billing_mock()
+    ids = list(range(7, 7 + count))
+    invoices = [{"id": f"0{item}" if item % 2 else item} for item in ids]
+    data = {"invoice": invoices}
+    if shape == "null":
+        data["totalCount"] = None
+    if shape == "confirmed":
+        data["totalCount"] = count
+    if shape == "decimal":
+        data["totalCount"] = str(count)
+    payload = {"data": invoices} if shape == "legacy" else {"success": True, "data": data}
+    invoice_route = respx.get(f"{BASE}/rest/api/invoice").mock(return_value=httpx.Response(200, json=payload))
+    payment = {
+        "id": 55, "client_id": 42, "plus_type_document": "payment", "minus_type_document": "invoice",
+        "minus_document_id": ids[-1], "create_date": "2026-03-05 11:00:00",
+    }
+    closing_route = respx.get(f"{BASE}/rest/api/closingOfInvoices").mock(return_value=httpx.Response(
+        200, json={"success": True, "data": {"totalCount": 1, "closingOfInvoices": [payment]}},
+    ))
+    headers, runtime = bearer_runtime_patch()
+    with headers, runtime:
+        result = await mcp.call_tool("get_client_payment_applications", {
+            "client_id": 42, "pet_id": 9, "date_from": "2026-03-05", "date_to": "2026-03-05",
+            "limit": 1, "sort": [{"property": "id", "direction": "DESC"}],
+        })
+    assert invoice_route.call_count == closing_route.call_count == 1
+    assert _filter_of(invoice_route) == [
+        {"property": "client_id", "operator": "=", "value": 42},
+        {"property": "pet_id", "operator": "=", "value": 9},
+    ]
+    assert _filter_of(closing_route) == [
+        {"property": "client_id", "operator": "=", "value": 42},
+        {"property": "plus_type_document", "operator": "=", "value": "payment"},
+        {"property": "create_date", "operator": ">=", "value": "2026-03-05 00:00:00"},
+        {"property": "create_date", "operator": "<", "value": "2026-03-06 00:00:00"},
+        {"property": "minus_type_document", "operator": "=", "value": "invoice"},
+        {"property": "minus_document_id", "operator": "IN", "value": ids},
+    ]
+    assert result.structured_content == {"success": True, "data": {
+        "client_id": 42, "pet_id": 9, "date_from": "2026-03-05", "date_to": "2026-03-05",
+        "limit": 1, "offset": 0, "count": 1, "total": 1, "truncated": False,
+        "closingOfInvoices": [payment],
+    }}
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_pet_payment_keeps_source_refusal_even_with_confirmed_invoice_rows():
+    billing_mock()
+    invoice_route = respx.get(f"{BASE}/rest/api/invoice").mock(return_value=httpx.Response(200, json={
+        "success": False, "message": "invoice source refused",
+        "data": {"invoice": [{"id": 7}], "totalCount": 1},
+    }))
+    closing_route = respx.get(f"{BASE}/rest/api/closingOfInvoices").mock(return_value=httpx.Response(
+        200, json={"success": True, "data": {"totalCount": 0, "closingOfInvoices": []}},
+    ))
+    headers, runtime = bearer_runtime_patch()
+    with headers, runtime, pytest.raises(ToolError, match="invoice source refused"):
+        await mcp.call_tool("get_client_payment_applications", {"client_id": 42, "pet_id": 9})
+    assert invoice_route.call_count == 1
+    assert closing_route.call_count == 0
+
+
+@pytest.mark.asyncio
+@respx.mock
+@pytest.mark.parametrize(("total_fields", "total", "truncated"), [
+    ({"totalCount": 3}, 3, True), ({}, None, None), ({"totalCount": None}, None, None),
+], ids=["known", "omitted", "null"])
+async def test_pet_payment_paginates_closings_by_their_own_total(total_fields, total, truncated):
+    billing_mock()
+    respx.get(f"{BASE}/rest/api/invoice").mock(return_value=httpx.Response(200, json={
+        "success": True, "data": {"invoice": [{"id": 7}, {"id": 8}], "totalCount": 2},
+    }))
+    closing_route = respx.get(f"{BASE}/rest/api/closingOfInvoices").mock(return_value=httpx.Response(200, json={
+        "success": True, "data": {"closingOfInvoices": [{"id": 55, "minus_document_id": 8}], **total_fields},
+    }))
+    headers, runtime = bearer_runtime_patch()
+    with headers, runtime:
+        result = await mcp.call_tool("get_client_payment_applications", {
+            "client_id": 42, "pet_id": 9, "limit": 1, "offset": 1,
+            "sort": [{"property": "id", "direction": "DESC"}],
+        })
+    query = closing_route.calls.last.request.url.params
+    assert query["limit"] == query["offset"] == "1"
+    assert json.loads(query["sort"]) == [{"property": "id", "direction": "DESC"}]
+    data = result.structured_content["data"]
+    assert data["count"] == 1 and data["total"] == total and data["truncated"] is truncated
 
 
 @pytest.mark.asyncio

@@ -8,6 +8,7 @@ from typing import Annotated
 from urllib.parse import urlencode
 
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
 from pydantic import Field
 from filters import JsonList, OptionalFilterList
 from filters import (
@@ -243,7 +244,22 @@ def register(mcp: FastMCP) -> None:
                 "Invoice lookup failed for get_client_payment_applications "
                 f"pet filter: {message}"
             )
-        rows, total = _extract_entity_rows(invoice_resp, "invoice")
+        manual_check = "Check the pet invoices and payment applications manually."
+        incomplete = f"Cannot confirm completeness of the pet invoice list. {manual_check}"
+        data = invoice_resp.get("data") if isinstance(invoice_resp, dict) else None
+        if isinstance(data, dict):
+            rows, total = data.get("invoice"), data.get("totalCount")
+        else:
+            rows, total = data, None
+        if isinstance(total, str) and total.isdecimal():
+            try:
+                total = int(total)
+            except ValueError:
+                raise reportable_error(incomplete) from None
+        if not isinstance(rows, list) or (
+            total is not None and (type(total) is not int or total < 0)
+        ):
+            raise reportable_error(incomplete)
         if total is not None and total > _CLIENT_PAYMENT_INVOICE_ID_CAP:
             raise ToolInputError(
                 "pet filter matched too many invoices for get_client_payment_applications "
@@ -256,13 +272,21 @@ def register(mcp: FastMCP) -> None:
                 "pet filter may have more invoices than get_client_payment_applications "
                 f"can safely query ({_CLIENT_PAYMENT_INVOICE_ID_CAP} rows with unknown total). "
                 "Use the client-level call without pet_id and filter returned invoice.pet_id, "
-                "or query a narrower pet context separately."
+                f"or query a narrower pet context separately. {manual_check}"
             )
-        invoice_ids: list[int] = []
-        for row in rows:
-            invoice_id = _coerce_invoice_id(row.get("id"))
-            if invoice_id is not None:
-                invoice_ids.append(invoice_id)
+        if (
+            len(rows) > _CLIENT_PAYMENT_INVOICE_ID_CAP
+            or (total is None and not rows)
+            or (total is not None and total != len(rows))
+            or any(not isinstance(row, dict) for row in rows)
+        ):
+            raise reportable_error(incomplete)
+        try:
+            invoice_ids = [normalize_record_id(row.get("id"), label="invoice") for row in rows]
+        except (ToolError, ValueError):
+            raise reportable_error(incomplete) from None
+        if len(set(invoice_ids)) != len(invoice_ids):
+            raise reportable_error(incomplete)
         return invoice_ids
 
     @mcp.tool
