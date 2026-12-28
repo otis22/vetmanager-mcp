@@ -14,6 +14,7 @@ import redis
 from redis.exceptions import WatchError
 
 from observability_logging import RUNTIME_LOGGER
+from report_ai_funnel_metrics import ReportAiFunnel
 
 
 COUNTERS_KEY = "vetmanager:metrics:v1:counters"
@@ -97,6 +98,9 @@ class SharedMetricsUnavailable(RuntimeError):
 class RedisMetricCounters:
     def __init__(self, redis_client) -> None:
         self._redis = redis_client
+
+    def report_ai_funnel(self) -> ReportAiFunnel | None:
+        return ReportAiFunnel.configured(self._redis)
 
     def ping(self) -> None:
         if not self._redis.ping():
@@ -1031,3 +1035,10 @@ def get_backend() -> RedisMetricCounters | None:
             ))
             _BACKEND_URL = url
         return _BACKEND
+
+
+def get_report_ai_funnel() -> ReportAiFunnel | None:
+    if not os.environ.get("REPORT_AI_FUNNEL_EPOCH", "").strip():
+        return None
+    backend = get_backend()
+    return backend.report_ai_funnel() if backend is not None else None

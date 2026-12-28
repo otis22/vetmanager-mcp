@@ -11,6 +11,8 @@ from threading import Lock
 from typing import DefaultDict
 import math
 
+from redis.exceptions import RedisError
+
 from observability_logging import RUNTIME_LOGGER
 from tool_access_registry import SCOPE_DENIED_ERROR_CODE
 from request_cache import REQUEST_CACHE
@@ -1125,6 +1127,31 @@ def _labels_text(**labels: object) -> str:
     return f"{{{serialized}}}"
 
 
+def _report_ai_funnel_lines() -> list[str]:
+    try:
+        funnel = shared_metric_counters.get_report_ai_funnel()
+        if funnel is None or not funnel.active():
+            return []
+        funnel.settle_due()
+        events, outcomes = funnel.snapshot()
+    except (RedisError, ValueError, TypeError) as exc:
+        RUNTIME_LOGGER.warning("Report AI funnel metrics unavailable", extra={
+            "event_name": "report_ai_funnel_metrics_unavailable", "error_class": type(exc).__name__,
+        })
+        return []
+
+    events_name = "vetmanager_report_ai_funnel_events_total"
+    outcomes_name = "vetmanager_report_ai_save_intent_1h_total"
+    return [
+        f"# HELP {events_name} Unique MCP-observed Report AI job events within the retention window.",
+        f"# TYPE {events_name} counter",
+        *(f"{events_name}{_labels_text(event=event)} {count}" for event, count in events.items()),
+        f"# HELP {outcomes_name} Mature one-hour Report AI cohorts with explicitly observed save intent.",
+        f"# TYPE {outcomes_name} counter",
+        *(f"{outcomes_name}{_labels_text(outcome=outcome)} {count}" for outcome, count in outcomes.items()),
+    ]
+
+
 def render_prometheus_metrics() -> str:
     """Render current registry snapshot in Prometheus text exposition format."""
     snapshot = snapshot_service_metrics()
@@ -1441,6 +1468,7 @@ def render_prometheus_metrics() -> str:
             f"vetmanager_report_ai_job_terminal_outcomes_total"
             f"{_labels_text(outcome=outcome)} {count}"
         )
+    lines.extend(_report_ai_funnel_lines())
 
     lines.extend([
         "# HELP vetmanager_report_ai_empty_preview_guidance_issued_total Prepared MCP responses with empty-preview guidance; delivery or reading is unverified.",

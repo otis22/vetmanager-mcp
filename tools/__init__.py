@@ -24,6 +24,7 @@ from exceptions import (
 from filters import FilterPropertyValidationError, SortPropertyValidationError
 from privacy_utils import redact_sensitive_output_fields, redact_tool_error
 from tools.good_combination import register as register_good_combination
+from tools.report_ai import observe_report_ai_preview_result, register as register_report_ai
 from tools.task import register as register_task
 from runtime_auth import use_runtime_credentials
 from token_expiry_notice import set_notice_subject
@@ -168,6 +169,13 @@ def _reject_placeholder_arguments(tool_name: str, args: tuple, kwargs: dict) -> 
 
 def _wrap_tool_with_depersonalization(tool_func, *, tool_name: str | None = None):
     resolved_tool_name = tool_name or tool_func.__name__
+    signature = inspect.signature(tool_func)
+
+    def report_ai_data_result(result, args, kwargs):
+        result = normalize_report_rows(result)
+        arguments = signature.bind(*args, **kwargs).arguments
+        observe_report_ai_preview_result(result, arguments["job_id"], arguments.get("user_intent"))
+        return result
 
     @wraps(tool_func)
     async def _wrapped(*args, **kwargs):
@@ -238,15 +246,15 @@ def _wrap_tool_with_depersonalization(tool_func, *, tool_name: str | None = None
                     if resolved_tool_name in _PROFILE_TOOLS:
                         result = _safe_profile_section_errors(result)
                     if resolved_tool_name == "get_report_ai_job_data":
-                        return normalize_report_rows(result)
+                        return report_ai_data_result(result, args, kwargs)
                 except Exception:
                     record_sanitizer_failure()
                     raise reportable_error("Depersonalization failed.") from None
             if resolved_tool_name == "get_report_ai_job_data":
-                return normalize_report_rows(result)
+                return report_ai_data_result(result, args, kwargs)
             return add_card_attachments(resolved_tool_name, result, getattr(credentials, "domain", ""))
 
-    _wrapped.__signature__ = inspect.signature(tool_func)
+    _wrapped.__signature__ = signature
     return _wrapped
 
 
@@ -289,7 +297,6 @@ def register_all(mcp: FastMCP) -> None:
     from tools.operations import register as register_operations
     from tools.schedule import register as register_schedule
     from tools.feedback import register as register_feedback
-    from tools.report_ai import register as register_report_ai
     from tools.whoami import register as register_whoami
 
     register_whoami(tool_mcp)
