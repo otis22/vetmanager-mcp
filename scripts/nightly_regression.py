@@ -40,6 +40,15 @@ def blocks_upstream(group: str, exit_code: int, summary: dict | None,
                       "results_invalid" if not isinstance(summary.get("results"), dict) else
                       "evidence_incomplete")
             observations.append([group, reason])
+            if isinstance(summary, dict) and isinstance(summary.get("results"), dict):
+                observed_results = summary["results"]
+                if "cleanup" not in observed_results:
+                    observations.append([group, "cleanup_result_missing"])
+                elif type(observed_results["cleanup"]) is int and observed_results["cleanup"] != 0:
+                    observations.append([group, "cleanup_failed"])
+                real_group_exit = observed_results.get("real-group")
+                if group == "write-restore" and type(real_group_exit) is int and real_group_exit != 0:
+                    observations.append([group, "write_failed"])
         return True
     results = summary["results"]
     if results.get("cleanup") != 0:

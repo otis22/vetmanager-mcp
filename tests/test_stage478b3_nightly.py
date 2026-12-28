@@ -99,6 +99,13 @@ def test_failed_write_or_cleanup_blocks_later_upstream():
     assert nightly.blocks_upstream("read", 1, {"results": {"real-group": 1, "cleanup": 0}},
                                    evidence_complete=False)
     assert not nightly.blocks_upstream("read", 1, {"results": {"real-group": 1, "cleanup": 0}})
+    for real_exit, cleanup_exit, reason in ((0, 1, "cleanup_failed"), (1, 0, "write_failed")):
+        results = {"real-group": real_exit, "cleanup": cleanup_exit}
+        summary = {"results": results, "steps": dict(results)}
+        observations = []
+        assert nightly.blocks_upstream("write-restore", 1, summary, evidence_complete=False,
+                                       observations=observations)
+        assert observations == [["write-restore", "evidence_incomplete"], ["write-restore", reason]]
 
 
 def test_prebuilt_image_marker_prevents_second_build(tmp_path):
@@ -597,7 +604,7 @@ def _stage539_attempt(tmp_path, monkeypatch, scenario):
         code = (aggregate if name == "aggregate" else
                 int((name == "postgres" and scenario == "offline_report")
                     or (name == "write-restore" and scenario in {"write_failure", "write_failure_manifest"})
-                    or (name == "read" and not legacy and scenario != "success")))
+                    or (name == "read" and not legacy and scenario not in {"success", "write_failure_manifest"})))
         trace.append((name, argv, code))
         results[name] = {"exit": code, "seconds": 1}
         if name in ("default", "postgres"):
@@ -619,13 +626,15 @@ def _stage539_attempt(tmp_path, monkeypatch, scenario):
         elif name in groups:
             path = Path(argv[-1])
             node, = groups[name]
-            directory = reports(path / f"{name}-synthetic", name, node, code)
-            summary = {"results": {"cleanup": 0, "test": code}}
+            test_code = 0 if name == "read" and scenario in {"cleanup_missing", "cleanup_failed"} else code
+            directory = reports(path / f"{name}-synthetic", name, node, test_code)
+            summary = {"results": {"cleanup": 0, "real-group": test_code},
+                       "steps": {"cleanup": 0, "real-group": test_code}}
             (directory / "summary.json").write_text(json.dumps(summary))
-            shard = dict(summary, group=name, nodes=[node], image_id=image)
-            (directory / "shard.json").write_text(json.dumps(shard))
+            shard = {"group": name, "nodes": [node], "image_id": image,
+                     "results": {"test": test_code, "cleanup": 0}}
             counts = dict.fromkeys(nightly.COUNTS, 0)
-            status = "failed" if code else "passed"
+            status = "failed" if test_code else "passed"
             counts[status] = 1
             outcome = {"counts": counts, "nodes": {node: status}, "collected": 1}
             if name == "read":
@@ -636,11 +645,20 @@ def _stage539_attempt(tmp_path, monkeypatch, scenario):
                 elif scenario == "invalid_results":
                     (directory / "summary.json").write_text('{"results":[]}')
                 elif scenario == "cleanup_missing":
-                    (directory / "summary.json").write_text('{"results":{}}')
+                    summary["results"].pop("cleanup")
+                    summary["steps"]["cleanup"] = None
+                    shard["results"]["cleanup"] = 1
+                    (directory / "summary.json").write_text(json.dumps(summary))
                 elif scenario == "cleanup_failed":
-                    (directory / "summary.json").write_text('{"results":{"cleanup":9}}')
+                    summary["results"]["cleanup"] = 9
+                    summary["steps"]["cleanup"] = 9
+                    shard["results"]["cleanup"] = 1
+                    (directory / "summary.json").write_text(json.dumps(summary))
                 elif scenario == "ambiguous_source":
                     (path / "read-second").mkdir()
+            if name == "write-restore" and scenario == "write_failure_manifest":
+                shard["results"]["cleanup"] = 1
+            (directory / "shard.json").write_text(json.dumps(shard))
             (directory / f"{name}.outcome.json").write_text(json.dumps(outcome))
             with (path / "attempts.jsonl").open("a") as stream:
                 stream.write(json.dumps({"directory": directory.name}) + "\n")
@@ -747,10 +765,25 @@ def test_stage539_guard_observations_keep_original_results(tmp_path, monkeypatch
     assert dispatch["outcome"] == code
     assert json.loads(outputs["observation"])["commands"]["aggregate"] == code
     details = json.loads(outputs["diagnostics"])
-    assert details["read"] == code
+    read_code = 0 if scenario == "write_failure_manifest" else code
+    assert details["read"] == read_code
     expected = ["read", "auth-web", "write-restore", "report-ai", "report-ai-420", "report-ai-422", "export", "workers"]
     offset = 3 if scenario == "write_failure_manifest" else 1
     assert details["blocked"] == (expected[offset:] if stopped else [])
+    if scenario in {"cleanup_missing", "cleanup_failed", "write_failure_manifest"}:
+        phase = "write-restore" if scenario == "write_failure_manifest" else "read"
+        directory = tmp_path / "evidence" / "real" / f"{phase}-synthetic"
+        summary = json.loads((directory / "summary.json").read_bytes())
+        shard = json.loads((directory / "shard.json").read_bytes())
+        test_code = int(phase == "write-restore")
+        assert summary["results"]["real-group"] == summary["steps"]["real-group"] == test_code
+        assert shard["results"] == {"test": test_code, "cleanup": 1}
+        if scenario == "cleanup_missing":
+            assert "cleanup" not in summary["results"] and summary["steps"]["cleanup"] is None
+            assert [phase, "cleanup_failed"] not in details["reasons"]
+        else:
+            assert summary["results"]["cleanup"] == summary["steps"]["cleanup"] == (
+                9 if scenario == "cleanup_failed" else 0)
     if reason:
         phase = "write-restore" if scenario == "write_failure_manifest" else "read"
         assert [phase, reason] in details["reasons"]
@@ -764,7 +797,7 @@ def test_stage539_guard_observations_keep_original_results(tmp_path, monkeypatch
         diagnostics=outputs["diagnostics"],
     )
     assert run.returncode == int(code == 0) and published == "artifact_ready=false\n"
-    assert ("read: contour_command_failed (exit 1)" if code else "read: exit 0") in summary
+    assert ("read: contour_command_failed (exit 1)" if read_code else "read: exit 0") in summary
     assert "Root cause: unavailable" in summary
     assert "synthetic-private-message" not in summary
     if reason:
