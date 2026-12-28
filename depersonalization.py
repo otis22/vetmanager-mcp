@@ -694,6 +694,9 @@ def _sanitize_value(
     наследуется вложенными значениями, `record` нужен полям, чей владелец —
     не та запись, в которой они лежат (`doctor_name` внутри строки о питомце).
     """
+    if report_mode and quantity_path == "row_cell" and value is not None and key:
+        if _normalize_key(key) in _PHONE_KEYS:
+            return REDACTED_PHONE
     if isinstance(value, Mapping):
         child_address = _record_address(value, key=key, inherited=address, parent=record)
         child_numeric_columns = (

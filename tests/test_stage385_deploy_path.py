@@ -131,7 +131,8 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
                       fail_nginx=False, repeat=False, partial_new=False, fail_preflight=False,
                       fail_probe=False, site_base_url="https://example.org",
                       site_env_style="equals", previous_privacy=False, site_privacy=None,
-                      card_rollback_state="clear"):
+                      card_rollback_state="clear", protected=False, resume=False,
+                      corrupt_bundle=False, mixed=False, refuse_candidate=False):
     monkeypatch.delenv("SITE_BASE_URL", raising=False)
     live = tmp_path / "live"
     release = live / "releases" / ("a" * 40)
@@ -164,22 +165,41 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
             previous_state["registration_privacy"] = True
         (state_dir / "current.json").write_text(json.dumps(previous_state))
     events = []
-    monkeypatch.setattr(stage385_deploy, "_project_and_image", lambda: ("probe", old_image))
+    running_image = old_image
+    serving = True
+    fail_once = fail_smoke
+
+    def current_worker():
+        if not serving:
+            raise RuntimeError("No working slot at port 8000")
+        return "probe", old_image
+
+    monkeypatch.setattr(stage385_deploy, "_project_and_image", current_worker)
 
     def run(*args, **kw):
+        nonlocal fail_once
         events.append(("run", args))
         if args[:2] == ("bash", "scripts/post_deploy_smoke_checks.sh"):
             events.append(("smoke_token", bool(kw["env"].get("METRICS_AUTH_TOKEN"))))
             assert args[2:] == ("http://127.0.0.1:8000",)
-            if fail_smoke:
+            if fail_once:
+                fail_once = False
                 raise RuntimeError("injected internal smoke failure")
         if args[:3] == ("docker", "image", "inspect"):
             return new_image
-        return old_image if args[:2] == ("docker", "inspect") else ""
+        if args[:2] == ("docker", "run"):
+            if new_image in args:
+                return "" if refuse_candidate else "protected"
+            assert old_image in args
+            return "" if protected else "protected"
+        if args[:2] == ("docker", "inspect"):
+            return old_image if mixed and args[-1] == "mcp3" else running_image
+        return ""
 
     monkeypatch.setattr(stage385_deploy, "_run", run)
     monkeypatch.setattr(stage385_deploy, "_container", lambda project, service: service)
     def compose(path, project, image, *args, **kw):
+        nonlocal running_image, serving
         events.append(("compose", path.name, image, args))
         events.append(("compose_dir", path.parent, args))
         if path == release / "docker-compose.yml":
@@ -195,6 +215,9 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
                            and volume.get("source") == "./.env"
                            for volume in manifest["services"][service]["volumes"])
             assert (path.parent / ".env").resolve() == live / ".env"
+        if "up" in args and "--force-recreate" in args:
+            running_image = image
+            serving = True
         if args[:7] == ("run", "-T", "--rm", "--no-deps", "mcp", "python", "-c"):
             events.append(("card_rollback_state",))
             assert path == release / "docker-compose.yml" and image == new_image
@@ -217,9 +240,16 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
         events.append(("nginx", "maintenance" if "return 503" in candidate else
                        "active" if "mcp_session_backend" in candidate else "old")) or
         path.write_text(candidate)))
+    def expect_fenced_workers(project, slots):
+        assert project == "probe" and slots == tuple(stage385_deploy.SLOTS) and not serving
+        events.append(("fenced_slots",))
+
+    monkeypatch.setattr(stage385_deploy, "_require_stopped_slots", expect_fenced_workers)
     def stop_old(project, slots, **kwargs):
+        nonlocal serving
         events.append(("stop_old",))
         events.append(("stop_slots", slots, kwargs.get("fence", False)))
+        serving = False
 
     monkeypatch.setattr(stage385_deploy, "_stop_old", stop_old)
     monkeypatch.setattr(stage385_deploy, "_running_new_slots", lambda project, image: (
@@ -243,13 +273,37 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
             raise TimeoutError("local nginx route failed")
 
     monkeypatch.setattr(stage385_deploy, "_nginx_local_smoke", nginx_smoke)
-    if fail_ready or fail_smoke or fail_nginx or fail_preflight or fail_probe:
+    if refuse_candidate:
+        with pytest.raises(RuntimeError, match="did not prove Report AI response protection"):
+            stage385_deploy.deploy(release, live, release.name, site=site, pepper="new")
+        assert not (live / "release-state" / "rollback" / release.name).exists()
+        assert not any(event[0] in {"nginx", "stop_old", "backup"} for event in events)
+        return events, site, old_image
+    if fail_ready or fail_smoke or fail_nginx or fail_preflight or fail_probe or mixed:
         with pytest.raises((TimeoutError, RuntimeError),
-                           match="slot failed|slot is not stateless|injected internal smoke failure|local nginx route failed|injected availability probe startup failure"):
+                           match="slot failed|slot is not stateless|injected internal smoke failure|local nginx route failed|injected availability probe startup failure|mcp3 image disagrees"):
             stage385_deploy.deploy(release, live, release.name, site=site, pepper="new")
     else:
         stage385_deploy.deploy(release, live, release.name, site=site, pepper="new")
     bundle = live / "release-state" / "rollback" / release.name
+    if resume:
+        def bundle_contents():
+            return {path.name: path.read_bytes() for path in bundle.iterdir() if not path.is_symlink()}
+
+        assert "return 503" in site.read_text()
+        assert not serving
+        initial = bundle_contents()
+        if corrupt_bundle:
+            (bundle / "nginx-before.conf").write_text("unexpected candidate")
+            with pytest.raises(RuntimeError, match="recovery bundle disagrees"):
+                stage385_deploy.deploy(release, live, release.name, site=site, pepper="new",
+                                       recover_protected=True)
+            assert "return 503" in site.read_text()
+        else:
+            stage385_deploy.deploy(release, live, release.name, site=site, pepper="new",
+                                   recover_protected=True)
+            assert bundle_contents() == initial
+            assert json.loads((live / "release-state" / "current.json").read_text())["image"] == new_image
     manifest = yaml.safe_load((bundle / "rollback.yml").read_text())
     assert manifest["services"]["mcp"]["image"] == old_image
     if repeat:
@@ -263,6 +317,37 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
     assert events.index(("nginx", "maintenance")) < events.index(("stop_old",))
     assert events.index(("stop_old",)) < events.index(("ready", 8000))
     return events, site, old_image
+
+
+@pytest.mark.parametrize("failure", ["fail_ready", "fail_smoke", "mixed"])
+def test_protected_cutover_never_reopens_the_previous_image(monkeypatch, tmp_path, failure):
+    events, site, _ = _simulate_cutover(monkeypatch, tmp_path, repeat=True, protected=True,
+                                        **{failure: True})
+    assert events.count(("nginx", "active")) == (1 if failure == "fail_smoke" else 0)
+    assert not any(event[0:2] == ("compose", "rollback.yml") and "up" in event[3]
+                   for event in events)
+    assert "return 503" in site.read_text()
+
+
+def test_protected_recovery_reuses_bundle_and_checks_unknown_writes(monkeypatch, tmp_path):
+    events, site, _ = _simulate_cutover(monkeypatch, tmp_path, repeat=True, protected=True,
+                                        fail_smoke=True, resume=True)
+    assert events.count(("backup",)) == 1
+    assert events.count(("card_rollback_state",)) == 2
+    assert events.count(("fenced_slots",)) == 2
+    assert events.count(("nginx", "active")) == 2
+    assert "return 503" not in site.read_text()
+
+
+def test_protected_recovery_rejects_changed_bundle(monkeypatch, tmp_path):
+    events, _, _ = _simulate_cutover(monkeypatch, tmp_path, repeat=True, protected=True,
+                                     fail_smoke=True, resume=True, corrupt_bundle=True)
+    assert events.count(("nginx", "active")) == 1
+    assert events.count(("card_rollback_state",)) == 1
+
+
+def test_ordinary_automatic_entry_requires_positive_image_proof(monkeypatch, tmp_path):
+    _simulate_cutover(monkeypatch, tmp_path, repeat=True, refuse_candidate=True)
 
 
 def test_missing_site_origin_reaches_probe_compose_up(monkeypatch, tmp_path):
