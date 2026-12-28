@@ -1171,6 +1171,8 @@ SPECIAL_TOOL_DESCRIPTIONS: dict[str, str] = {
         "period, thousands of invoices, or an aggregate across many records "
         "belongs here rather than in a per-record loop over the read tools. "
         "The intent is limited to 20000 characters. "
+        "Pass user_intent='save' only for an explicit request to save the eventual report. "
+        "Confirm a save separately after showing the checked result. "
         "Report AI does not support combination composition reports; they may "
         "fail with an SQL error. For a single combination, use "
         "get_good_combination for its positions and "

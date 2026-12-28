@@ -74,6 +74,7 @@ only-include = [
     "registration_hint.py",
     "report_export.py",
     "report_catalog_titles.py",
+    "report_ai_funnel_metrics.py",
     "report_ai_rating_service.py",
     "report_export_origin.py",
     "report_export_transport.py",

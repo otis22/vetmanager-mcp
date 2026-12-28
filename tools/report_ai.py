@@ -21,6 +21,7 @@ from fastmcp.exceptions import ToolError
 from pydantic import StrictInt
 
 import report_export
+import report_ai_funnel_metrics
 from report_ai_rating_service import has_rated_job, has_unrated_job, record_created_job, rate_job
 import shared_metric_counters
 from error_tracking import capture_report_ai_observation_failure
@@ -717,6 +718,47 @@ def _report_ai_terminal_digest(key: _ReportAiQueueObservationKey) -> str:
     tenant = credentials.domain if credentials is not None else [key[0], key[1]]
     identity = json.dumps([tenant, key[2]], separators=(",", ":")).encode()
     return hmac.new(secret, identity, hashlib.sha256).hexdigest()
+
+
+def _observe_report_ai_funnel(job_id: object, *facts: str) -> None:
+    observed_at = report_ai_funnel_metrics.observation_time()
+    credentials = get_current_runtime_credentials()
+    if credentials is None or not credentials.domain or _rating_job_id(job_id) is None:
+        return
+    funnel = shared_metric_counters.get_report_ai_funnel()
+    if funnel is None:
+        return
+    key = _report_ai_queue_observation_key({"id": job_id})
+    if key is None:
+        return
+    digest = _report_ai_terminal_digest(key)
+    shared_metric_counters.dispatch(lambda: _best_effort_observation(
+        "funnel_delivery", funnel.observe, digest, set(facts), observed_at=observed_at,
+    ))
+
+
+def _observe_report_ai_funnel_status(payload: dict, job_id: int) -> None:
+    job = _extract_job(payload)
+    if payload.get("success") is not True or _rating_job_id(job.get("id")) != job_id:
+        return
+    status = job.get("status")
+    if status in ("ready_to_save", "saved"):
+        fact = "ready" if status == "ready_to_save" else "saved"
+        _best_effort_observation("funnel_status", _observe_report_ai_funnel, job_id, fact)
+
+
+def observe_report_ai_preview_result(payload: dict, job_id: object, user_intent: str | None) -> None:
+    data = payload.get("data") if isinstance(payload, dict) and payload.get("success") is True else None
+    if not isinstance(data, dict) or data.get("is_preview") is not True:
+        return
+    facts = ["preview_read"]
+    if user_intent == "save":
+        facts.append("save_intent")
+        action = data.get("next_action")
+        continuation = action.get("continuation") if isinstance(action, dict) else None
+        if isinstance(continuation, dict) and continuation.get("type") == "access_required":
+            facts.append("save_access_denied")
+    _best_effort_observation("funnel_preview", _observe_report_ai_funnel, job_id, *facts)
 
 
 def _record_report_ai_terminal_once(key: _ReportAiQueueObservationKey, *,
@@ -2283,7 +2325,10 @@ def register(mcp: FastMCP) -> None:
         return {"helper_text": get_report_ai_prompt_helper_text()}
 
     @mcp.tool
-    async def create_report_ai_job(intent_text: str, wait_seconds: int = 0) -> dict:
+    async def create_report_ai_job(
+        intent_text: str, wait_seconds: int = 0,
+        user_intent: Literal["save", "analysis"] | None = None,
+    ) -> dict:
         """Create an async Vetmanager Report AI job from Russian report intent.
 
         Args:
@@ -2295,6 +2340,8 @@ def register(mcp: FastMCP) -> None:
                 queued jobs without user consent.
             wait_seconds: Optional bounded server-side wait, 0 to 1800 seconds.
                 One POST is followed only by GET polls of the same job.
+            user_intent: "save" only when the person explicitly requested saving,
+                or "analysis" to answer an analytical question. This does not confirm a save.
         """
         wait_seconds = _validate_report_ai_wait_seconds(wait_seconds)
         try:
@@ -2316,6 +2363,9 @@ def register(mcp: FastMCP) -> None:
         credentials = get_current_runtime_credentials()
         job_id = _rating_job_id(job.get("id"))
         if job_id is not None:
+            if user_intent == "save":
+                _best_effort_observation("funnel_create", _observe_report_ai_funnel, job_id, "save_intent")
+            _observe_report_ai_funnel_status(payload, job_id)
             try:
                 if credentials is None:
                     rating_unavailable = True
@@ -2358,6 +2408,7 @@ def register(mcp: FastMCP) -> None:
             response = await _wait_for_report_ai_job(
                 payload, job_id=int(job["id"]), deadline=_monotonic_seconds() + wait_seconds,
             )
+            _observe_report_ai_funnel_status(response, int(job["id"]))
             _extract_job(response)["mcp_rating_guidance"] = REPORT_AI_RATING_GUIDANCE
             if rating_unavailable:
                 _extract_job(response)["mcp_rating_unavailable"] = job["mcp_rating_unavailable"]
@@ -2467,6 +2518,7 @@ def register(mcp: FastMCP) -> None:
             )
         else:
             response = await _annotate_report_ai_job_payload(payload)
+        _observe_report_ai_funnel_status(response, job_id)
         _extract_job(response)["mcp_rating_guidance"] = REPORT_AI_RATING_GUIDANCE
         job = _extract_job(response)
         if (response.get("success") is True and job.get("status") in REPORT_AI_RATING_TERMINAL_STATUSES
@@ -2508,6 +2560,7 @@ def register(mcp: FastMCP) -> None:
         _best_effort_observation("confirm_lifecycle", _observe_report_ai_lifecycle, confirmed_job,
                                  observed_code=raw_code,
                                  upstream_code=isinstance(raw_code, str) and bool(raw_code))
+        _observe_report_ai_funnel_status(payload, job_id)
         if payload.get("success") is True and isinstance(confirmed_id, int) and confirmed_id > 0:
             data["next_action"] = _report_ai_data_action(job_id)
         return payload
@@ -2534,6 +2587,7 @@ def register(mcp: FastMCP) -> None:
         _best_effort_observation("reject_lifecycle", _observe_report_ai_lifecycle,
                                  _extract_job(payload), observed_code=raw_code,
                                  upstream_code=isinstance(raw_code, str) and bool(raw_code))
+        _observe_report_ai_funnel_status(payload, job_id)
         await asyncio.to_thread(_remember_reject_pending, {"id": job_id})
         job = _extract_job(payload)
         if job.get("status") == "needs_confirmation":
@@ -2590,6 +2644,7 @@ def register(mcp: FastMCP) -> None:
         job = _extract_job(status_payload) if isinstance(status_payload, dict) else {}
         if str(job.get("id")) == str(job_id) and status_payload.get("success") is True:
             status = job.get("status")
+            _observe_report_ai_funnel_status(status_payload, job_id)
             if status == "ready_to_save":
                 payload["data"]["is_preview"] = True
                 return payload, status
@@ -2766,6 +2821,7 @@ def register(mcp: FastMCP) -> None:
                         )
                         if isinstance(current, dict):
                             current_status = _extract_job(current).get("status")
+                            _observe_report_ai_funnel_status(current, job_id)
                     except (ToolError, ValueError):
                         pass
                     if current_status == "needs_confirmation":
@@ -2802,12 +2858,16 @@ def register(mcp: FastMCP) -> None:
             if isinstance(report_id, int) and not isinstance(report_id, bool) and report_id > 0:
                 outcome = "success"
                 observed_job = {"id": job_id, "status": "saved"}
+                returned_job = _extract_job(payload)
+                if "id" not in returned_job or _rating_job_id(returned_job["id"]) == job_id:
+                    _best_effort_observation("funnel_save", _observe_report_ai_funnel, job_id, "saved")
                 data["next_action"] = _report_ai_data_action(job_id)
                 credentials = get_current_runtime_credentials()
                 await observe_first_action(getattr(credentials, "account_id", None), "first_report_saved_at")
                 data["mcp_rating_prompt"] = REPORT_AI_SAVE_RATING_PROMPT
             else:
                 observed_job = _extract_job(payload)
+                _observe_report_ai_funnel_status(payload, job_id)
                 if not observed_job:
                     raise ToolInputError(
                         "Report AI save outcome is unknown: report_id and job are missing. "
@@ -3003,6 +3063,7 @@ def register(mcp: FastMCP) -> None:
             metric_endpoint="/rest/api/report-ai-job/{id}",
         )
         job = _extract_job(job_payload)
+        _observe_report_ai_funnel_status(job_payload, safe_job_id)
         status = str(job.get("status") or "")
         if status not in {"saved", "existing_report_matched"}:
             raise ToolInputError(
