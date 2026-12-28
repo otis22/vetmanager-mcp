@@ -101,6 +101,11 @@ def display_access_label(inferred_preset: str | None) -> str:
     )
 
 
+def display_oauth_access_label(access_preset: str | None) -> str:
+    """Use the stored OAuth profile when it names a known preset."""
+    return display_access_label(access_preset if access_preset in TOKEN_PRESET_SCOPES else None)
+
+
 def _account_status_display(status: str) -> str:
     """Stage 210 (K-3): account status is prose for a clinic, not an enum dump."""
     return {
@@ -110,7 +115,7 @@ def _account_status_display(status: str) -> str:
     }.get(str(status), str(status))
 
 
-def _timestamp_html(iso_value: str | None, fallback_text: str) -> str:
+def _timestamp_html(iso_value: str | None, fallback_text: str, *, seconds: bool = False) -> str:
     """Render a timestamp the client can localise.
 
     Stage 210 (K-7): the attribute carries machine time, the element carries the
@@ -119,10 +124,31 @@ def _timestamp_html(iso_value: str | None, fallback_text: str) -> str:
     """
     if not iso_value:
         return escape(str(fallback_text))
+    precision = '="seconds"' if seconds else ""
     return (
-        f'<time datetime="{escape(str(iso_value))}" data-local-time>'
+        f'<time datetime="{escape(str(iso_value))}" data-local-time{precision}>'
         f"{escape(str(fallback_text))}</time>"
     )
+
+
+_LOCALIZE_TIMESTAMPS = """
+            if (window.Intl && typeof Intl.DateTimeFormat === 'function') {
+              const timeOptions = {
+                day: 'numeric', month: 'short', year: 'numeric',
+                hour: '2-digit', minute: '2-digit',
+              };
+              const localTime = new Intl.DateTimeFormat('ru-RU', timeOptions);
+              const localTimeWithSeconds = new Intl.DateTimeFormat('ru-RU', {...timeOptions, second: '2-digit'});
+              for (const node of document.querySelectorAll('time[data-local-time]')) {
+                const parsed = new Date(node.getAttribute('datetime'));
+                if (!Number.isNaN(parsed.getTime())) {
+                  node.title = node.textContent.trim();
+                  const formatter = node.dataset.localTime === 'seconds' ? localTimeWithSeconds : localTime;
+                  node.textContent = formatter.format(parsed);
+                }
+              }
+            }
+"""
 
 
 _DEFAULT_SITE_BASE_URL = "https://vetmanager-mcp.vromanichev.ru"
@@ -131,7 +157,7 @@ _CHATGPT_OAUTH_PRESET_COPY = {
     PRESET_TASKS_READ: ("Чтение задач", "список и карточки задач по питомцам"),
     PRESET_TASKS_MANAGE: ("Работа с задачами", "просмотр и создание с предпросмотром"),
     PRESET_REPORT_AI: (
-        "Аналитик",
+        TOKEN_PRESET_DISPLAY_LABELS[PRESET_REPORT_AI],
         "чтение по сводке и работа с отчётами",
     ),
     PRESET_READ_ONLY: (
@@ -443,6 +469,13 @@ def render_shell(title: str, body: str, *, main_class: str = "card", noindex: bo
       font-size: 0.95rem;
       color: var(--muted);
     }}
+    .oauth-rights-block h2 {{
+      margin: 0 0 6px;
+      font-size: 1.1rem;
+    }}
+    .oauth-rights-block p {{ margin: 4px 0; }}
+    .oauth-rights-block time {{ display: inline-block; }}
+    .oauth-rights-block .metric {{ margin-top: 8px; }}
     .choice-grid {{
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -824,7 +857,7 @@ def render_shell(title: str, body: str, *, main_class: str = "card", noindex: bo
       color: var(--ok-ink);
       font-size: 0.76rem;
       font-weight: 700;
-      white-space: nowrap;
+      white-space: normal;
     }}
     .warning {{
       margin-top: 8px;
@@ -1121,6 +1154,30 @@ def render_login_page(
     )
 
 
+@dataclass(frozen=True)
+class OAuthGrantUsage:
+    """Presentation snapshot of one previously used OAuth grant."""
+
+    access_preset: str | None
+    last_used_at: datetime
+    status: str
+
+
+def _oauth_grant_usage_html(usage: OAuthGrantUsage | None) -> str:
+    if usage is None:
+        return "<p>Этот помощник ещё не обращался к данным через выбранное подключение.</p>"
+    stamp = usage.last_used_at
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=timezone.utc)
+    stamp = stamp.astimezone(timezone.utc)
+    time_html = _timestamp_html(stamp.isoformat(), stamp.strftime("%Y-%m-%d %H:%M:%S UTC"), seconds=True)
+    profile = escape(display_oauth_access_label(usage.access_preset))
+    status = "" if usage.status == OAUTH_STATUS_ACTIVE else (
+        f" · {escape(TOKEN_STATUS_DISPLAY.get(usage.status, usage.status))}"
+    )
+    return f"<p><strong>{profile}</strong>{status}</p><p>Последнее обращение {time_html}</p>"
+
+
 def render_oauth_consent_page(
     *,
     csrf_token: str,
@@ -1131,6 +1188,7 @@ def render_oauth_consent_page(
     error: str | None = None,
     selected_access_preset: str = PRESET_REPORT_AI,
     selected_privacy_mode: str = "depersonalized",
+    grant_usage: dict[int, OAuthGrantUsage] | None = None,
 ) -> str:
     client_display_name = client_name.strip() or "помощник"
     consent_title = f"Доступ для {client_display_name}" if client_name.strip() else "Доступ для помощника"
@@ -1196,32 +1254,56 @@ def render_oauth_consent_page(
             </select>
           </label>
         """
+    usage_html = ""
+    if connections:
+        if grant_usage is None:
+            usage_rows = "<p>Сведения о предыдущем использовании временно недоступны.</p>"
+        else:
+            usage_rows = "".join(
+                f'<div data-oauth-grant-usage="{escape(str(connection["id"]))}"'
+                f'{" hidden" if len(connections) > 1 else ""}>'
+                f'{_oauth_grant_usage_html(grant_usage.get(int(connection["id"])))}</div>'
+                for connection in connections
+            )
+        usage_html = f"""
+          <section class="oauth-rights-block metric" data-testid="oauth-last-use" aria-live="polite">
+            <h2>Последнее использованное подключение</h2>
+            {usage_rows}
+          </section>
+        """
     return render_shell(
         consent_title,
         f"""
         <h1>{escape(consent_title)}</h1>
         <p><strong>{escape(client_display_name)}</strong> просит доступ к данным Vetmanager.</p>
         {error_html}
-        <details class="metric" data-testid="oauth-effective-scope-preview">
-          <summary>Что означают уровни доступа</summary>
-          <ul>{effective_preview_html}</ul>
-        </details>
-        <details class="metric" data-testid="oauth-granted-scopes-technical" style="font-size: 0.72rem; color: var(--muted);">
-          <summary>Технические scopes, которые выдаёт каждый уровень</summary>
-          <ul>{granted_scopes_html}</ul>
-        </details>
         <form method="post" action="/oauth/authorize/consent" data-testid="oauth-consent-form">
           {hidden_csrf_input(csrf_token)}
           <input type="hidden" name="request_state" value="{escape(request_state)}">
           {connection_input}
-          <label>Уровень доступа
-            <select name="access_preset" required data-testid="oauth-access-preset">
-              {access_options}
-            </select>
-            <small style="color: var(--muted); font-size: 0.85rem;">{escape(client_display_name)} получит ровно права выбранного уровня. Полный доступ требует отдельного подтверждения.</small>
-            <small style="display: block; color: var(--muted); font-size: 0.85rem;">То, что клиент запросил при подключении, на выданные права не влияет.</small>
-          </label>
-          <div class="hint" data-testid="oauth-selected-access-summary">{selected_access_html}</div>
+          {usage_html}
+          <section class="oauth-rights-block" data-testid="oauth-new-rights">
+            <h2>Права для нового подключения</h2>
+            <p class="hint">Выбранный уровень будет выдан после нажатия «Разрешить».
+              <span data-oauth-default-access{" hidden" if selected_access_preset != PRESET_REPORT_AI else ""}>По умолчанию выбрана «Аналитика».</span>
+            </p>
+            <p class="hint">Прежние подключения сохраняют свои права. Их можно отключить в кабинете.</p>
+            <label>Уровень доступа
+              <select name="access_preset" required data-testid="oauth-access-preset">
+                {access_options}
+              </select>
+              <small style="display: block; color: var(--muted); font-size: 0.85rem;">То, что клиент запросил при подключении, на выданные права не влияет.</small>
+            </label>
+            <div class="hint" data-testid="oauth-selected-access-summary">{selected_access_html}</div>
+            <details class="metric" data-testid="oauth-effective-scope-preview">
+              <summary>Что означают уровни доступа</summary>
+              <ul>{effective_preview_html}</ul>
+            </details>
+            <details class="metric" data-testid="oauth-granted-scopes-technical" style="font-size: 0.72rem; color: var(--muted);">
+              <summary>Технические scopes, которые выдаёт каждый уровень</summary>
+              <ul>{granted_scopes_html}</ul>
+            </details>
+          </section>
           <fieldset class="metric" style="border: 1px solid var(--line); margin: 16px 0;" data-testid="oauth-privacy-mode">
             <legend>Персональные данные</legend>
             <label style="display: flex; gap: 10px; align-items: start;">
@@ -1255,8 +1337,21 @@ def render_oauth_consent_page(
             const confirmation = document.querySelector('[data-testid="oauth-confirm-full-access"]');
             const confirmationRow = document.getElementById('oauth-confirm-full-access-row');
             const summaries = document.querySelectorAll('[data-oauth-access-summary]');
+            const defaultAccessHint = document.querySelector('[data-oauth-default-access]');
+            const connectionSelect = document.querySelector('select[name="connection_id"]');
+            if (connectionSelect) {{
+              const entries = document.querySelectorAll('[data-oauth-grant-usage]');
+              const syncUsage = () => {{
+                for (const entry of entries) {{
+                  entry.hidden = entry.dataset.oauthGrantUsage !== connectionSelect.value;
+                }}
+              }};
+              connectionSelect.addEventListener('change', syncUsage);
+              syncUsage();
+            }}
             const syncFullAccessConfirmation = () => {{
               const requiresConfirmation = preset.value === '{PRESET_FULL_ACCESS}';
+              defaultAccessHint.hidden = preset.value !== '{PRESET_REPORT_AI}';
               confirmationRow.hidden = !requiresConfirmation;
               confirmationRow.style.display = requiresConfirmation ? 'flex' : 'none';
               const taskPreset = preset.value === '{PRESET_TASKS_READ}' || preset.value === '{PRESET_TASKS_MANAGE}';
@@ -1269,6 +1364,7 @@ def render_oauth_consent_page(
             }};
             preset.addEventListener('change', syncFullAccessConfirmation);
             syncFullAccessConfirmation();
+            {_LOCALIZE_TIMESTAMPS}
           }})();
         </script>
         """,
@@ -1722,19 +1818,19 @@ def render_account_page(
                     f'{hidden_csrf_input(csrf_token)}'
                     '<button type="submit" class="danger" '
                     f'data-confirm="Отключить {escape(client_name)}? '
-                    'Помощник перестанет отвечать по данным клиники, пока вы не подключите его заново.">'
+                    'Доступ по этой строке будет отозван. Другие подключения помощника сохранятся.">'
                     "Отключить</button>"
                     "</form>"
                 )
             in_use_html = (
-                ' <span class="badge-in-use">Используется сейчас</span>'
+                ' <span class="badge-in-use">Самое недавнее обращение</span>'
                 if grant.get("is_last_used")
                 else ""
             )
             notes = []
             if grant.get("legacy_full_access"):
                 notes.append(
-                    "Подключение выдано с полным доступом. Отключите и подключите "
+                    "У старого подключения широкие права. Отключите и подключите "
                     f"{escape(client_name)} заново, чтобы выбрать уровень доступа явно."
                 )
             if grant.get("legacy_privacy"):
@@ -1745,14 +1841,14 @@ def render_account_page(
             rows.append(
                 "<tr>"
                 f'<td class="grant-name-cell" data-label="Помощник">{escape(client_name)}{in_use_html}</td>'
-                f'<td data-label="Доступ">{escape(str(grant.get("access_label", "Настроен вручную")))}</td>'
+                f'<td data-label="Профиль доступа">{escape(str(grant.get("access_label", "Настроен вручную")))}</td>'
                 f'<td data-label="Персональные данные">{escape(str(grant.get("privacy_label", "Очистка включена; остаточные данные возможны")))}</td>'
                 f'<td data-label="Статус"><span class="token-status status-{escape(status)}">'
                 f'{escape(TOKEN_STATUS_DISPLAY.get(status, status))}</span></td>'
-                f'<td data-label="Подключено">'
+                f'<td data-label="Выдано">'
                 f'{_timestamp_html(grant.get("created_at_raw"), grant["created_at"])}</td>'
                 f'<td data-label="Последнее использование">'
-                f'{_timestamp_html(grant.get("last_used_at_raw"), grant["last_used_at"])}</td>'
+                f'{_timestamp_html(grant.get("last_used_at_raw"), grant["last_used_at"], seconds=True)}</td>'
                 f'<td class="token-action-cell" data-label="Действия">{action_html}</td>'
                 "</tr>"
                 f'<tr class="detail-row"><td colspan="7">'
@@ -1769,10 +1865,12 @@ def render_account_page(
                 )
             )
         oauth_grants_html = (
+            '<p class="hint">После переподключения повторите действие в помощнике. Затем обновите '
+            'страницу кабинета и проверьте, у какой строки изменилось «Последнее использование».</p>'
             '<table class="token-table" data-testid="oauth-grant-list">'
             "<thead><tr>"
-            "<th>Помощник</th><th>Доступ</th><th>Персональные данные</th><th>Статус</th>"
-            "<th>Подключено</th><th>Последнее использование</th>"
+            "<th>Помощник</th><th>Профиль доступа</th><th>Персональные данные</th><th>Статус</th>"
+            "<th>Выдано</th><th>Последнее использование</th>"
             "<th><span class=\"sr-only\">Действия</span></th>"
             "</tr></thead>"
             f"<tbody>{''.join(rows)}</tbody>"
@@ -2203,21 +2301,7 @@ def render_account_page(
               }});
             }}
 
-            // Stage 210 (K-7): UTC is three hours off for a Moscow clinic. The
-            // server text stays as the fallback when Intl is unavailable.
-            if (window.Intl && typeof Intl.DateTimeFormat === 'function') {{
-              const localTime = new Intl.DateTimeFormat('ru-RU', {{
-                day: 'numeric', month: 'short', year: 'numeric',
-                hour: '2-digit', minute: '2-digit',
-              }});
-              for (const node of document.querySelectorAll('time[data-local-time]')) {{
-                const parsed = new Date(node.getAttribute('datetime'));
-                if (!Number.isNaN(parsed.getTime())) {{
-                  node.title = node.textContent.trim();
-                  node.textContent = localTime.format(parsed);
-                }}
-              }}
-            }}
+            {_LOCALIZE_TIMESTAMPS}
 
             // Stage 196.5: lock submit buttons and show progress while the
             // server probes Vetmanager — prevents mobile double-submits.

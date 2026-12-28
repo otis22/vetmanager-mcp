@@ -863,7 +863,7 @@ async def test_oauth_authorize_consent_creates_code_bound_to_connection(
     assert "на выданные права не влияет" in consent_response.text
     assert "report_ai.write" in consent_response.text
     assert "font-size: 0.72rem" in consent_response.text
-    assert "Аналитик" in consent_response.text
+    assert f'<option value="{PRESET_REPORT_AI}" selected>Аналитика</option>' in consent_response.text
     assert "чтение по сводке и работа с отчётами" in consent_response.text
     assert "Только чтение" in consent_response.text
     assert "можно смотреть данные, нельзя менять" in consent_response.text
@@ -2387,7 +2387,7 @@ async def test_account_ui_warns_for_legacy_broad_oauth_grant(tmp_path, monkeypat
         page_response = await client.get("/account")
 
     assert page_response.status_code == 200
-    assert "Подключение выдано с полным доступом." in page_response.text
+    assert "У старого подключения широкие права." in page_response.text
     assert 'class="note-row"' in page_response.text
     assert "Подключение создано в старом режиме" in page_response.text
 

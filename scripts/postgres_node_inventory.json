@@ -47,6 +47,10 @@
     "count": 1,
     "sha256": "815d68dbd788d899c0e003a90f5c11d267bc38b4bf8deca6b7a349f9fae2b435"
   },
+  "tests/test_stage570_oauth_usage_postgres.py": {
+    "count": 1,
+    "sha256": "017475709249ff25b498aab935c2b3e38e77eeeea7e47fd844f3019c6d05fabd"
+  },
   "tests/test_vetmanager_connection_service.py": {
     "count": 1,
     "sha256": "63054bc5eb0430e2973f99f8cddfb2e579c3d43510b8862a57e28109fc0bd9a6"
