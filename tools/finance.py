@@ -8,6 +8,7 @@ from typing import Annotated
 from urllib.parse import urlencode
 
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
 from pydantic import Field
 from filters import JsonList, OptionalFilterList
 from filters import (
@@ -243,7 +244,22 @@ def register(mcp: FastMCP) -> None:
                 "Invoice lookup failed for get_client_payment_applications "
                 f"pet filter: {message}"
             )
-        rows, total = _extract_entity_rows(invoice_resp, "invoice")
+        manual_check = "Check the pet invoices and payment applications manually."
+        incomplete = f"Cannot confirm completeness of the pet invoice list. {manual_check}"
+        data = invoice_resp.get("data") if isinstance(invoice_resp, dict) else None
+        if isinstance(data, dict):
+            rows, total = data.get("invoice"), data.get("totalCount")
+        else:
+            rows, total = data, None
+        if isinstance(total, str) and total.isdecimal():
+            try:
+                total = int(total)
+            except ValueError:
+                raise reportable_error(incomplete) from None
+        if not isinstance(rows, list) or (
+            total is not None and (type(total) is not int or total < 0)
+        ):
+            raise reportable_error(incomplete)
         if total is not None and total > _CLIENT_PAYMENT_INVOICE_ID_CAP:
             raise ToolInputError(
                 "pet filter matched too many invoices for get_client_payment_applications "
@@ -256,13 +272,21 @@ def register(mcp: FastMCP) -> None:
                 "pet filter may have more invoices than get_client_payment_applications "
                 f"can safely query ({_CLIENT_PAYMENT_INVOICE_ID_CAP} rows with unknown total). "
                 "Use the client-level call without pet_id and filter returned invoice.pet_id, "
-                "or query a narrower pet context separately."
+                f"or query a narrower pet context separately. {manual_check}"
             )
-        invoice_ids: list[int] = []
-        for row in rows:
-            invoice_id = _coerce_invoice_id(row.get("id"))
-            if invoice_id is not None:
-                invoice_ids.append(invoice_id)
+        if (
+            len(rows) > _CLIENT_PAYMENT_INVOICE_ID_CAP
+            or (total is None and not rows)
+            or (total is not None and total != len(rows))
+            or any(not isinstance(row, dict) for row in rows)
+        ):
+            raise reportable_error(incomplete)
+        try:
+            invoice_ids = [normalize_record_id(row.get("id"), label="invoice") for row in rows]
+        except (ToolError, ValueError):
+            raise reportable_error(incomplete) from None
+        if len(set(invoice_ids)) != len(invoice_ids):
+            raise reportable_error(incomplete)
         return invoice_ids
 
     @mcp.tool
@@ -665,6 +689,7 @@ def register(mcp: FastMCP) -> None:
         }
         positions: list[dict] = []
         seen_document_pages: set[tuple[int, ...]] = set()
+        seen_document_ids: set[int] = set()
         document_sort = [
             {"property": "document_id", "direction": "ASC"},
             {"property": "id", "direction": "ASC"},
@@ -689,17 +714,27 @@ def register(mcp: FastMCP) -> None:
                 _reject_repeated_full_period_page(
                     rows, seen_document_pages, "invoiceDocument",
                 )
+                if requested_goods:
+                    for row in rows:
+                        if (
+                            row["document_id"] not in batch_ids
+                            or normalize_record_id(row.get("good_id"), label="invoiceDocument.good_id")
+                            not in requested_goods
+                        ):
+                            raise reportable_error(
+                                "invoiceDocument response does not match the requested invoice and goods filters"
+                            )
                 for row in rows:
-                    invoice_id = _coerce_invoice_id(row.get("document_id"))
-                    if requested_goods and (
-                        invoice_id not in batch_ids
-                        or normalize_record_id(row.get("good_id"), label="invoiceDocument.good_id")
-                        not in requested_goods
-                    ):
+                    position_id = row["id"]
+                    if position_id in seen_document_ids:
                         raise reportable_error(
-                            "invoiceDocument response does not match the requested invoice and goods filters"
+                            "Cannot confirm invoice positions: repeated invoiceDocument id. "
+                            "Check the invoice positions before calculating totals."
                         )
-                    if invoice_id is not None and invoice_id in invoice_dates:
+                    seen_document_ids.add(position_id)
+                for row in rows:
+                    invoice_id = row["document_id"]
+                    if invoice_id in invoice_dates:
                         positions.append({
                             **row,
                             "invoice_id": invoice_id,

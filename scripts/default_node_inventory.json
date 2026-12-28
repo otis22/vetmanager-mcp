@@ -1,7 +1,7 @@
 {
   "tests/test_api_contracts_hotfix.py": {
-    "count": 140,
-    "sha256": "f6cb72ac5ac996e3053724ea6495884ee3142132094340418888be1a7efd6a91"
+    "count": 179,
+    "sha256": "0608fba3333ccefe8a68b863bfadd1dc53e87944e79d9acd26be1d97e8b1112f"
   },
   "tests/test_auth_audit.py": {
     "count": 2,
@@ -732,8 +732,8 @@
     "sha256": "2d47f0767e6ff521a7cf3f9425d8c165bf322c0f39371ea9c43632762a7f493a"
   },
   "tests/test_stage318_invoice_documents_by_period.py": {
-    "count": 15,
-    "sha256": "7cd34bf8f001227034b73aa450af4e1b0b2a6824462991a51dcd6822bdbf6c90"
+    "count": 29,
+    "sha256": "4d9e3899dac8fc9ff2dd8f274d924be93b1647889b6f21ec3cd165f1e3489e8a"
   },
   "tests/test_stage319_roadmap_archive.py": {
     "count": 20,
