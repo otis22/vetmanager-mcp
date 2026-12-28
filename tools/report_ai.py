@@ -15,6 +15,7 @@ import unicodedata
 from urllib.parse import unquote, urlsplit
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
+from typing import Literal
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from pydantic import StrictInt
@@ -401,6 +402,37 @@ def _report_ai_access_action(scope: str) -> dict:
             "guidance": f"Request {scope} access before continuing this job."}
 
 
+def _report_ai_preview_continuation(
+    job_id: int, user_intent: Literal["save", "analysis"], *, status: str | None,
+) -> dict:
+    answer = {
+        "type": "answer",
+        "guidance": "Show the available result and explain its preliminary limits.",
+    }
+    if user_intent == "analysis" or status in ("saved", "existing_report_matched"):
+        return answer
+    if not _has_report_ai_scope(SCOPE_REPORT_AI_WRITE):
+        return {
+            "type": "access_required",
+            "required_scope": SCOPE_REPORT_AI_WRITE,
+            "guidance": "Show the preliminary result and explain that save requires report_ai.write.",
+        }
+    return {
+        "type": "confirm_save",
+        "requires_user_confirmation": True,
+        "guidance": (
+            "Show the preliminary result and its limits, then ask once for explicit consent "
+            "to save this report. If the person declines or gives no clear consent, finish "
+            "with the available result."
+        ),
+        "on_confirm": {
+            "call": {"tool": "save_report_ai_job_as_report", "arguments": {"job_id": job_id}},
+            "required_args": ["job_id", "title"],
+        },
+        "on_decline": answer,
+    }
+
+
 def _report_ai_data_action(job_id: int, *, preview: bool = False) -> dict:
     if not _has_report_ai_scope(SCOPE_ANALYTICS_READ):
         return _report_ai_access_action(SCOPE_ANALYTICS_READ)
@@ -410,6 +442,8 @@ def _report_ai_data_action(job_id: int, *, preview: bool = False) -> dict:
         "required_args": ["job_id"],
         "guidance": (
             "Read the preliminary rows and verify the metric, period and filters. "
+            "Pass user_intent='save' for an explicit request to save, "
+            "or user_intent='analysis' to answer from the data. "
             "Save only with separate explicit consent and report_ai.write."
             if preview else "Read real rows before rating usefulness."
         ),
@@ -2548,7 +2582,7 @@ def register(mcp: FastMCP) -> None:
             )
         return payload
 
-    async def _legacy_job_data(job_id: int, payload: dict) -> dict:
+    async def _legacy_job_data(job_id: int, payload: dict) -> tuple[dict, str]:
         status_payload = await _call_vm(
             "GET", f"/rest/api/report-ai-job/{job_id}", tool_name="get_report_ai_job_data",
             metric_endpoint="/rest/api/report-ai-job/{id}", retry=False,
@@ -2558,7 +2592,7 @@ def register(mcp: FastMCP) -> None:
             status = job.get("status")
             if status == "ready_to_save":
                 payload["data"]["is_preview"] = True
-                return payload
+                return payload, status
             if status in ("saved", "existing_report_matched"):
                 fresh_payload = await _read_job_data(job_id, fresh=True)
                 fresh_data = fresh_payload["data"]
@@ -2568,14 +2602,16 @@ def register(mcp: FastMCP) -> None:
                         "Report AI data mode could not be verified. Check the same job status. "
                         "Do not save or recreate the job automatically."
                     )
-                return fresh_payload
+                return fresh_payload, status
         raise ToolInputError(
             "Report AI job status could not be verified. Check the same job status. "
             "Do not save or recreate the job automatically."
         )
 
     @mcp.tool
-    async def get_report_ai_job_data(job_id: int) -> dict:
+    async def get_report_ai_job_data(
+        job_id: int, user_intent: Literal["save", "analysis"] | None = None,
+    ) -> dict:
         """Read preliminary or finalized rows from the same authorized Report AI job.
 
         Use after ready_to_save to verify the metric before deciding on save.
@@ -2585,6 +2621,10 @@ def register(mcp: FastMCP) -> None:
         An older server may refuse preliminary reads. Check the same job status,
         and only save with explicit consent and report_ai.write.
 
+        Pass user_intent="save" only if the person explicitly requested saving,
+        or "analysis" to answer an analytical question. This sets the continuation
+        after reading a preliminary result. It does not authorize or confirm a write.
+
         For saved or matched reports, get_report_ai_job_export can prepare an
         export. Use get_report_export_download with report_file_id and optional
         ai_export_proof for the downloadable result. Review finalized rows
@@ -2592,23 +2632,30 @@ def register(mcp: FastMCP) -> None:
         """
         payload = await _read_job_data(job_id)
         preview = payload["data"].get("is_preview")
+        status = None
         if preview is not True and preview is not False:
-            payload = await _legacy_job_data(job_id, payload)
+            payload, status = await _legacy_job_data(job_id, payload)
         data = payload["data"]
         if data.get("is_preview") is True:
             for key in ("csv_export_url", "mcp_large_result_guidance",
                         "mcp_rating_reminder", "mcp_rating_guidance", "mcp_rating_unavailable"):
                 data.pop(key, None)
+            verify = ("with the person before suggesting an optional save"
+                      if user_intent is None else "against the person's request")
             guidance = (
                 "These are preliminary clinic rows. Verify the metric, filters and period "
-                "with the person before suggesting an optional save. The row count "
-                "does not establish the period total."
+                f"{verify}. The row count does not establish the period total."
             )
             if data.get("limited") is True:
                 guidance += " This preliminary response is truncated."
             if not data["rows"]:
                 guidance += " Check the source records for the same period with an authorized read."
-            data["next_action"] = {"type": "review_preview", "guidance": guidance}
+            action = {"type": "review_preview", "guidance": guidance}
+            if user_intent is not None:
+                action["continuation"] = _report_ai_preview_continuation(
+                    job_id, user_intent, status=status,
+                )
+            data["next_action"] = action
             return payload
         payload = _annotate_report_ai_data_payload(payload)
         if payload.get("success") is True and isinstance(payload.get("data"), dict):
@@ -2664,6 +2711,9 @@ def register(mcp: FastMCP) -> None:
     @mcp.tool
     async def save_report_ai_job_as_report(job_id: int, title: str) -> dict:
         """Persist a ready_to_save Report AI job as a visible Vetmanager report.
+
+        Show the checked preliminary result and obtain explicit consent for
+        this job before calling. If the save outcome is unknown, read the same job.
 
         Args:
             job_id: Report AI job ID. Save is valid only from ready_to_save;
