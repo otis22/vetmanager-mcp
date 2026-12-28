@@ -980,8 +980,8 @@
     "sha256": "4673f42ab88bb24bd8ed4ee925cd506ba009ed6d663aa161e1b5c7853f7b62f6"
   },
   "tests/test_stage385_deploy_path.py": {
-    "count": 30,
-    "sha256": "d66d20b9760f5dce66627a53f76edf310a9981f64b8d74ffbcb8ebc5f0be2c0a"
+    "count": 36,
+    "sha256": "26a681f0e8f383ed2ed31db1c47749786b3ef1ee2182b2d5e6b3cc4dac0f835d"
   },
   "tests/test_stage385_execution_admission.py": {
     "count": 1,
@@ -1614,6 +1614,22 @@
   "tests/test_stage540_release_policy.py": {
     "count": 9,
     "sha256": "bf7afbdf8bc40dc0817f3a054c5dcde617e790a816936898fc996c663a65ec1a"
+  },
+  "tests/test_stage541_protected_release.py": {
+    "count": 7,
+    "sha256": "ef441c348c6ad2ad78fee3d949bae570c7e72b90fe07b08a49e8fe0f782394c5"
+  },
+  "tests/test_stage541_report_contact_cells.py": {
+    "count": 13,
+    "sha256": "3d2a222c8e272b286086b0fa9beee5f902961c8506e746df93d36fb06bebc7be"
+  },
+  "tests/test_stage541_report_contact_http.py": {
+    "count": 14,
+    "sha256": "287acf1d5943f8d7705e2b203c0435de560dc4eadef8916e3a977bf8f233f6b8"
+  },
+  "tests/test_stage541_report_contact_transport.py": {
+    "count": 4,
+    "sha256": "adc81ea5578ca656240a7e3e1279d753f4f70405edf68f3541b86a9ac43e4012"
   },
   "tests/test_stage542_schedule_page_overlap.py": {
     "count": 28,

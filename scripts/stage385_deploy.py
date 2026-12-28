@@ -21,7 +21,9 @@ import urllib.request
 import yaml
 
 from scripts.deploy_mcp_probe import stateless_protocol_ready as _stateless_protocol_ready
+from scripts.drcloudy_state import durable_unlink, sync_directory
 from scripts.stage385_release import IMAGE_ID, SHA, make_rollback_manifest, write_rollback_manifest
+from scripts.report_contact_release_guard import image_protects_report_contacts
 from scripts.quiesce_mcp_slot import _drain_finished, _wait_write_fence
 from scripts.update_env_secret import update_env_secret
 from scripts.availability_probe import _service_health_url
@@ -379,13 +381,52 @@ def _require_card_rollback_clear(release_compose) -> None:
         raise RuntimeError("Could not verify outstanding card writes before rollback")
 
 
-def deploy(release: Path, live: Path, sha: str, *, site: Path = SITE, pepper: str) -> None:
+def _require_worker_images(project: str, slots: tuple[str, ...], image: str) -> None:
+    for service in slots:
+        running = _run("docker", "inspect", "-f", "{{.Image}}", _container(project, service))
+        if running != image:
+            raise RuntimeError(f"{service} image disagrees with release state")
+
+
+def _require_stopped_slots(project: str, slots: tuple[str, ...]) -> None:
+    for service in slots:
+        containers = _run("docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={project}",
+                          "--filter", f"label=com.docker.compose.service={service}").splitlines()
+        if len(containers) > 1:
+            raise RuntimeError(f"{service} has ambiguous container state")
+        for container in containers:
+            lifecycle = _run("docker", "inspect", "-f",
+                             "{{.State.Running}} {{.State.Restarting}} {{.HostConfig.RestartPolicy.Name}}", container)
+            if lifecycle != "false false no":
+                raise RuntimeError(f"{service} is not stopped and fenced")
+
+
+def _require_recovery_bundle(bundle: Path, live: Path, *, metadata: dict,
+                             rollback: dict, base: str, before: str) -> None:
+    expected = {
+        "metadata.json": json.dumps(metadata, indent=2),
+        "rollback.yml": yaml.safe_dump(rollback, sort_keys=False, allow_unicode=True),
+        "base-nginx.conf": base,
+        "nginx-before.conf": before,
+    }
+    if (bundle.is_symlink() or not bundle.is_dir()
+            or any((bundle / name).is_symlink() or (bundle / name).read_text() != contents
+                   for name, contents in expected.items())
+            or not (bundle / ".env").is_symlink()
+            or (bundle / ".env").resolve() != (live / ".env").resolve()):
+        raise RuntimeError("Protected recovery bundle disagrees with release state")
+
+
+def deploy(release: Path, live: Path, sha: str, *, site: Path = SITE, pepper: str,
+           recover_protected: bool = False) -> None:
     with operation_lock(live):
         require_operation_owner(live)
-        _deploy_locked(release, live, sha, site=site, pepper=pepper)
+        _deploy_locked(release, live, sha, site=site, pepper=pepper,
+                       recover_protected=recover_protected)
 
 
-def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pepper: str) -> None:
+def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pepper: str,
+                   recover_protected: bool = False) -> None:
     if not SHA.fullmatch(sha) or release.name != sha or not (release / "docker-compose.yml").is_file():
         raise ValueError("Release directory/SHA mismatch")
     if not pepper or "\n" in pepper or "\r" in pepper:
@@ -393,11 +434,23 @@ def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pe
     if not (live / ".env").is_file():
         raise RuntimeError("Live .env missing")
     _check_observability_secrets(live / ".env")
-    project, old_image = _project_and_image()
     state_dir = live / "release-state"
     state_dir.mkdir(mode=0o700, exist_ok=True)
     state_file = state_dir / "current.json"
     state = json.loads(state_file.read_text()) if state_file.exists() else None
+    bundle = state_dir / "rollback" / sha
+    recovery_ready = state_dir / f"recover-protected-{sha}"
+    if recover_protected:
+        if (not state or recovery_ready.is_symlink() or not recovery_ready.is_file()
+                or not recovery_ready.samefile(bundle / "metadata.json")):
+            raise RuntimeError("Protected recovery has no verified shutdown receipt")
+        project = json.loads((bundle / "metadata.json").read_text())["project"]
+        old_image = state["image"]
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project) or not IMAGE_ID.fullmatch(old_image):
+            raise RuntimeError("Protected recovery has an invalid rollback identity")
+    else:
+        project, old_image = _project_and_image()
+    before = site.read_text()
     if state:
         base = (state_dir / "base-nginx.conf").read_text()
         previous = Path(state["release"])
@@ -410,14 +463,16 @@ def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pe
         registration_privacy = state.get("registration_privacy", False)
         if type(registration_privacy) is not bool:
             raise RuntimeError("Invalid active nginx registration privacy state")
-        if site.read_text() != render_nginx_site(base, "active", registration_privacy=registration_privacy):
-            raise RuntimeError("Active nginx site disagrees with release state")
-        for service in ("mcp2", "mcp3"):
-            image = _run("docker", "inspect", "-f", "{{.Image}}", _container(project, service))
-            if image != old_image:
-                raise RuntimeError(f"{service} image disagrees with release state")
+        active_before = render_nginx_site(base, "active", registration_privacy=registration_privacy)
+        expected_site = render_nginx_site(base, "maintenance") if recover_protected else active_before
+        if before != expected_site:
+            mode = "Maintenance" if recover_protected else "Active"
+            raise RuntimeError(f"{mode} nginx site disagrees with release state")
+        before = active_before
+        if not recover_protected:
+            _require_worker_images(project, ("mcp2", "mcp3"), old_image)
     else:
-        base = site.read_text()
+        base = before
         old_compose = live / "docker-compose.yml"
         slots = ("mcp",)
     maintenance = render_nginx_site(base, "maintenance")
@@ -426,44 +481,56 @@ def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pe
     if host_match is None:
         raise RuntimeError("Base nginx hostname is missing")
     hostname = host_match.group(1)
-    bundle = state_dir / "rollback" / sha
-    bundle.parent.mkdir(mode=0o700, exist_ok=True)
-    bundle.mkdir(mode=0o700)
-    (bundle / "nginx-before.conf").write_text(site.read_text())
-    (bundle / "base-nginx.conf").write_text(base)
-    (bundle / ".env").symlink_to(live / ".env")
+    if not recover_protected:
+        _run("docker", "build", "--target", "production", "--build-arg", f"UID={os.getuid() or 1000}",
+             "--build-arg", f"GID={os.getgid() or 1000}", "--build-arg", f"ERROR_TRACKING_RELEASE={sha}",
+             "-t", f"vetmanager-mcp:{sha}", ".", cwd=release, timeout=900)
+    new_image = _run("docker", "image", "inspect", "-f", "{{.Id}}", f"vetmanager-mcp:{sha}")
+    if not image_protects_report_contacts(new_image, _run):
+        raise RuntimeError("Staged image did not prove Report AI response protection")
     rollback_file = bundle / "rollback.yml"
-    write_rollback_manifest(rollback_file,
-                            make_rollback_manifest(yaml.safe_load(old_compose.read_text()),
-                                                   old_image, project, slot_count=len(slots)))
+    rollback = make_rollback_manifest(yaml.safe_load(old_compose.read_text()),
+                                      old_image, project, slot_count=len(slots))
+    metadata = {"old_image": old_image, "project": project, "old_slots": list(slots),
+                "old_release": str(old_compose.parent), "protected_image": new_image}
+    if recover_protected:
+        _require_recovery_bundle(bundle, live, metadata=metadata, rollback=rollback,
+                                 base=base, before=before)
+        _require_stopped_slots(project, tuple(SLOTS))
+    else:
+        bundle.parent.mkdir(mode=0o700, exist_ok=True)
+        bundle.mkdir(mode=0o700)
+        (bundle / "nginx-before.conf").write_text(before)
+        (bundle / "base-nginx.conf").write_text(base)
+        (bundle / ".env").symlink_to(live / ".env")
+        write_rollback_manifest(rollback_file, rollback)
+        (bundle / "metadata.json").write_text(json.dumps(metadata, indent=2))
     _compose(rollback_file, project, old_image, "config", "--quiet")
-    (bundle / "metadata.json").write_text(json.dumps({"old_image": old_image,
-        "project": project, "old_slots": slots, "old_release": str(old_compose.parent)}, indent=2))
     if not state:
         _save_pre385_source(live, bundle)
-    (release / ".env").symlink_to(live / ".env")
+    if not recover_protected:
+        (release / ".env").symlink_to(live / ".env")
+    elif not (release / ".env").is_symlink() or (release / ".env").resolve() != (live / ".env").resolve():
+        raise RuntimeError("Protected recovery settings binding changed")
     site_base_url = _site_base_url_override(release / ".env")
-    with tempfile.NamedTemporaryFile("w", dir=state_dir, prefix=".pepper-", delete=False) as handle:
-        secret = Path(handle.name)
-        handle.write(pepper)
-    try:
-        os.chmod(secret, 0o600)
-        update_env_secret(live / ".env", "FEEDBACK_FINGERPRINT_PEPPER", secret)
-    finally:
-        secret.unlink(missing_ok=True)
-    _backup_pg(project, bundle)
-    _run("docker", "tag", old_image, f"vetmanager-mcp:rollback-{sha}")
-    _run("docker", "build", "--target", "production", "--build-arg", f"UID={os.getuid() or 1000}",
-         "--build-arg", f"GID={os.getgid() or 1000}", "--build-arg", f"ERROR_TRACKING_RELEASE={sha}",
-         "-t", f"vetmanager-mcp:{sha}", ".", cwd=release, timeout=900)
-    new_image = _run("docker", "image", "inspect", "-f", "{{.Id}}", f"vetmanager-mcp:{sha}")
-    if not IMAGE_ID.fullmatch(new_image):
-        raise RuntimeError("Built image is not pinned")
+    if not recover_protected:
+        with tempfile.NamedTemporaryFile("w", dir=state_dir, prefix=".pepper-", delete=False) as handle:
+            secret = Path(handle.name)
+            handle.write(pepper)
+        try:
+            os.chmod(secret, 0o600)
+            update_env_secret(live / ".env", "FEEDBACK_FINGERPRINT_PEPPER", secret)
+        finally:
+            secret.unlink(missing_ok=True)
+        _backup_pg(project, bundle)
+        _run("docker", "tag", old_image, f"vetmanager-mcp:rollback-{sha}")
     def release_compose(*args: str, timeout: int = 120) -> str:
         return _compose(release / "docker-compose.yml", project, new_image, *args,
                         timeout=timeout, site_base_url=site_base_url)
 
     release_compose("config", "--quiet")
+    if recover_protected:
+        _require_card_rollback_clear(release_compose)
     resolved = json.loads(release_compose("config", "--format", "json"))
     metrics_token = resolved["services"]["mcp"]["environment"].get("METRICS_AUTH_TOKEN")
     if not metrics_token:
@@ -479,7 +546,10 @@ def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pe
     try:
         _write_site(maintenance, site)
         maintenance_entered = True
-        _stop_old(project, slots)
+        if recover_protected:
+            durable_unlink(recovery_ready)
+        else:
+            _stop_old(project, slots)
         old_stopped = True
         release_compose("up", "-d", "redis")
         release_compose("run", "-T", "--rm", "mcp",
@@ -489,6 +559,7 @@ def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pe
         for port in SLOTS.values():
             _ready(port)
             _stateless_protocol_ready(port)
+        _require_worker_images(project, tuple(SLOTS), new_image)
         new_ingress_attempted = True
         _write_site(active, site)
         _nginx_local_smoke(hostname)
@@ -518,23 +589,31 @@ def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pe
                         if new_slots != tuple(SLOTS):
                             raise RuntimeError("New writers did not prove complete drain before rollback")
                         _require_card_rollback_clear(release_compose)
-                _compose(rollback_file, project, old_image, "up", "-d", "--no-build",
-                         "--force-recreate", *slots, timeout=300)
-                try:
-                    old_services = yaml.safe_load(old_compose.read_text())["services"]
-                    if "availability-probe" in old_services:
-                        _compose(old_compose, project, old_image, "up", "-d", "--no-build",
-                                 "availability-probe", "prometheus", "grafana", timeout=180,
-                                 site_base_url=site_base_url)
-                    else:
-                        release_compose("stop", "availability-probe", timeout=60)
-                except Exception as monitoring_error:
-                    print(f"observability rollback failed after workers restored: {monitoring_error}",
+                if image_protects_report_contacts(old_image, _run):
+                    _compose(rollback_file, project, old_image, "up", "-d", "--no-build",
+                             "--force-recreate", *slots, timeout=300)
+                    try:
+                        old_services = yaml.safe_load(old_compose.read_text())["services"]
+                        if "availability-probe" in old_services:
+                            _compose(old_compose, project, old_image, "up", "-d", "--no-build",
+                                     "availability-probe", "prometheus", "grafana", timeout=180,
+                                     site_base_url=site_base_url)
+                        else:
+                            release_compose("stop", "availability-probe", timeout=60)
+                    except Exception as monitoring_error:
+                        print(f"observability rollback failed after workers restored: {monitoring_error}",
+                              file=sys.stderr)
+                    for service in slots:
+                        _ready(SLOTS[service])
+                    _require_worker_images(project, slots, old_image)
+                    _write_site(before, site)
+                    print(f"rolled back to exact image {old_image}", file=sys.stderr)
+                else:
+                    _require_stopped_slots(project, tuple(SLOTS))
+                    os.link(bundle / "metadata.json", recovery_ready, follow_symlinks=False)
+                    sync_directory(state_dir)
+                    print("Previous image not approved; maintenance retained for protected recovery",
                           file=sys.stderr)
-                for service in slots:
-                    _ready(SLOTS[service])
-                _write_site((bundle / "nginx-before.conf").read_text(), site)
-                print(f"rolled back to exact image {old_image}", file=sys.stderr)
             except Exception as rollback_error:
                 print(f"rollback failed; maintenance retained: {rollback_error}", file=sys.stderr)
                 _write_site(maintenance, site)
@@ -548,8 +627,10 @@ def main() -> int:
     parser.add_argument("release", type=Path)
     parser.add_argument("live", type=Path)
     parser.add_argument("sha")
+    parser.add_argument("--recover-protected", action="store_true")
     args = parser.parse_args()
-    deploy(args.release.resolve(), args.live.resolve(), args.sha, pepper=sys.stdin.read())
+    deploy(args.release.resolve(), args.live.resolve(), args.sha, pepper=sys.stdin.read(),
+           recover_protected=args.recover_protected)
     return 0
 
 
