@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 
@@ -31,10 +32,10 @@ from oauth_service import (
     validate_oauth_authorize_request,
 )
 from storage import get_session_factory
-from storage_models import CONNECTION_STATUS_ACTIVE, VetmanagerConnection
+from storage_models import CONNECTION_STATUS_ACTIVE, OAuthGrant, VetmanagerConnection
 from observability_logging import RUNTIME_LOGGER
 from service_metrics import record_oauth_stale_grant_refresh, record_oauth_token_error
-from web_html import render_oauth_consent_page
+from web_html import OAuthGrantUsage, render_oauth_consent_page
 from web_security import (
     CSRF_FIELD_NAME,
     consume_rate_limit,
@@ -42,6 +43,46 @@ from web_security import (
     get_request_ip,
     validate_csrf_request,
 )
+
+
+async def _load_oauth_grant_usage(
+    account_id: int, client_id: str, connection_ids: list[int],
+) -> dict[int, OAuthGrantUsage] | None:
+    """Read the latest successful bearer authentication per eligible connection."""
+    latest_grant_id = (
+        select(OAuthGrant.id)
+        .where(
+            OAuthGrant.account_id == account_id,
+            OAuthGrant.client_id == client_id,
+            OAuthGrant.vetmanager_connection_id == VetmanagerConnection.id,
+            OAuthGrant.last_used_at.is_not(None),
+        )
+        .order_by(OAuthGrant.last_used_at.desc(), OAuthGrant.id.desc())
+        .limit(1)
+        .correlate(VetmanagerConnection)
+        .scalar_subquery()
+    )
+    statement = (
+        select(VetmanagerConnection.id, OAuthGrant.access_preset, OAuthGrant.last_used_at, OAuthGrant.status)
+        .select_from(VetmanagerConnection)
+        .join(OAuthGrant, OAuthGrant.id == latest_grant_id)
+        .where(
+            VetmanagerConnection.id.in_(connection_ids),
+            VetmanagerConnection.account_id == account_id,
+            VetmanagerConnection.status == CONNECTION_STATUS_ACTIVE,
+        )
+    )
+    try:
+        async with asyncio.timeout(0.5):
+            async with get_session_factory()() as session:
+                rows = (await session.execute(statement)).all()
+    except Exception as exc:
+        RUNTIME_LOGGER.warning("OAuth consent usage snapshot unavailable", extra={
+            "event_name": "oauth_consent_usage_unavailable", "error_class": type(exc).__name__,
+        })
+        return None
+    return {connection_id: OAuthGrantUsage(preset, used_at, status)
+            for connection_id, preset, used_at, status in rows}
 
 
 def register_oauth_routes(
@@ -252,6 +293,9 @@ def register_oauth_routes(
                 form_action_origins=(form_action_origin,) if form_action_origin else (),
             )
 
+        grant_usage = await _load_oauth_grant_usage(
+            account_id, request_data["client_id"], [connection.id for connection in connections],
+        )
         csrf_token = resolve_csrf_token(request)
         script_nonce = generate_csp_nonce()
         return html_response(
@@ -270,6 +314,7 @@ def register_oauth_routes(
                 ],
                 selected_access_preset=default_oauth_consent_access_preset(),
                 script_nonce=script_nonce,
+                grant_usage=grant_usage,
             ),
             with_csrf_cookie=True,
             csrf_token=csrf_token,

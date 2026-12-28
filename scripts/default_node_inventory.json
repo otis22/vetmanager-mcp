@@ -1671,6 +1671,14 @@
     "count": 182,
     "sha256": "311182132ce023e9f5a6518275730c550f2c6a9ded4a3a0b8ece508c3ea26d4b"
   },
+  "tests/test_stage570_oauth_connection_rights.py": {
+    "count": 4,
+    "sha256": "21eec58a3a70283d3332aab086a2e1aeeddeaa036b5d43e7eb2609ba98906342"
+  },
+  "tests/test_stage570_oauth_reconnect_browser.py": {
+    "count": 3,
+    "sha256": "a6c22e5d5bce1d9e9ef903d4bd1ab62ac6f621c710f11b6789451bd1272855db"
+  },
   "tests/test_stage87_post_migration.py": {
     "count": 8,
     "sha256": "a57d9b48d50ed35aa08ce1052d8bc74eed75f38064f72945d09ccdb804e83967"

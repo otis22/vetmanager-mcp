@@ -386,7 +386,7 @@ def test_the_connection_in_use_is_marked() -> None:
     """K-4: with nine identical rows, Disconnect was a guess."""
     html = _account_html()
 
-    assert "Используется сейчас" in html
+    assert "Самое недавнее обращение" in html
 
 
 

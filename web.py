@@ -46,7 +46,7 @@ from vetmanager_connection_service import (
     evaluate_connection_health,
 )
 from web_auth import SESSION_COOKIE_NAME, read_account_session_token, clear_account_session_cookie
-from web_html import display_access_label, render_account_page
+from web_html import display_access_label, display_oauth_access_label, render_account_page
 from web_routes_account import register_account_routes
 from web_routes_auth import register_auth_routes
 from web_routes_export import register_export_routes
@@ -336,12 +336,13 @@ def _get_account_id_from_request(request: Request) -> int | None:
     return read_account_session_token(request.cookies.get(SESSION_COOKIE_NAME))
 
 
-def _format_dt(value) -> str:
+def _format_dt(value, *, seconds: bool = False) -> str:
     if value is None:
         return "Не использовался"
     if getattr(value, "tzinfo", None) is None:
         value = value.replace(tzinfo=timezone.utc)
-    return value.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    pattern = "%Y-%m-%d %H:%M:%S UTC" if seconds else "%Y-%m-%d %H:%M UTC"
+    return value.astimezone(timezone.utc).strftime(pattern)
 
 
 def _iso_dt(value) -> str | None:
@@ -483,14 +484,12 @@ async def _load_account_dashboard(
         for grant in grants:
             client = clients_by_id.get(grant.client_id)
             scopes = _load_oauth_grant_scopes(grant.scopes_json)
-            inferred_preset = infer_token_preset(scopes)
-            access_label = display_access_label(inferred_preset)
             oauth_grant_view.append(
                 {
                     "id": grant.id,
                     "client_name": (client.client_name if client else None) or "ChatGPT",
                     "client_id": grant.client_id,
-                    "access_label": access_label,
+                    "access_label": display_oauth_access_label(grant.access_preset),
                     "scope_summary": _summarize_scopes(scopes),
                     "legacy_full_access": grant.access_preset is None and is_broad_oauth_full_access_scope(list(scopes)),
                     "privacy_label": (
@@ -502,7 +501,10 @@ async def _load_account_dashboard(
                     "status": grant.status,
                     "created_at": _format_dt(grant.created_at),
                     "created_at_raw": _iso_dt(grant.created_at),
-                    "last_used_at": _format_dt(grant.last_used_at),
+                    "last_used_at": (
+                        _format_dt(grant.last_used_at, seconds=True) if grant.last_used_at
+                        else "Ещё не использовалось"
+                    ),
                     "last_used_at_raw": _iso_dt(grant.last_used_at),
                     "has_live_access": grant.id in live_oauth_grant_ids,
                     "connection_id": grant.vetmanager_connection_id,
@@ -510,12 +512,12 @@ async def _load_account_dashboard(
                 }
             )
         used_views = [
-            (grant.last_used_at, view)
+            (grant.last_used_at, grant.id, view)
             for grant, view in zip(grants, oauth_grant_view)
-            if view["status"] == "active" and grant.last_used_at is not None
+            if grant.last_used_at is not None
         ]
         if used_views:
-            max(used_views, key=lambda pair: pair[0])[1]["is_last_used"] = True
+            max(used_views, key=lambda row: row[:2])[2]["is_last_used"] = True
         integration_health_status = INTEGRATION_HEALTH_UNKNOWN
         integration_health_reason = "Integration is not configured yet."
         if active_connection is not None and health_override is not None:
