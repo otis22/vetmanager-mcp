@@ -70,8 +70,6 @@ class ReportAiFunnel:
                     event_at = delivered_at if observed_at is None else observed_at
                     if delivered_at < self._epoch or event_at < self._epoch:
                         return
-                    if delivered_at - event_at > DELIVERY_GRACE_SECONDS:
-                        raise RedisError("Report AI funnel observation expired before delivery")
                     raw = pipe.get(state_key)
                     if raw is None and not facts:
                         pipe.multi()

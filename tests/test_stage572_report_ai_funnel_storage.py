@@ -193,6 +193,19 @@ def test_funnel_dispatch_keeps_the_original_observation_time(monkeypatch):
     assert conversions == {"saved": 1, "save_not_confirmed": 0}
 
 
+def test_slow_save_delivery_counts_during_open_window():
+    first, second, _, _ = _pair()
+    first.observe(JOB, {"ready", "save_intent"}, now=EPOCH)
+    second.observe(JOB, {"saved"}, now=EPOCH + 1803, observed_at=EPOCH + 1800)
+    first.settle_due(now=EPOCH + 3603)
+    second.observe(JOB, {"saved"}, now=EPOCH + 3604)
+
+    events, conversions = first.snapshot()
+    assert events["saved"] == 1
+    assert events["ready_without_confirmed_save_1h"] == events["saved_after_ready_1h"] == 0
+    assert conversions == {"saved": 1, "save_not_confirmed": 0}
+
+
 def test_new_observation_removes_retired_index_members_without_scrape():
     first, _, redis_a, _ = _pair()
     first.observe(JOB, {"ready"}, now=EPOCH)
