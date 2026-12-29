@@ -107,6 +107,7 @@ async def test_period_tool_marks_scan_limited_when_invoice_pages_consume_budget(
     with headers_patch, runtime_patch:
         result = await mcp.call_tool("get_invoice_documents_by_period", {
             "date_from": "2026-09-12", "date_to": "2026-09-12",
+            "fields": ["id", "invoice_id"],
         })
 
     data = result.structured_content["data"]
@@ -115,6 +116,9 @@ async def test_period_tool_marks_scan_limited_when_invoice_pages_consume_budget(
     assert data["next_offset"] is None
     assert data["upstream_calls"] == 20
     assert len(invoice_route.calls) == 20
+    assert data["invoiceDocument"] == [] and data["totalCount"] is None
+    assert data["advice"] == "Narrow date_from/date_to before retrying; offset cannot continue an incomplete scan."
+    assert "current catalog" in data["mcp_invoice_title_guidance"]
 
 
 @pytest.mark.asyncio

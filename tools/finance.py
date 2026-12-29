@@ -33,6 +33,19 @@ from validators import LimitParam, PositiveReferenceIdParam, is_relative_date_pa
 from clinic_timezone import clinic_local_today
 
 
+def _with_invoice_title_guidance(payload: dict) -> dict:
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, dict) or payload.get("success") is False:
+        return payload
+    if not isinstance(data.get("invoiceDocument"), (dict, list)):
+        return payload
+    return {**payload, "data": {**data, "mcp_invoice_title_guidance": (
+        "good.title is the current catalog name. If good or its title is missing, "
+        "the name is unknown. Use the original invoice and its medical record to "
+        "reconcile the item as recorded at the time."
+    )}}
+
+
 _INVOICE_DOCUMENT_PERIOD_CALL_BUDGET = 1000
 _PeriodGoodIds = Annotated[JsonList[PositiveReferenceIdParam], Field(min_length=1, max_length=20)]
 
@@ -219,7 +232,7 @@ def register(mcp: FastMCP) -> None:
         return batches
 
     def _period_limited_result(*, calls: int, reason: str) -> dict:
-        return {
+        return _with_invoice_title_guidance({
             "data": {
                 "invoiceDocument": [],
                 "totalCount": None,
@@ -229,7 +242,7 @@ def register(mcp: FastMCP) -> None:
                 "next_offset": None,
                 "advice": "Narrow date_from/date_to before retrying; offset cannot continue an incomplete scan.",
             }
-        }
+        })
 
     async def _invoice_ids_for_client_pet(client_id: int, pet_id: int) -> list[int]:
         invoice_resp = await crud_list(
@@ -566,11 +579,12 @@ def register(mcp: FastMCP) -> None:
         _reject_invoice_document_parent_filters(filter)
         combined_filters: list = list(filter or [])
         combined_filters.append(_filter_eq("document_id", invoice_id))
-        return await crud_list(
+        payload = await crud_list(
             "/rest/api/invoiceDocument", limit=limit, offset=offset,
             sort=sort, filters=combined_filters,
             allowed_filter_properties=FILTER_FIELDS_BY_ENTITY["invoiceDocument"],
         )
+        return _with_invoice_title_guidance(payload)
 
     @mcp.tool
     async def get_invoice_documents_by_period(
@@ -759,7 +773,7 @@ def register(mcp: FastMCP) -> None:
         ])
         page = positions[offset:offset + limit]
         next_offset = offset + len(page) if offset + len(page) < len(positions) else None
-        return {
+        return _with_invoice_title_guidance({
             "data": {
                 "invoiceDocument": page,
                 "totalCount": len(positions),
@@ -767,7 +781,7 @@ def register(mcp: FastMCP) -> None:
                 "upstream_calls": calls,
                 "next_offset": next_offset,
             }
-        }
+        })
 
     @mcp.tool
     async def get_invoice_document_by_id(doc_id: int) -> dict:
@@ -776,7 +790,8 @@ def register(mcp: FastMCP) -> None:
         Args:
             doc_id: Unique numeric ID of the invoice document.
         """
-        return await crud_get_by_id("/rest/api/invoiceDocument", doc_id)
+        payload = await crud_get_by_id("/rest/api/invoiceDocument", doc_id)
+        return _with_invoice_title_guidance(payload)
 
     @mcp.tool
     async def get_cassas(

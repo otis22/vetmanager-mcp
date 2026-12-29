@@ -67,6 +67,7 @@ _MEDICAL_CARD_LIST_TOOLS = frozenset({
 _FIELDS_ONLY_SHAPES = {
     "get_invoice_documents_by_period": ("data", "invoiceDocument", frozenset({
         "totalCount", "limited", "limited_reason", "upstream_calls", "next_offset", "advice",
+        "mcp_invoice_title_guidance",
     })),
     "get_medical_cards": ("data", "medicalCards", frozenset({
         "totalCount", "truncated", "has_more", "limit", "offset",

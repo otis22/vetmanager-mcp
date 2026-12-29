@@ -101,8 +101,9 @@ async def test_period_fields_preserve_invoice_parent_and_metadata(monkeypatch):
                 {"id": 3, "invoice_date": "2026-09-01 10:00:00"}], "totalCount": 1}}
         if path == "/rest/api/invoiceDocument":
             return {"success": True, "data": {"invoiceDocument": [
-                {"id": 9, "document_id": 3, "price": "100", "good": {"id": 1}}],
-                "totalCount": 1}}
+                {"id": 9, "document_id": 3, "price": "100", "good": {"id": 1}},
+                {"id": 10, "document_id": 3, "price": "200", "good": None}],
+                "totalCount": 2}}
         raise AssertionError(path)
 
     monkeypatch.setattr(VetmanagerClient, "get", get)
@@ -110,12 +111,14 @@ async def test_period_fields_preserve_invoice_parent_and_metadata(monkeypatch):
     with headers, runtime:
         result = await mcp.call_tool("get_invoice_documents_by_period", {
             "date_from": "2026-09-01", "date_to": "2026-09-01",
-            "fields": ["id", "document_id", "invoice_id", "invoice_date"],
+            "fields": ["id", "document_id", "invoice_id", "invoice_date"], "limit": 1,
         })
     assert result.structured_content["data"]["invoiceDocument"] == [
         {"id": 9, "document_id": 3, "invoice_id": 3,
          "invoice_date": "2026-09-01 10:00:00"}]
-    assert result.structured_content["data"]["totalCount"] == 1
+    assert result.structured_content["data"]["totalCount"] == 2
+    assert result.structured_content["data"]["next_offset"] == 1
+    assert "current catalog" in result.structured_content["data"]["mcp_invoice_title_guidance"]
 
 @pytest.mark.asyncio
 async def test_projected_clinical_text_is_cleaned_before_selection(monkeypatch):
