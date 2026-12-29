@@ -18,9 +18,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from scripts.real_group_gate import configured_manifest
 from scripts.run_isolated_test_suite import resolved_group_environment
+from scripts.offline_gate_manifest import inventory
 
 MANIFEST = ROOT / "scripts/real_group_manifest.json"
 COUNTS = ("passed", "failed", "skipped-not-configured", "skipped-error")
+DEFAULT_STEPS = ("build", "startup", "create-stage385", "create-stage400", "create-stage408", "default", "cleanup")
+PUBLIC_NODE = re.compile(r"tests/(?:[A-Za-z0-9_]+/)*test_[A-Za-z0-9_]+\.py"
+                         r"(?:::[A-Za-z_][A-Za-z0-9_]*)*::test_[A-Za-z0-9_]+")
 
 
 def preflight_errors(env, image_id):
@@ -133,7 +137,7 @@ def expected_cases(allowed: set[str]) -> dict[tuple[str, str], str]:
     return expected
 
 
-def sanitize_junit(source: Path, target: Path, allowed: set[str]) -> None:
+def sanitize_junit(source: Path, target: Path, allowed: set[str]) -> set[str]:
     """Keep static node ID and status; discard all arbitrary upstream text."""
     tree = ET.parse(source)
     cases = list(tree.getroot().iter("testcase"))
@@ -143,6 +147,7 @@ def sanitize_junit(source: Path, target: Path, allowed: set[str]) -> None:
     suite = ET.SubElement(safe_root, "testsuite")
     expected = expected_cases(allowed)
     seen = set()
+    failed = set()
     for case in cases:
         identity = (case.get("classname", ""), case.get("name", ""))
         name = expected.get(identity)
@@ -153,13 +158,16 @@ def sanitize_junit(source: Path, target: Path, allowed: set[str]) -> None:
         for tag in ("failure", "error", "skipped"):
             if case.find(tag) is not None:
                 ET.SubElement(safe, tag)
+                if tag != "skipped":
+                    failed.add(name)
     if seen != allowed:
         raise ValueError("incomplete JUnit")
     ET.ElementTree(safe_root).write(target, encoding="unicode")
+    return failed
 
 
 def sanitize_offline(contour: str, raw: Path, nodes_file: Path,
-                     gate: Path | None, target: Path) -> None:
+                     gate: Path | None, target: Path) -> tuple[list[str], set[str]]:
     allowed = json.loads(nodes_file.read_text())
     if not isinstance(allowed, list) or len(allowed) != len(set(allowed)):
         raise ValueError("invalid offline manifest nodes")
@@ -168,7 +176,7 @@ def sanitize_offline(contour: str, raw: Path, nodes_file: Path,
         if (record.get("contour") != contour or record.get("complete") is not True
                 or set(record.get("nodes", [])) != set(allowed)):
             raise ValueError("offline manifest missing or incomplete")
-    sanitize_junit(raw, target, set(allowed))
+    return allowed, sanitize_junit(raw, target, set(allowed))
 
 
 def sanitize_outcome(source: Path, target: Path, allowed: set[str]) -> None:
@@ -220,6 +228,95 @@ def group_evidence_complete(directory: Path, group: str, allowed: set[str],
         return False
 
 
+def observed_report(path, read):
+    try:
+        if path.parent.is_symlink() or path.is_symlink():
+            return "invalid", None
+        if path.is_file() and path.stat().st_size <= 16 * 1024**2:
+            return "verified", read(path)
+        return ("invalid" if path.exists() else "missing"), None
+    except FileNotFoundError:
+        return "missing", None
+    except (OSError, ValueError, LookupError, TypeError, AttributeError, RecursionError, ET.ParseError):
+        return "invalid", None
+
+
+def confirmed_step_exit(summary, step):
+    if not isinstance(summary, dict):
+        return None
+    results, steps = summary.get("results"), summary.get("steps")
+    if not isinstance(results, dict) or not isinstance(steps, dict):
+        return None
+    code = results.get(step)
+    if type(code) is int and -255 <= code <= 255 and type(steps.get(step)) is int and steps[step] == code:
+        return code
+    return None
+
+
+def default_failed_steps(path):
+    def failed(summary_path):
+        summary = json.loads(summary_path.read_bytes())
+        checkout = os.environ.get("NIGHTLY_CHECKOUT", "")
+        if not re.fullmatch(r"[0-9a-f]{40}", checkout) or summary["sha"] != checkout:
+            raise ValueError("unverified default status")
+        return {step: code for step in DEFAULT_STEPS if (code := confirmed_step_exit(summary, step))}
+
+    return observed_report(path, failed)[1] or {}
+
+
+def public_default_failure(allowed, failed):
+    if not failed:
+        return None
+
+    def checked_inventory(path):
+        return json.loads(path.read_bytes()) == inventory(allowed)
+
+    verified = observed_report(ROOT / "scripts/default_node_inventory.json", checked_inventory)[1]
+    if verified:
+        return min((node for node in failed if len(node) <= 240 and PUBLIC_NODE.fullmatch(node)), default=None)
+    return None
+
+
+def observe_read_evidence(directory, allowed, image_id, code):
+    def shard_status(path):
+        shard = json.loads(path.read_bytes())
+        test, cleanup = shard["results"]["test"], shard["results"]["cleanup"]
+        if (shard["group"] != "read" or len(shard["nodes"]) != len(allowed) or set(shard["nodes"]) != allowed
+                or shard["image_id"] != image_id or type(cleanup) is not int or cleanup != 0
+                or type(test) is not int or (test == 0) != (code == 0)):
+            raise ValueError("invalid read shard")
+
+    def junit_status(path):
+        expected = expected_cases(allowed)
+        cases = list(ET.parse(path).getroot().iter("testcase"))
+        nodes = {}
+        for case in cases:
+            node = expected[(case.get("classname"), case.get("name"))]
+            if node in nodes or case.find("skipped") is not None:
+                raise ValueError("invalid read JUnit")
+            nodes[node] = "failed" if case.find("failure") is not None or case.find("error") is not None else "passed"
+        if nodes.keys() != allowed:
+            raise ValueError("incomplete read JUnit")
+        return nodes
+
+    def outcome_status(path):
+        outcome = json.loads(path.read_bytes())
+        nodes, counts = outcome["nodes"], outcome["counts"]
+        if (outcome["collected"] != len(allowed) or nodes.keys() != allowed
+                or not set(nodes.values()) <= {"passed", "failed"}
+                or any(type(counts.get(key)) is not int or counts[key] != sum(value == key for value in nodes.values())
+                       for key in COUNTS) or (code != 0 and not counts["failed"])):
+            raise ValueError("invalid read outcome")
+        return nodes
+
+    shard = observed_report(directory / "shard.json", shard_status)[0]
+    junit, from_junit = observed_report(directory / "read.xml", junit_status)
+    outcome, from_outcome = observed_report(directory / "read.outcome.json", outcome_status)
+    agreement = "not_checked" if junit != "verified" or outcome != "verified" else (
+        "verified" if from_junit == from_outcome else "mismatch")
+    return {"shard": shard, "junit": junit, "outcome": outcome, "agreement": agreement}
+
+
 def run_command(label: str, command: list[str], private: Path, results: dict) -> int:
     started = time.monotonic()
     with (private / f"{label}.log").open("w") as log:
@@ -240,7 +337,11 @@ def main() -> int:
     private.mkdir(mode=0o700, parents=True)
     results = {}
     diagnostics = {"offline_reports_failed": [], "offline_stop": None, "reasons": [],
-                   "cleanup": {"default": "not_checked", "postgres": "not_checked"}}
+                   "cleanup": {"default": "not_checked", "postgres": "not_checked"},
+                   "default": {"junit": "not_checked", "failed_steps": {}, "failed_node": None},
+                   "read": {field: "not_checked" for field in ("shard", "junit", "outcome", "agreement")},
+                   "read_cleanup_exit": None,
+                   "read_sanitize_failed": []}
     outcome = None
     try:
         outcome = run_regression(private, results, diagnostics)
@@ -267,10 +368,14 @@ def save_observation(results: dict, diagnostics: dict, outcome: int | None) -> N
     details = {"observation": record, "read": None if read.get("status") == "blocked" else read.get("exit"),
                "blocked": [name for name, result in results.items() if result.get("status") == "blocked"],
                "reasons": diagnostics["reasons"], "cleanup": diagnostics["cleanup"]}
+    extension = {"observation": record, "default": diagnostics["default"],
+                 "read": {**diagnostics["read"], "cleanup_exit": diagnostics["read_cleanup_exit"],
+                          "sanitize_failed": diagnostics["read_sanitize_failed"]}}
     try:
         with Path(target).open("a", encoding="utf-8") as stream:
             stream.write("observation=" + json.dumps(record, separators=(",", ":")) + "\n")
             stream.write("diagnostics=" + json.dumps(details, separators=(",", ":")) + "\n")
+            stream.write("evidence_diagnostics=" + json.dumps(extension, separators=(",", ":")) + "\n")
     except OSError:
         pass
 
@@ -317,6 +422,9 @@ def run_regression(private: Path, results: dict, diagnostics: dict) -> int:
         if codes["inventory"] == 0:
             codes["default"] = run_command("default", [*base, "--suite", "default",
                 "--evidence-dir", str(private / "default")], private, results)
+            default = diagnostics["default"]
+            if codes["default"] != 0:
+                default["failed_steps"] = default_failed_steps(private / "default/summary.json")
             codes["postgres"] = run_command("postgres", [*base, "--suite", "postgres",
                 "--evidence-dir", str(private / "postgres")], private, results)
             if not same_image(image_id, observations=diagnostics["reasons"]):
@@ -327,15 +435,26 @@ def run_regression(private: Path, results: dict, diagnostics: dict) -> int:
                     try:
                         gate = (ROOT / ".stage465-default-gate.json" if contour == "default"
                                 else private / "postgres/postgres-gate.json")
-                        sanitize_offline(contour, raw, private / f"{contour}-nodes.json",
-                                         gate if codes[contour] == 0 else None,
-                                         public / f"{contour}.xml")
+                        allowed, failed = sanitize_offline(contour, raw, private / f"{contour}-nodes.json",
+                                                           gate if codes[contour] == 0 else None,
+                                                           public / f"{contour}.xml")
                     except (OSError, ValueError, ET.ParseError):
                         diagnostics["offline_reports_failed"].append(contour)
                         codes["artifact"] = 1
+                        if contour == "default":
+                            default["junit"] = "invalid"
                     except (AttributeError, RecursionError, TypeError):
                         diagnostics["offline_reports_failed"].append(contour)
+                        if contour == "default":
+                            default["junit"] = "invalid"
                         raise
+                    else:
+                        if contour == "default":
+                            default["junit"] = "verified"
+                            if codes["default"] != 0:
+                                default["failed_node"] = public_default_failure(allowed, failed)
+                elif contour == "default":
+                    default["junit"] = "missing"
             image_unsafe = codes.get("image") == 1
             default_unsafe = False
             unsafe = (image_unsafe
@@ -356,6 +475,7 @@ def run_regression(private: Path, results: dict, diagnostics: dict) -> int:
                     "--evidence-dir", str(group_root)], private, results)
                 codes[group] = code
                 index = group_root / "attempts.jsonl"
+                evidence = None
                 try:
                     latest = [json.loads(line) for line in index.read_text().splitlines()][-1]
                     evidence = group_root / latest["directory"]
@@ -370,6 +490,10 @@ def run_regression(private: Path, results: dict, diagnostics: dict) -> int:
                 if not same_image(image_id, observations=diagnostics["reasons"], phase=group):
                     codes["image"] = 1
                     unsafe = True
+                if group == "read":
+                    diagnostics["read_cleanup_exit"] = confirmed_step_exit(summary, "cleanup")
+                    if evidence is not None and evidence.parent == group_root and evidence.name.startswith("read-"):
+                        diagnostics["read"] = observe_read_evidence(evidence, set(groups[group]), image_id, code)
             aggregate = run_command("aggregate", [*base, "--aggregate", "--evidence-dir",
                 str(group_root)], private, results)
             codes["aggregate"] = aggregate
@@ -389,6 +513,8 @@ def run_regression(private: Path, results: dict, diagnostics: dict) -> int:
                     except (OSError, ValueError, ET.ParseError):
                         diagnostics["reasons"].append([group, "artifact_sanitize_failed"])
                         codes["artifact"] = 1
+                        if group == "read":
+                            diagnostics["read_sanitize_failed"].append("junit" if suffix == "xml" else "outcome")
     outcome = final_exit(codes, aggregate=aggregate,
                          required={"inventory", "default", "postgres", *groups})
     summary = {"groups": results, "result": "failed" if outcome else "passed",

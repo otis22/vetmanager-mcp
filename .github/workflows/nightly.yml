@@ -55,6 +55,7 @@ jobs:
           REGRESSION_OUTCOME: ${{ steps.regression.outcome }}
           NIGHTLY_OBSERVATION: ${{ steps.regression.outputs.observation }}
           NIGHTLY_DIAGNOSTICS: ${{ steps.regression.outputs.diagnostics }}
+          NIGHTLY_EVIDENCE_DIAGNOSTICS: ${{ steps.regression.outputs.evidence_diagnostics }}
         run: |
           umask 077
           checkout_sha="$(git rev-parse --verify HEAD)" || checkout_sha=unavailable
@@ -262,10 +263,85 @@ jobs:
           fi
           if [ -n "${NIGHTLY_OBSERVATION:-}" ]; then
             python3 -I - "$checkout_sha" >> "$GITHUB_STEP_SUMMARY" 2>/dev/null <<'PY' || :
+          import hashlib
           import json
           import os
+          from pathlib import Path
           import re
+          import subprocess
           import sys
+
+          def verified_default_node(node, record):
+              if (not isinstance(node, str) or len(node) > 240
+                      or not re.fullmatch(r"tests/(?:[A-Za-z0-9_]+/)*test_[A-Za-z0-9_]+\.py"
+                                          r"(?:::[A-Za-z_][A-Za-z0-9_]*)*::test_[A-Za-z0-9_]+", node)):
+                  return False
+              directory = Path(os.environ["RUNNER_TEMP"]) / f"nightly-{record['run']}-{record['attempt']}"
+              path = directory / "default-nodes.json"
+              try:
+                  if directory.is_symlink() or path.is_symlink() or not path.is_file() or path.stat().st_size > 4 * 1024**2:
+                      return False
+                  nodes = json.loads(path.read_bytes())
+                  if not isinstance(nodes, list) or any(
+                          not isinstance(item, str) or "\n" in item or "\r" in item for item in nodes):
+                      return False
+                  name = node.split("::", 1)[0]
+                  members = sorted(item for item in nodes if item.partition("::")[0] == name)
+                  if node not in members or len(members) != len(set(members)):
+                      return False
+                  expected = json.loads(subprocess.check_output(
+                      ["git", "show", f"{record['checkout']}:scripts/default_node_inventory.json"]))
+                  return expected.get(name) == {
+                      "count": len(members), "sha256": hashlib.sha256("\n".join(members).encode()).hexdigest(),
+                  }
+              except (OSError, ValueError, AttributeError, RecursionError, subprocess.SubprocessError):
+                  return False
+
+          def render_evidence(record, read_code, reasons):
+              text = os.environ.get("NIGHTLY_EVIDENCE_DIAGNOSTICS", "")
+              if not text or len(text) > 2048:
+                  return
+              extra = json.loads(text)
+              if (not isinstance(extra, dict) or set(extra) != {"observation", "default", "read"}
+                      or json.dumps(extra, separators=(",", ":")) != text
+                      or json.dumps(extra["observation"], separators=(",", ":")) != json.dumps(record, separators=(",", ":"))):
+                  return
+              states = ("not_checked", "missing", "invalid", "verified")
+              default, read = extra["default"], extra["read"]
+              code = record["commands"]["default"]
+              if code is not None and isinstance(default, dict):
+                  junit = default.get("junit")
+                  if junit in states and (junit == "invalid") == ("default" in record["offline_reports_failed"]):
+                      print(f"- default JUnit: {junit}")
+                  if code != 0:
+                      failed_steps = default.get("failed_steps")
+                      steps = ("build", "startup", "create-stage385", "create-stage400",
+                               "create-stage408", "default", "cleanup")
+                      if (isinstance(failed_steps, dict) and failed_steps.keys() <= set(steps)
+                              and all(type(value) is int and value != 0 and -255 <= value <= 255
+                                      for value in failed_steps.values())):
+                          labels = [f"{step} (exit {failed_steps[step]})" for step in steps if step in failed_steps]
+                          print("- default failed steps: " + (", ".join(labels) or "unavailable"))
+                      node = default.get("failed_node")
+                      proved = (junit == "verified" and "default" not in record["offline_reports_failed"]
+                                and verified_default_node(node, record))
+                      print(f"- default failed node: {f'`{node}`' if proved else 'unavailable'}")
+              if read_code is not None and isinstance(read, dict):
+                  cleanup_exit = read.get("cleanup_exit")
+                  if type(cleanup_exit) is int and -255 <= cleanup_exit <= 255:
+                      print(f"- read cleanup: exit {cleanup_exit}")
+                  for component in ("shard", "junit", "outcome"):
+                      if read.get(component) in states:
+                          print(f"- read {component}: {read[component]}")
+                  agreement = read.get("agreement")
+                  if agreement == "not_checked" or (
+                          agreement in ("verified", "mismatch") and read.get("junit") == read.get("outcome") == "verified"):
+                      print(f"- read agreement: {agreement}")
+                  rejected = read.get("sanitize_failed")
+                  if (rejected in ([], ["junit"], ["outcome"], ["junit", "outcome"])
+                          and len(rejected) == reasons.count(["read", "artifact_sanitize_failed"])):
+                      for component in rejected:
+                          print(f"- read {component}: artifact_sanitize_failed")
 
           def render_details(record):
               text = os.environ.get("NIGHTLY_DIAGNOSTICS", "")
@@ -307,6 +383,7 @@ jobs:
               for name, state in cleanup.items():
                   lines.append(f"- {name} cleanup: " + ("not checked" if state == "not_checked" else state))
               print("\n".join(lines))
+              render_evidence(record, code, observed)
 
           def render_observation():
               checkout = sys.argv[1]

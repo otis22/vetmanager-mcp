@@ -304,7 +304,8 @@ async def test_prepare_derives_token_and_base_url_before_execution(tmp_path, mon
     assert "synthetic-derived-token" not in capsys.readouterr().out
 
 
-def _postprocess_command(tmp_path, *, fault=None, outcome="success", auth_mode="full", observation="", diagnostics=""):
+def _postprocess_command(tmp_path, *, fault=None, outcome="success", auth_mode="full",
+                         observation="", diagnostics="", evidence_diagnostics="", default_nodes=()):
     workflow = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
     step = workflow["jobs"]["nightly"]["steps"][-2]
     assert step["name"] == "Publish triage summary"
@@ -352,6 +353,9 @@ def _postprocess_command(tmp_path, *, fault=None, outcome="success", auth_mode="
         allowed = [f"tests/test_synthetic_{name}.py::Probe::test_works[case]"]
         (scripts / f"{name}_node_inventory.json").write_text(json.dumps(inventory(allowed)))
         xml(archive / f"{name}.xml", allowed)
+    if default_nodes:
+        (evidence / "default-nodes.json").write_text(json.dumps(default_nodes))
+        (scripts / "default_node_inventory.json").write_text(json.dumps(inventory(default_nodes)))
     for name, allowed in configured["groups"].items():
         failed = name == "read" and outcome == "failure"
         xml(archive / f"{name}.xml", allowed, failed)
@@ -436,6 +440,9 @@ if sys.argv[1:] == ["rev-parse", "--verify", "HEAD"]:
 elif sys.argv[1:] == ["archive", "b"*40, "scripts"]:
     with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as archive:
         archive.add(os.environ["SYNTHETIC_TRACKED"], arcname="scripts")
+elif sys.argv[1:] == ["show", "b"*40 + ":scripts/default_node_inventory.json"]:
+    from pathlib import Path
+    print((Path(os.environ["SYNTHETIC_TRACKED"]) / "default_node_inventory.json").read_text())
 else:
     raise SystemExit(2)
 """)
@@ -485,6 +492,7 @@ raise SystemExit(subprocess.run(["/bin/rm", *sys.argv[1:]], check=False).returnc
            "GITHUB_RUN_ID": "77", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_SHA": "c" * 40,
            "PRE_TRIAGE_STATUS": outcome, "REGRESSION_OUTCOME": outcome,
            "NIGHTLY_OBSERVATION": observation, "NIGHTLY_DIAGNOSTICS": diagnostics,
+           "NIGHTLY_EVIDENCE_DIAGNOSTICS": evidence_diagnostics,
            "SYNTHETIC_TRACKED": str(scripts), "SYNTHETIC_TRACE": str(tmp_path / "publication-trace.jsonl"),
            "SYNTHETIC_CLEANUP": "fail" if fault == "cleanup" else "success",
            "PYTHONDONTWRITEBYTECODE": "1"}
@@ -602,9 +610,11 @@ def _stage539_attempt(tmp_path, monkeypatch, scenario):
 
     def command(name, argv, path, results):
         code = (aggregate if name == "aggregate" else
-                int((name == "postgres" and scenario == "offline_report")
+                int((name == "default" and scenario.startswith("default_"))
+                    or (name == "postgres" and scenario == "offline_report")
                     or (name == "write-restore" and scenario in {"write_failure", "write_failure_manifest"})
-                    or (name == "read" and not legacy and scenario not in {"success", "write_failure_manifest"})))
+                    or (name == "read" and not legacy and scenario not in {
+                        "success", "write_failure_manifest", "read_disagreement"})))
         trace.append((name, argv, code))
         results[name] = {"exit": code, "seconds": 1}
         if name in ("default", "postgres"):
@@ -623,6 +633,34 @@ def _stage539_attempt(tmp_path, monkeypatch, scenario):
                 (directory / "default.xml").unlink()
                 (directory / "default.xml").mkdir()
                 gate.write_text("[]")
+            if name == "default" and scenario.startswith("default_"):
+                from scripts.offline_gate_manifest import inventory
+
+                raw = directory / "default.xml"
+                if scenario in {"default_missing", "default_startup"}:
+                    raw.unlink()
+                if scenario == "default_invalid":
+                    raw.write_text("<invalid")
+                if scenario in {"default_valid", "default_unproven_node"}:
+                    tree = ET.parse(raw)
+                    for test in ("test_b", "test_a[synthetic-private-message]"):
+                        case = ET.SubElement(tree.getroot(), "testcase", classname="tests.test_synthetic", name=test)
+                        ET.SubElement(case, "failure", message="synthetic-private-message")
+                    tree.write(raw)
+                    nodes = [node, "tests/test_synthetic.py::test_b",
+                             "tests/test_synthetic.py::test_a[synthetic-private-message]"]
+                    (path / "default-nodes.json").write_text(json.dumps(nodes))
+                    inventory_path = checkout / "scripts/default_node_inventory.json"
+                    inventory_path.parent.mkdir()
+                    inventory_path.write_text(json.dumps(inventory(nodes if scenario == "default_valid" else [node])))
+                steps = {"cleanup": 0}
+                if scenario == "default_startup":
+                    steps["startup"] = 125
+                elif scenario != "default_missing":
+                    steps["default"] = 1
+                (directory / "summary.json").write_text(json.dumps({
+                    "results": steps, "steps": steps, "sha": "b" * 40,
+                }))
         elif name in groups:
             path = Path(argv[-1])
             node, = groups[name]
@@ -656,9 +694,30 @@ def _stage539_attempt(tmp_path, monkeypatch, scenario):
                     (directory / "summary.json").write_text(json.dumps(summary))
                 elif scenario == "ambiguous_source":
                     (path / "read-second").mkdir()
+                elif scenario == "read_reports":
+                    (directory / "read.xml").unlink()
+                    outcome["collected"] = 0
+                elif scenario == "read_disagreement":
+                    tree = ET.parse(directory / "read.xml")
+                    ET.SubElement(tree.find(".//testcase"), "failure", message="synthetic-private-message")
+                    tree.write(directory / "read.xml")
+                elif scenario == "read_junit_encoding":
+                    (directory / "summary.json").unlink()
+                    (directory / "read.xml").write_bytes(
+                        b'<?xml version="1.0" encoding="synthetic_bad_encoding"?><testsuite />')
+                elif scenario == "read_shard_result_missing":
+                    shard["results"].pop("test")
+                elif scenario == "read_shard_result_null":
+                    shard["results"]["test"] = None
+                elif scenario == "read_shard_result_text":
+                    shard["results"]["test"] = "synthetic-private-message"
+                elif scenario == "read_producer_failure":
+                    shard["results"]["cleanup"] = 1
             if name == "write-restore" and scenario == "write_failure_manifest":
                 shard["results"]["cleanup"] = 1
             (directory / "shard.json").write_text(json.dumps(shard))
+            if name == "read" and scenario == "read_shard_missing":
+                (directory / "shard.json").unlink()
             (directory / f"{name}.outcome.json").write_text(json.dumps(outcome))
             with (path / "attempts.jsonl").open("a") as stream:
                 stream.write(json.dumps({"directory": directory.name}) + "\n")
@@ -682,7 +741,7 @@ def _stage539_attempt(tmp_path, monkeypatch, scenario):
     monkeypatch.setattr(nightly, "sanitize_junit", sanitize)
     try:
         outcome = nightly.main()
-    except (AttributeError, RecursionError) as error:
+    except (AttributeError, LookupError, RecursionError) as error:
         outcome = type(error).__name__
     normalized = json.dumps({"trace": trace, "outcome": outcome,
                              "artifact": (evidence / "artifact").is_dir()}, indent=2)
@@ -874,3 +933,125 @@ def test_stage539_unverified_observation_uses_fixed_fallback(tmp_path, fault):
         + "`. Prior job status: `failure`. archive_unverified.\n"
         "\nRun 77, attempt 2. Regression step: `failure`.\n"
     )
+
+
+@pytest.mark.parametrize(("scenario", "state", "steps", "node"), [
+    ("default_valid", "verified", {"default": 1}, "tests/test_synthetic.py::test_b"),
+    ("default_missing", "missing", {}, None),
+    ("default_invalid", "invalid", {"default": 1}, None),
+    ("default_startup", "missing", {"startup": 125}, None),
+    ("default_unproven_node", "verified", {"default": 1}, None),
+])
+def test_stage5393_default_report_and_failure_evidence(tmp_path, monkeypatch, scenario, state, steps, node):
+    dispatch, outputs = _stage539_attempt(tmp_path, monkeypatch, scenario)
+    observed = json.loads(outputs["observation"])
+    assert observed["commands"]["default"] == 1 and dispatch["outcome"] == 1
+    assert observed["offline_reports_failed"] == (["default"] if state == "invalid" else [])
+    extension = json.loads(outputs["evidence_diagnostics"])
+    assert extension["default"] == {"junit": state, "failed_steps": steps, "failed_node": node}
+    nodes = json.loads((tmp_path / "evidence/default-nodes.json").read_text())
+    result, publication, summary, _ = _postprocess_command(
+        tmp_path / "publish", fault="missing", outcome="failure", observation=outputs["observation"],
+        diagnostics=outputs["diagnostics"], evidence_diagnostics=outputs["evidence_diagnostics"],
+        default_nodes=nodes,
+    )
+    assert result.returncode == 0 and publication == "artifact_ready=false\n"
+    assert f"default JUnit: {state}" in summary
+    formatted = ", ".join(f"{step} (exit {code})" for step, code in steps.items())
+    assert f"default failed steps: {formatted or 'unavailable'}" in summary
+    assert f"default failed node: {f'`{node}`' if node else 'unavailable'}" in summary
+    assert "synthetic-private-message" not in summary
+
+
+@pytest.mark.parametrize(("scenario", "checks", "rejected", "blocked"), [
+    ("read_failure", ("verified", "verified", "verified", "verified"), [], False),
+    ("read_reports", ("verified", "missing", "invalid", "not_checked"), ["junit", "outcome"], True),
+    ("read_shard_missing", ("missing", "verified", "verified", "verified"), [], True),
+    ("read_disagreement", ("verified", "verified", "verified", "mismatch"), [], True),
+    ("group_sanitize", ("verified", "verified", "verified", "verified"), ["junit"], False),
+    ("read_shard_result_missing", ("invalid", "verified", "verified", "verified"), [], False),
+    ("read_shard_result_null", ("invalid", "verified", "verified", "verified"), [], False),
+    ("read_shard_result_text", ("invalid", "verified", "verified", "verified"), [], False),
+    ("read_producer_failure", ("invalid", "verified", "verified", "verified"), [], True),
+])
+def test_stage5393_read_report_and_sanitization_evidence(tmp_path, monkeypatch, scenario, checks, rejected, blocked):
+    dispatch, outputs = _stage539_attempt(tmp_path, monkeypatch, scenario)
+    previous = json.loads(outputs["diagnostics"])
+    parts = ("shard", "junit", "outcome", "agreement")
+    assert dispatch["outcome"] == 1
+    assert len(previous["blocked"]) == (7 if blocked else 0)
+    assert previous["reasons"].count(["read", "artifact_sanitize_failed"]) == len(rejected)
+    assert json.loads(outputs["evidence_diagnostics"])["read"] == {
+        **dict(zip(parts, checks)), "cleanup_exit": 0, "sanitize_failed": rejected,
+    }
+    result, publication, summary, _ = _postprocess_command(
+        tmp_path / "publish", fault="missing", outcome="failure", observation=outputs["observation"],
+        diagnostics=outputs["diagnostics"], evidence_diagnostics=outputs["evidence_diagnostics"],
+    )
+    assert result.returncode == 0 and publication == "artifact_ready=false\n"
+    for component, state in zip(parts, checks):
+        assert f"read {component}: {state}" in summary
+    for component in rejected:
+        assert f"read {component}: artifact_sanitize_failed" in summary
+    assert "read cleanup: exit 0" in summary
+    assert "synthetic-private-message" not in summary
+
+
+@pytest.mark.parametrize("substitution", ["tests/test_synthetic.py::test_forged",
+                                         "tests/test_synthetic.py::test_a[synthetic-private-message]"])
+def test_stage5393_publisher_rechecks_public_node(tmp_path, monkeypatch, substitution):
+    _, outputs = _stage539_attempt(tmp_path, monkeypatch, "default_valid")
+    extension = json.loads(outputs["evidence_diagnostics"])
+    extension["default"]["failed_node"] = substitution
+    nodes = json.loads((tmp_path / "evidence/default-nodes.json").read_text())
+    result, publication, summary, _ = _postprocess_command(
+        tmp_path / "publish", fault="missing", outcome="failure", observation=outputs["observation"],
+        diagnostics=outputs["diagnostics"], evidence_diagnostics=json.dumps(extension, separators=(",", ":")),
+        default_nodes=nodes,
+    )
+    assert result.returncode == 0 and publication == "artifact_ready=false\n"
+    assert "default JUnit: verified" in summary and "default failed node: unavailable" in summary
+    assert substitution not in summary
+
+
+def test_stage5393_invalid_extension_keeps_legacy_receipt(tmp_path, monkeypatch):
+    _, outputs = _stage539_attempt(tmp_path, monkeypatch, "read_reports")
+    extension = json.loads(outputs["evidence_diagnostics"])
+    extension["read"]["shard"] = "synthetic-private-message"
+    result, publication, summary, _ = _postprocess_command(
+        tmp_path / "publish", fault="missing", outcome="failure", observation=outputs["observation"],
+        diagnostics=outputs["diagnostics"], evidence_diagnostics=json.dumps(extension, separators=(",", ":")),
+    )
+    assert result.returncode == 0 and publication == "artifact_ready=false\n"
+    assert "read: contour_command_failed (exit 1)" in summary
+    assert "Observed blocked groups: auth-web, write-restore" in summary
+    assert "Guard observation (read): evidence_incomplete" in summary
+    assert summary.count("Guard observation (read): artifact_sanitize_failed") == 2
+    assert "default cleanup: verified" in summary and "postgres cleanup: verified" in summary
+    assert "read junit: missing" in summary and "read outcome: invalid" in summary
+    assert "synthetic-private-message" not in summary
+
+
+def test_stage5393_new_junit_observation_preserves_aggregate(tmp_path, monkeypatch):
+    dispatch, outputs = _stage539_attempt(tmp_path, monkeypatch, "read_junit_encoding")
+    observation = json.loads(outputs["observation"])
+    details = json.loads(outputs["diagnostics"])
+    assert dispatch["outcome"] == "LookupError" and observation["exit"] is None
+    assert observation["commands"]["aggregate"] == 1
+    assert len(details["blocked"]) == 7 and ["read", "summary_unavailable"] in details["reasons"]
+    read = json.loads(outputs["evidence_diagnostics"])["read"]
+    assert read["junit"] == "invalid" and read["cleanup_exit"] is None
+
+
+@pytest.mark.parametrize("invalid", [True, 999, 0])
+def test_stage5393_invalid_step_exit_keeps_default_receipt(tmp_path, monkeypatch, invalid):
+    _, outputs = _stage539_attempt(tmp_path, monkeypatch, "default_startup")
+    extension = json.loads(outputs["evidence_diagnostics"])
+    extension["default"]["failed_steps"] = {"startup": invalid}
+    result, publication, summary, _ = _postprocess_command(
+        tmp_path / "publish", fault="missing", outcome="failure", observation=outputs["observation"],
+        diagnostics=outputs["diagnostics"], evidence_diagnostics=json.dumps(extension, separators=(",", ":")),
+    )
+    assert result.returncode == 0 and publication == "artifact_ready=false\n"
+    assert "default: offline_command_failed (exit 1)" in summary and "default JUnit: missing" in summary
+    assert "startup" not in summary
