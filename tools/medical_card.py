@@ -1,11 +1,13 @@
+import asyncio
 import json
 import time
 from datetime import date, timedelta
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
-from pydantic import BeforeValidator
+from fastmcp.tools import ToolResult
+from pydantic import BeforeValidator, StringConstraints
 
 from filters import OptionalFilterList, OptionalJsonList
 from filters import (
@@ -22,6 +24,9 @@ from exceptions import HostResolutionTimeoutError, ToolInputError, VetmanagerTim
 from service_metrics import record_tool_call
 from tools.crud_helpers import crud_get_by_id, crud_create, crud_update, unwrap_single_record
 from tools.laboratory_results import register as register_laboratory_results
+from tools.medical_card_attachments import find_card_image
+from tools.medical_card_image import image_preview_message, load_card_image
+from runtime_auth import get_current_runtime_credentials
 from validators import (
     DiagnosisIdParam,
     DiagnosisTypeParam,
@@ -37,6 +42,7 @@ _MC_ENDPOINT = "/rest/api/MedicalCards"
 _MC_KEY = "medicalCards"
 _CLIENT_PETS_PAGE_SIZE = 100
 _CLIENT_PETS_MAX_PAGES = 20
+_PREVIEW_CARD_TIMEOUT_SECONDS = 5
 _DEFAULT_DATE_SORT = [
     {"property": "date_create", "direction": "ASC"},
     {"property": "id", "direction": "ASC"},
@@ -511,6 +517,41 @@ def register(mcp: FastMCP) -> None:
         if type(card_id) is not int or card_id <= 0:
             raise ToolInputError("card_id (or deprecated id) must be a positive integer")
         return await crud_get_by_id(_MC_ENDPOINT, card_id)
+
+    @mcp.tool
+    async def open_medical_card_image(
+        card_id: _CardIdInput,
+        image_ref: Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$", max_length=64)],
+        presentation: Literal["text", "image"] = "text",
+    ) -> ToolResult:
+        """Open one JPEG or PNG selected by image_ref from get_medical_card_by_id.
+
+        Send presentation=image only when the user asks to view the image and the
+        client supports image results. The default returns the original-card
+        route as text. Depersonalized access cannot preview images.
+        """
+        if type(card_id) is not int or card_id <= 0:
+            raise ToolInputError("card_id must be a positive integer")
+        credentials = get_current_runtime_credentials()
+        if credentials is None or not credentials.connection_id:
+            return image_preview_message("Предпросмотр недоступен для текущего подключения.")
+        if credentials.is_depersonalized:
+            return image_preview_message("Предпросмотр недоступен в режиме деперсонализации.")
+        if presentation == "text":
+            return image_preview_message("Предпросмотр через MCP не запрошен.", is_error=False)
+        try:
+            async with asyncio.timeout(_PREVIEW_CARD_TIMEOUT_SECONDS):
+                card = await crud_get_by_id(_MC_ENDPOINT, card_id, fresh=True)
+        except TimeoutError:
+            return image_preview_message("Ветменеджер не успел выдать исходную медкарту.")
+        except VetmanagerError as exc:
+            if exc.status_code in (401, 403):
+                return image_preview_message("Ветменеджер отказал в доступе к медкарте.")
+            return image_preview_message("Ветменеджер не выдал исходную медкарту.")
+        attachment = find_card_image(card, credentials.domain, credentials.connection_id, card_id, image_ref)
+        if attachment is None:
+            return image_preview_message("Снимок недоступен в текущем ответе исходной медкарты.")
+        return await load_card_image(attachment)
 
     @mcp.tool
     async def create_medical_card(

@@ -1,6 +1,7 @@
 """Extract already visible medical-card file links without network access."""
 
 from html.parser import HTMLParser
+from hashlib import sha256
 import re
 from urllib.parse import unquote, unquote_plus, urlsplit
 
@@ -15,6 +16,7 @@ _AUTH_QUERY_KEYS = {"token", "access_token", "api_key", "api-key", "apikey",
                     "authorization", "password", "client_secret"}
 _BAD_ESCAPE = re.compile(r"%(?![0-9a-fA-F]{2})")
 _UNSAFE_URL = re.compile(r"[\s\x00-\x1f\x7f\\\[\]<>]")
+PREVIEW_MIME_TYPES = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png"}
 _KINDS = {
     extension: kind
     for kind, extensions in {
@@ -119,15 +121,66 @@ def _inventory(description: object, clinic: str) -> tuple[str, list[dict] | None
     return "checked", attachments
 
 
-def add_card_attachments(tool_name: str, result: dict, clinic: str) -> dict:
+def _point_card(result: dict) -> dict | None:
+    data = result.get("data")
+    if not isinstance(data, dict):
+        return None
+    card = data.get("medicalCards", data.get("medicalcards"))
+    return card if isinstance(card, dict) else None
+
+
+def _matches_point_card(result: dict, card: dict, card_id: int) -> bool:
+    actual_id = card.get("id")
+    return result.get("success") is True and (
+        (type(actual_id) is int and actual_id == card_id)
+        or (type(actual_id) is str and actual_id == str(card_id))
+    )
+
+
+def _image_reference(attachment: dict, clinic: str, connection_id: int, card_id: int) -> str | None:
+    url = attachment["url"]
+    if attachment["format"] not in PREVIEW_MIME_TYPES or "?" in url:
+        return None
+    try:
+        identity = f"{clinic}\0{connection_id}\0{card_id}\0{url}".encode("utf-8")
+    except UnicodeEncodeError:
+        return None
+    return sha256(identity).hexdigest()
+
+
+def find_card_image(
+    result: dict, clinic: str, connection_id: int, card_id: int, image_ref: str,
+) -> dict | None:
+    """Resolve a selection against the current successful point response."""
+    if not isinstance(result, dict):
+        return None
+    card = _point_card(result)
+    if card is None or not _matches_point_card(result, card, card_id):
+        return None
+    _, attachments = _inventory(card.get("description"), clinic)
+    for attachment in attachments or ():
+        if _image_reference(attachment, clinic, connection_id, card_id) == image_ref:
+            return attachment
+    return None
+
+
+def add_card_attachments(
+    tool_name: str, result: dict, clinic: str, *, image_selection: tuple[int, int] | None = None,
+) -> dict:
     if tool_name not in _TOOL_NAMES or not isinstance(result, dict):
         return result
     if tool_name == "get_medical_card_by_id":
-        data = result.get("data")
-        if isinstance(data, dict):
-            card = data.get("medicalCards", data.get("medicalcards"))
-            if isinstance(card, dict):
-                card["attachments_status"], card["attachments"] = _inventory(card.get("description"), clinic)
+        card = _point_card(result)
+        if card is not None:
+            status, attachments = _inventory(card.get("description"), clinic)
+            card["attachments_status"], card["attachments"] = status, attachments
+            if image_selection is not None and attachments:
+                card_id, connection_id = image_selection
+                if _matches_point_card(result, card, card_id):
+                    for attachment in attachments:
+                        reference = _image_reference(attachment, clinic, connection_id, card_id)
+                        if reference is not None:
+                            attachment["image_ref"] = reference
         return result
 
     section = result.get("medical_cards")

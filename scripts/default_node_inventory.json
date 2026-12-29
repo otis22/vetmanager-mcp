@@ -508,8 +508,8 @@
     "sha256": "863f1b37d43a448f26f0c0c03bb5ad768c7c06d25e06fd28e492428dd48cbeb6"
   },
   "tests/test_stage265_denial_reaches_the_agent.py": {
-    "count": 144,
-    "sha256": "a223f4fc7d8986222b40ca9dacb9a29690a001a7d58a83e97523123f44bdaf0a"
+    "count": 145,
+    "sha256": "5a62fa7fb324752c1d89159dc06d535fe9bf3dbcab2bd52136b2e622eae441eb"
   },
   "tests/test_stage265_error_text_matching.py": {
     "count": 19,
@@ -644,8 +644,8 @@
     "sha256": "62c6f69f1c6c5c36ec6659cab8edb39f926b812cf536528267d580a5888b264c"
   },
   "tests/test_stage293_timestamp_field_guard.py": {
-    "count": 33,
-    "sha256": "ee952ea091d41d8ab879afb6233acc3500d6578d0e4c06237ce8d9ce651a7494"
+    "count": 35,
+    "sha256": "636ffb73181fb0d67659d2f9d76e4533406d388a2521c499ce1d47a7a1b60254"
   },
   "tests/test_stage293_whole_day_date_ranges.py": {
     "count": 8,
@@ -1702,6 +1702,10 @@
   "tests/test_stage572_report_ai_funnel_storage.py": {
     "count": 21,
     "sha256": "9e5b8e266e2fb0f27048b552eadb46875dbcd94786e5a96508cb320a54819e94"
+  },
+  "tests/test_stage575_medical_card_image.py": {
+    "count": 32,
+    "sha256": "9a0cf77f204790d7c249d855be3e1f201f1bb53127019debd2ab8294a9be9aaf"
   },
   "tests/test_stage87_post_migration.py": {
     "count": 8,

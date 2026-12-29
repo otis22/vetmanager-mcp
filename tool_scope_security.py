@@ -19,6 +19,10 @@ from tool_access_registry import (
     infer_token_preset,
 )
 
+MEDICAL_IMAGE_CARD_ROUTE = (
+    "Если эта карта доступна вам в Ветменеджере, откройте исходную медкарту "
+    "и выберите вложение в её описании."
+)
 
 
 class AuthChallengeToolError(ToolError):
@@ -77,7 +81,7 @@ def _format_scope_denied_message(
         )
     else:
         next_step = "No access preset grants this tool; do not retry."
-    return (
+    message = (
         f"Tool '{tool_name}' exists but is not permitted for this token. "
         f"Required scopes: {required_text}. "
         f"Missing scopes: {missing_text}. "
@@ -85,6 +89,9 @@ def _format_scope_denied_message(
         f"Allowed presets: {allowed}. "
         f"{next_step}"
     )
+    if tool_name == "open_medical_card_image":
+        return f"{message} {MEDICAL_IMAGE_CARD_ROUTE}"
+    return message
 
 
 def _ensure_tool_scopes_allowed(tool_name: str, credentials) -> None:

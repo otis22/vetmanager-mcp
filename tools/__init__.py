@@ -1,5 +1,6 @@
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.tools import ToolResult
 import inspect
 from functools import wraps
 import re
@@ -231,6 +232,13 @@ def _wrap_tool_with_depersonalization(tool_func, *, tool_name: str | None = None
                     ),
                     incident_source=exc,
                 ) from exc
+            if resolved_tool_name == "open_medical_card_image":
+                if not isinstance(result, ToolResult) or result.structured_content is not None:
+                    raise invariant_error("Invalid medical image preview response.")
+                if credentials.is_depersonalized and any(block.type != "text" for block in result.content):
+                    raise invariant_error("Invalid depersonalized medical image preview response.")
+                return result
+
             expense_status = report_expense_column_status(result) if is_report_data else None
             result = redact_sensitive_output_fields(result)
             if credentials.is_depersonalized:
@@ -255,7 +263,14 @@ def _wrap_tool_with_depersonalization(tool_func, *, tool_name: str | None = None
                     raise reportable_error("Depersonalization failed.") from None
             if is_report_data:
                 return report_ai_data_result(result, args, kwargs, expense_status)
-            return add_card_attachments(resolved_tool_name, result, getattr(credentials, "domain", ""))
+            image_selection = None
+            connection_id = getattr(credentials, "connection_id", None)
+            if resolved_tool_name == "get_medical_card_by_id" and not credentials.is_depersonalized and connection_id:
+                arguments = signature.bind(*args, **kwargs).arguments
+                image_selection = (arguments.get("card_id") or arguments["id"], connection_id)
+            return add_card_attachments(
+                resolved_tool_name, result, getattr(credentials, "domain", ""), image_selection=image_selection,
+            )
 
     _wrapped.__signature__ = signature
     return _wrapped

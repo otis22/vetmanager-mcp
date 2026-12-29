@@ -18,13 +18,21 @@ from service_metrics import record_token_expiry_notice_issued, record_token_expi
 import token_expiry_notice
 
 
-async def _add_expiry_notice(result: ToolResult, account_id: int, bearer_token_id: int) -> ToolResult:
+async def _add_expiry_notice(
+    result: ToolResult, account_id: int, bearer_token_id: int, *, inline_preview: bool = False,
+) -> ToolResult:
     prepared_days: int | None = None
 
     def prepare(days: int) -> ToolResult:
         nonlocal prepared_days
+        notice = token_expiry_notice.expiry_notice_text(days)
+        if inline_preview and [block.type for block in result.content] == ["text", "image"]:
+            text, image = result.content
+            content = [text.model_copy(update={"text": f"{text.text}\n\n{notice}"}), image]
+        else:
+            content = [*result.content, TextContent(type="text", text=notice)]
         candidate = ToolResult(
-            content=[*result.content, TextContent(type="text", text=token_expiry_notice.expiry_notice_text(days))],
+            content=content,
             structured_content=result.structured_content,
             meta=result.meta,
             is_error=result.is_error,
@@ -83,7 +91,10 @@ class ToolErrorTrackingMiddleware(Middleware):
                 subject = token_expiry_notice.get_notice_subject()
                 if subject is not None:
                     try:
-                        result = await _add_expiry_notice(result, *subject)
+                        if context.message.name == "open_medical_card_image":
+                            result = await _add_expiry_notice(result, *subject, inline_preview=True)
+                        else:
+                            result = await _add_expiry_notice(result, *subject)
                     except Exception as exc:
                         try:
                             record_token_expiry_notice_skipped(
