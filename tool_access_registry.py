@@ -201,6 +201,7 @@ TOOL_REQUIRED_SCOPES: dict[str, tuple[str, ...]] = {
     "get_invoice_documents_by_period": (SCOPE_FINANCE_READ,),
     "get_invoices": (SCOPE_FINANCE_READ,),
     "get_medical_card_by_id": (SCOPE_MEDICAL_CARDS_READ,),
+    "open_medical_card_image": (SCOPE_MEDICAL_CARDS_READ,),
     "get_medical_cards": (SCOPE_MEDICAL_CARDS_READ,),
     "get_medical_cards_by_date": (SCOPE_MEDICAL_CARDS_READ,),
     "get_laboratory_results": (SCOPE_MEDICAL_CARDS_READ,),

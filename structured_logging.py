@@ -267,6 +267,7 @@ def configure_logging() -> None:
     root.setLevel(level)
 
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
     for name in ("httpcore.connection", "httpcore.http11", "httpcore.http2"):
         logging.getLogger(name).addFilter(allow_registration_network_log)
 

@@ -94,14 +94,16 @@ async def resolve_public_addresses(hostname: str) -> tuple[str, ...]:
     return await asyncio.wait_for(future, timeout=DNS_TIMEOUT_SECONDS)
 
 
-async def resolve_export_target(locator: str, *, resolver: Resolver = resolve_public_addresses) -> ExportTarget:
+async def resolve_export_target(
+    locator: str, *, resolver: Resolver = resolve_public_addresses, allowed_origins: frozenset[str] | None = None,
+) -> ExportTarget:
     try:
         parsed = urlsplit(locator)
         origin, hostname = _canonical_origin(parsed)
     except ValueError:
         raise _security_error() from None
 
-    allowed = parse_allowed_origins()
+    allowed = parse_allowed_origins() if allowed_origins is None else allowed_origins
     if allowed and origin not in allowed:
         raise report_export.ReportExportError(f"Export origin is not in allowlist: {origin}.")
 
