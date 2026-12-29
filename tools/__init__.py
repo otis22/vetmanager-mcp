@@ -5,7 +5,7 @@ from functools import wraps
 import re
 from identifier_aliases import canonical_tool
 from list_projection import selected_fields, selected_include
-from report_row_types import normalize_report_rows
+from report_row_types import normalize_report_rows, report_expense_column_status
 
 import depersonalization
 from report_catalog_titles import load_report_catalog_titles
@@ -169,10 +169,11 @@ def _reject_placeholder_arguments(tool_name: str, args: tuple, kwargs: dict) -> 
 
 def _wrap_tool_with_depersonalization(tool_func, *, tool_name: str | None = None):
     resolved_tool_name = tool_name or tool_func.__name__
+    is_report_data = resolved_tool_name == "get_report_ai_job_data"
     signature = inspect.signature(tool_func)
 
-    def report_ai_data_result(result, args, kwargs):
-        result = normalize_report_rows(result)
+    def report_ai_data_result(result, args, kwargs, expense_status):
+        result = normalize_report_rows(result, original_expense_status=expense_status)
         arguments = signature.bind(*args, **kwargs).arguments
         observe_report_ai_preview_result(result, arguments["job_id"], arguments.get("user_intent"))
         return result
@@ -230,28 +231,30 @@ def _wrap_tool_with_depersonalization(tool_func, *, tool_name: str | None = None
                     ),
                     incident_source=exc,
                 ) from exc
+            expense_status = report_expense_column_status(result) if is_report_data else None
             result = redact_sensitive_output_fields(result)
             if credentials.is_depersonalized:
                 try:
                     trusted_titles = (
                         await load_report_catalog_titles()
-                        if resolved_tool_name == "get_report_ai_job_data" else frozenset()
+                        if is_report_data else frozenset()
                     )
                     result = depersonalization.sanitize_tool_result(
                         result,
                         report_mode=resolved_tool_name in REPORT_TOOLS,
                         tool_name=resolved_tool_name,
                         trusted_titles=trusted_titles,
+                        expense_column_confirmed=expense_status == "confirmed",
                     )
                     if resolved_tool_name in _PROFILE_TOOLS:
                         result = _safe_profile_section_errors(result)
-                    if resolved_tool_name == "get_report_ai_job_data":
-                        return report_ai_data_result(result, args, kwargs)
+                    if is_report_data:
+                        return report_ai_data_result(result, args, kwargs, expense_status)
                 except Exception:
                     record_sanitizer_failure()
                     raise reportable_error("Depersonalization failed.") from None
-            if resolved_tool_name == "get_report_ai_job_data":
-                return report_ai_data_result(result, args, kwargs)
+            if is_report_data:
+                return report_ai_data_result(result, args, kwargs, expense_status)
             return add_card_attachments(resolved_tool_name, result, getattr(credentials, "domain", ""))
 
     _wrapped.__signature__ = signature

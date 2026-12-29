@@ -1466,12 +1466,26 @@ async def test_get_invoices_uses_client_id_filter_not_legacy_query_param():
 @respx.mock
 async def test_get_invoice_documents_uses_document_id_filter_for_invoice_id():
     billing_mock()
+    posted_good = {"id": 5, "title": "Синтетическое название при оформлении"}
+    renamed_good = {**posted_good, "title": "Текущее справочное название"}
+    line = {
+        "id": 7, "document_id": 50, "good_id": 5,
+        "quantity": "2.0000000000", "price": "260.0000000000",
+        "good": renamed_good, "document": {"id": 50, "status": "exec"},
+    }
+    unnamed = {**line, "id": 8, "good_id": 6, "good": None}
     route = respx.get(f"{BASE}/rest/api/invoiceDocument").mock(
-        return_value=httpx.Response(200, json={"data": [{"id": 1}]})
+        return_value=httpx.Response(200, json={"success": True, "data": {
+            "invoiceDocument": [line, unnamed], "totalCount": 4,
+        }})
+    )
+    detail_route = respx.get(f"{BASE}/rest/api/invoiceDocument/8").respond(
+        200, json={"success": True, "data": {"invoiceDocument": unnamed}},
     )
     headers_patch, runtime_patch = bearer_runtime_patch()
     with headers_patch, runtime_patch:
-        await mcp.call_tool("get_invoice_documents", {"invoice_id": 50, "limit": 20})
+        result = await mcp.call_tool("get_invoice_documents", {"invoice_id": 50, "limit": 2, "offset": 1})
+        detail = await mcp.call_tool("get_invoice_document_by_id", {"doc_id": 8})
 
     filters = _filter_of(route)
     generated_properties = {f.get("property") for f in filters}
@@ -1482,6 +1496,23 @@ async def test_get_invoice_documents_uses_document_id_filter_for_invoice_id():
     )
     assert "invoiceId" not in _query_of(route)
     assert not {"invoice_id", "invoiceId", "documentId"} & generated_properties
+    assert _query_of(route)["limit"] == ["2"]
+    assert _query_of(route)["offset"] == ["1"]
+    assert route.call_count == detail_route.call_count == 1
+    data = result.structured_content["data"]
+    assert data["invoiceDocument"] == [line, unnamed]
+    assert data["totalCount"] == 4
+    assert detail.structured_content["data"]["invoiceDocument"] == unnamed
+    guidance = data["mcp_invoice_title_guidance"]
+    assert guidance == detail.structured_content["data"]["mcp_invoice_title_guidance"]
+    assert "current catalog" in guidance and "unknown" in guidance
+    assert "original invoice" in guidance and "medical record" in guidance
+    assert posted_good["title"] not in json.dumps(data, ensure_ascii=False)
+    denied_headers, denied_runtime = patch_runtime_credentials(DOMAIN, API_KEY, scopes=())
+    with denied_headers, denied_runtime:
+        with pytest.raises(ToolError, match="finance.read"):
+            await mcp.call_tool("get_invoice_documents", {"invoice_id": 50})
+    assert route.call_count == 1
 
 
 @pytest.mark.asyncio

@@ -8,7 +8,13 @@ from typing import Any
 
 from exceptions import ToolInputError
 from phone_redaction import iter_phone_matches, redact_phone_numbers
-from report_row_types import report_money_columns, report_numeric_columns
+from report_row_types import (
+    REPORT_EXPENSE_COLUMN,
+    has_exact_report_expense_quantity,
+    report_expense_column_status,
+    report_money_columns,
+    report_numeric_columns,
+)
 from russian_given_names import GIVEN_NAMES
 
 
@@ -623,6 +629,8 @@ def _is_report_quantity_alias(column: str | None) -> bool:
 
 
 def _safe_report_decimal_cell(column: str, value: str) -> bool:
+    if column == REPORT_EXPENSE_COLUMN:
+        return has_exact_report_expense_quantity(value)
     if _is_report_quantity_alias(column):
         return not value.startswith(("+", "-")) and _safe_report_money_decimal(value)
     if _is_extended_quantity_heading(column) and column not in report_money_columns([column]):
@@ -661,6 +669,7 @@ _ENTITY_BY_TOOL = {
 def sanitize_tool_result(
     payload: Any, *, report_mode: bool = False, tool_name: str | None = None,
     trusted_titles: frozenset[str] = frozenset(),
+    expense_column_confirmed: bool | None = None,
 ) -> Any:
     """Recursively sanitize structured fields and whitelist free-text fields.
 
@@ -669,10 +678,14 @@ def sanitize_tool_result(
     every value there would cost real data for no gain.
     """
     entity = _ENTITY_BY_TOOL.get(tool_name or "")
+    report_data = tool_name == "get_report_ai_job_data"
+    if report_data and report_mode and expense_column_confirmed is None:
+        expense_column_confirmed = report_expense_column_status(payload) == "confirmed"
     return _sanitize_value(
         payload, report_mode=report_mode, address=(entity, None) if entity else None,
-        quantity_path="root" if tool_name == "get_report_ai_job_data" else None,
-        trusted_titles=trusted_titles if tool_name == "get_report_ai_job_data" else frozenset(),
+        quantity_path="root" if report_data else None,
+        numeric_columns={REPORT_EXPENSE_COLUMN} if report_data and expense_column_confirmed else None,
+        trusted_titles=trusted_titles if report_data else frozenset(),
     )
 
 
@@ -699,10 +712,10 @@ def _sanitize_value(
             return REDACTED_PHONE
     if isinstance(value, Mapping):
         child_address = _record_address(value, key=key, inherited=address, parent=record)
-        child_numeric_columns = (
-            _report_decimal_columns(value.get("columns"))
-            if quantity_path == "data" else numeric_columns
-        )
+        child_numeric_columns = numeric_columns
+        if quantity_path == "data":
+            child_numeric_columns = _report_decimal_columns(value.get("columns"))
+            child_numeric_columns.update(numeric_columns or ())
         cleaned = {}
         generated_columns = report_mode and key in {"rows", "preview_example_row"}
         for child_key, child_value in value.items():
@@ -727,7 +740,9 @@ def _sanitize_value(
             )
         return cleaned
     if isinstance(value, (list, tuple)):
-        item_path = None if quantity_path == "row_cell" and _is_report_quantity_alias(key) else quantity_path
+        item_path = quantity_path
+        if item_path == "row_cell" and (key == REPORT_EXPENSE_COLUMN or _is_report_quantity_alias(key)):
+            item_path = None
         cleaned = [
             _sanitize_value(
                 item, key=key, report_mode=report_mode, address=address, record=record,

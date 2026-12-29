@@ -88,9 +88,17 @@ def test_loopback_report_http_uses_local_bearer_scope(
             200, json={"success": True, "data": {catalog: [], "totalCount": 0}},
         )
     fixture = {"synthetic": "loopback-fixture"}
-    report = router.get(f"{BASE}{JOB_PATH}/data").mock(
-        return_value=_page(3, fixture, preview=preview),
-    )
+    quantity_heading = "Расход, ед."
+    exact_quantity = "15.0000000000"
+    phone_shaped_decimal = "15.9100000000"
+    payload = _page(3, fixture, preview=preview).json()
+    columns = [*COLUMNS, quantity_heading if preview else {"name": quantity_heading, "type": "decimal"}]
+    payload["data"]["columns"] = columns
+    payload["data"]["rows"][0][quantity_heading] = exact_quantity
+    payload["data"]["rows"].extend([
+        {quantity_heading: phone_shaped_decimal}, {quantity_heading: 15},
+    ])
+    report = router.get(f"{BASE}{JOB_PATH}/data").respond(200, json=payload)
     raw = _run_coro_in_thread(_local_token(scope=scope, depersonalized=depersonalized))
     with httpx.Client(base_url=stateless_mcp_url, trust_env=False) as client:
         response = client.post("/mcp", headers={
@@ -111,8 +119,14 @@ def test_loopback_report_http_uses_local_bearer_scope(
                if call.request.url.host.endswith(".vetmanager.cloud"))
     data = result["structuredContent"]["data"]
     assert data["is_preview"] is preview and data["limited"] is True and data["total"] == 3
-    assert data["columns"] == COLUMNS
-    assert data["rows"] == [{"owner_phone": REDACTED_PHONE if depersonalized else fixture,
-                             "Сумма": 48.25, "Количество": 3, "owner_id": "00042", "Артикул": "007"}]
+    assert data["columns"] == columns
+    assert data["rows"] == [
+        {"owner_phone": REDACTED_PHONE if depersonalized else fixture,
+         "Сумма": 48.25, "Количество": 3, "owner_id": "00042", "Артикул": "007",
+         quantity_heading: exact_quantity},
+        {quantity_heading: f"15.{REDACTED_PHONE}" if depersonalized else phone_shaped_decimal},
+        {quantity_heading: 15},
+    ]
+    assert "cannot determine an exact total" in data["mcp_quantity_reconciliation"]
     if depersonalized:
         assert "loopback-fixture" not in response.text and "loopback-fixture" not in caplog.text
