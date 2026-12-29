@@ -15,11 +15,12 @@ async def test_registered_report_rows_have_safe_types_after_privacy(monkeypatch,
     payload = {"success": True, "data": {
         "is_preview": False,
         "columns": ["Сумма", "Баланс", "Количество", "Артикул", "Код товара",
-                    "client_id", "Телефон", "Клиент", "Примечание", "Неизвестно"],
+                    "client_id", "Телефон", "Клиент", "Примечание", "Неизвестно",
+                    {"name": "Расход, ед.", "type": "decimal", "passwd": "synthetic"}],
         "rows": [{"Сумма": "246800.0000000000", "Баланс": "1.25",
                   "Количество": "7", "Артикул": "007", "Код товара": "0012",
                   "client_id": "00042", "Телефон": "007", "Клиент": "Иванова Мария",
-                  "Примечание": "", "Неизвестно": None},
+                  "Примечание": "", "Неизвестно": None, "Расход, ед.": "15.0000000000"},
                  {"Сумма": "0.123456789012345678901", "Баланс": "",
                   "Количество": None, "Артикул": "", "Код товара": "007"}],
         "recognized": {"preview_example_row": {"Сумма": "246800.0000000000"}},
@@ -48,6 +49,9 @@ async def test_registered_report_rows_have_safe_types_after_privacy(monkeypatch,
     assert row["Код товара"] == "0012"
     assert row["client_id"] == "00042"
     assert row["Телефон"] == (REDACTED_PHONE if depersonalized else "007")
+    assert data["columns"][-1] == {"name": "Расход, ед.", "type": "decimal"}
+    assert row["Расход, ед."] == (f"15.{REDACTED_PHONE}" if depersonalized else 15)
+    assert "cannot determine an exact total" in data["mcp_quantity_reconciliation"]
     assert row["Примечание"] is None and row["Неизвестно"] is None
     if not depersonalized:
         assert data["rows"][1]["Сумма"] == "0.123456789012345678901"
@@ -117,9 +121,40 @@ def test_missing_metadata_and_json_number_edges():
     assert got == ["999999999999999999999999999999", 9007199254740991,
                    "9007199254740993", 1000, "1e5000", "-0", "NaN",
                    "1.234567890123456789", 0.1]
+    heading = "Расход, ед."
+    quantity = "15.0000000000"
+    columns = [{"name": heading, "type": "decimal"}]
+    exact = {"data": {"columns": columns, "rows": [{heading: quantity}]}}
+    data = normalize_report_rows(exact)["data"]
+    assert data["rows"] == [{heading: quantity}]
+    assert "mcp_quantity_reconciliation" not in data
+    for row in ({heading: 15}, {"Расход, шт.": quantity}, {heading: None}):
+        response = normalize_report_rows({"data": {"columns": columns, "rows": [row]}})
+        assert response["data"]["rows"] == [row]
+        assert "cannot determine an exact total" in response["data"]["mcp_quantity_reconciliation"]
 
 
 def test_privacy_layer_keeps_phone_in_amount_column_masked():
-    from depersonalization import sanitize_report_cell
+    from depersonalization import sanitize_report_cell, sanitize_tool_result
 
     assert REDACTED_PHONE in sanitize_report_cell("Сумма", "8.9161234567")
+    heading = "Расход, ед."
+    quantity = "15.0000000000"
+    cell = {heading: quantity}
+    masked = f"15.{REDACTED_PHONE}"
+    for column in (heading, {"name": heading, "type": "decimal"}):
+        response = {"data": {
+            "columns": [column],
+            "rows": [cell, {heading: [quantity]}, {heading: "15.9100000000"},
+                     {heading: "8.0000000000"}, {"Расход, шт.": quantity}],
+        }}
+        cleaned = sanitize_tool_result(response, report_mode=True, tool_name="get_report_ai_job_data")
+        assert cleaned["data"]["rows"] == [
+            cell, {heading: [masked]}, {heading: masked},
+            {heading: REDACTED_PHONE}, {"Расход, шт.": masked},
+        ]
+    for columns in (None, [heading.lower()], [{"name": heading, "type": "text"}]):
+        response = {"data": {"columns": columns, "rows": [cell]}}
+        cleaned = sanitize_tool_result(response, report_mode=True, tool_name="get_report_ai_job_data")
+        assert cleaned["data"]["rows"] == [{heading: masked}]
+    assert sanitize_report_cell(heading, quantity) == masked

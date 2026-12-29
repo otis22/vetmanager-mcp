@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Mapping
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Any, Literal
+
+from phone_redaction import iter_phone_matches
 
 
 _NUMBER_RE = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\Z")
@@ -25,6 +28,13 @@ _TEXT_TYPES = frozenset({"string", "text", "varchar", "char", "uuid", "date", "d
 _PROTECTED_PARTS = ("код", "code", "артикул", "article", "телефон", "phone",
                     "sku", "barcode", "ean", "gtin", "isbn", "serial", "номер", "uuid")
 _MAX_SAFE_JSON_INTEGER = 2**53 - 1
+REPORT_EXPENSE_COLUMN = "Расход, ед."
+ReportExpenseColumnStatus = Literal["absent", "ambiguous", "confirmed"]
+_EXPENSE_QUANTITY_RE = re.compile(r"(?:0|[1-9][0-9]{0,8})\.0{10}\Z")
+_EXPENSE_RECONCILIATION = (
+    "You cannot determine an exact total for «Расход, ед.» from these rows. "
+    "Check the quantity against authorized source records."
+)
 
 
 def _protected_name(name: str) -> bool:
@@ -44,6 +54,32 @@ def _column_name_and_type(column: Any) -> tuple[str | None, str | None]:
         if isinstance(name, str):
             return name, kind if isinstance(kind, str) else ""
     return None, None
+
+
+def report_expense_column_status(payload: Any) -> ReportExpenseColumnStatus:
+    """Check the exact expense heading and its supported declarations."""
+    data = payload.get("data") if isinstance(payload, Mapping) else None
+    columns = data.get("columns") if isinstance(data, Mapping) else None
+    if not isinstance(columns, list):
+        return "absent"
+    names = [_column_name_and_type(column)[0] for column in columns]
+    declarations = [column for column, name in zip(columns, names) if name == REPORT_EXPENSE_COLUMN]
+    if not declarations:
+        return "absent"
+    if all(names) and declarations in (
+        [REPORT_EXPENSE_COLUMN],
+        [{"name": REPORT_EXPENSE_COLUMN, "type": "decimal"}],
+    ):
+        return "confirmed"
+    return "ambiguous"
+
+
+def has_exact_report_expense_quantity(value: Any) -> bool:
+    """Allow only fixed zero formatting beyond the already visible integer."""
+    if not isinstance(value, str) or not _EXPENSE_QUANTITY_RE.fullmatch(value):
+        return False
+    fraction = (value.index(".") + 1, len(value))
+    return all(match.span() == fraction for match in iter_phone_matches(value))
 
 
 def _numeric_title(name: str) -> bool:
@@ -107,20 +143,36 @@ def _number(value: str) -> int | float | str:
     return value
 
 
-def normalize_report_rows(payload: Any) -> Any:
-    """Return a copy with only data.rows cells normalized; leave metadata intact."""
+def normalize_report_rows(
+    payload: Any, *, original_expense_status: ReportExpenseColumnStatus | None = None,
+) -> Any:
+    """Normalize row cells and flag unavailable expense precision."""
     if not isinstance(payload, dict):
         return payload
     data = payload.get("data")
     if not isinstance(data, dict) or not isinstance(data.get("rows"), list):
         return payload
-    numeric = _numeric_columns(data.get("columns"))
+    columns = data.get("columns")
+    numeric = _numeric_columns(columns)
+    numeric_without_expense = numeric - {REPORT_EXPENSE_COLUMN}
+    expense_status = original_expense_status or report_expense_column_status(payload)
+    has_expense = expense_status != "absent"
+    missing_expense_precision = expense_status == "ambiguous"
     rows = []
     for row in data["rows"]:
         if not isinstance(row, dict):
             rows.append(row)
             continue
+        has_expense = has_expense or REPORT_EXPENSE_COLUMN in row
+        exact_expense = expense_status == "confirmed" and has_exact_report_expense_quantity(
+            row.get(REPORT_EXPENSE_COLUMN),
+        )
+        missing_expense_precision = missing_expense_precision or not exact_expense
+        convertible = numeric_without_expense if exact_expense else numeric
         rows.append({key: (None if value == "" else _number(value)
-                           if key in numeric and isinstance(value, str) else value)
+                           if key in convertible and isinstance(value, str) else value)
                      for key, value in row.items()})
-    return {**payload, "data": {**data, "rows": rows}}
+    normalized_data = {**data, "rows": rows}
+    if has_expense and missing_expense_precision:
+        normalized_data["mcp_quantity_reconciliation"] = _EXPENSE_RECONCILIATION
+    return {**payload, "data": normalized_data}
