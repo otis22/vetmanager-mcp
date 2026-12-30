@@ -17,6 +17,7 @@ import yaml
 
 SHA = re.compile(r"[0-9a-f]{40,64}\Z")
 IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}\Z")
+SENTRY_DSN_VARIABLES = ("ERROR_TRACKING_DSN", "SENTRY_DSN")
 PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]*\Z")
 EXCLUDES = (".git/", ".venv/", ".cursor/", "__pycache__/",
             ".pytest_cache/", ".env", "data/", "logs/")
@@ -134,8 +135,8 @@ def make_rollback_manifest(compose: dict, pre385_image_id: str,
             raise ValueError("MCP environment must be Compose list syntax")
         mcp["environment"] = [
             f"MCP_WORKER_SLOTS={slot_count}" if str(item).startswith("MCP_WORKER_SLOTS=") else item
-            for item in environment
-        ]
+            for item in environment if str(item).split("=", 1)[0] not in SENTRY_DSN_VARIABLES
+        ] + [f"{key}=" for key in SENTRY_DSN_VARIABLES]
     volumes = manifest.get("volumes")
     if not isinstance(volumes, dict):
         raise ValueError("Compose named volumes are missing")

@@ -211,6 +211,10 @@
     "count": 7,
     "sha256": "faca47c49dc33e13a25b14ed9f46210d7304a847b08e40f95d24131cad508a8d"
   },
+  "tests/test_sentry_envelope_privacy.py": {
+    "count": 5,
+    "sha256": "46ec671cfd9847ee2f24c51537c39fe31a0c65b673e56c2ab61e99b02e3439df"
+  },
   "tests/test_service_metrics.py": {
     "count": 3,
     "sha256": "c8f7ffbd65ea405b5ae542baca6f817c20768c15e64f9cbc3d56ec14d0671d34"
@@ -980,8 +984,8 @@
     "sha256": "4673f42ab88bb24bd8ed4ee925cd506ba009ed6d663aa161e1b5c7853f7b62f6"
   },
   "tests/test_stage385_deploy_path.py": {
-    "count": 36,
-    "sha256": "26a681f0e8f383ed2ed31db1c47749786b3ef1ee2182b2d5e6b3cc4dac0f835d"
+    "count": 38,
+    "sha256": "8816f1c50e41b21afb24b6a19d72f18535fbead670f6d451fd4b610b3188646d"
   },
   "tests/test_stage385_execution_admission.py": {
     "count": 1,

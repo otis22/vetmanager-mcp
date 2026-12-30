@@ -55,6 +55,7 @@ only-include = [
     "domain_validation.py",
     "env_utils.py",
     "error_tracking.py",
+    "sentry_envelope.py",
     "tool_error_tracking.py",
     "exceptions.py",
     "filters.py",

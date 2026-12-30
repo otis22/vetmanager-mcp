@@ -11,7 +11,7 @@ from unittest.mock import patch
 import pytest
 import sentry_sdk
 from fastmcp.exceptions import ToolError
-from sentry_sdk.envelope import Envelope, Item
+from sentry_sdk.envelope import Envelope, Item, PayloadRef
 
 import error_tracking
 from service_metrics import reset_service_metrics, snapshot_service_metrics, render_prometheus_metrics
@@ -34,7 +34,7 @@ def transport():
 
 
 def _envelope(*types):
-    return Envelope(items=[Item("{\"message\":\"private event\"}", type=kind) for kind in types])
+    return Envelope(items=[Item(PayloadRef(json={"message": "private event"}), type=kind) for kind in types])
 
 
 @pytest.mark.asyncio
@@ -50,15 +50,13 @@ async def test_network_failure_is_async_counted_and_does_not_change_tool_reply(t
         transport._pool, "request",
         side_effect=OSError(errno.ENETUNREACH, "private event https://secret.invalid/export/locator"),
     ):
-        with warnings.catch_warnings():
-            warnings.filterwarnings("ignore", message="sentry_sdk.push_scope is deprecated", category=DeprecationWarning)
-            started = time.monotonic()
-            with pytest.raises(ToolError) as raised:
-                await ToolErrorTrackingMiddleware().on_call_tool(
-                    SimpleNamespace(message=SimpleNamespace(name="get_clients")), fail
-                )
-            elapsed = time.monotonic() - started
-            transport.flush(timeout=3)
+        started = time.monotonic()
+        with pytest.raises(ToolError) as raised:
+            await ToolErrorTrackingMiddleware().on_call_tool(
+                SimpleNamespace(message=SimpleNamespace(name="get_clients")), fail
+            )
+        elapsed = time.monotonic() - started
+        transport.flush(timeout=3)
 
     assert raised.value is failure
     assert elapsed < 0.5
