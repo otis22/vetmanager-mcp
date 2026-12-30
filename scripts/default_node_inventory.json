@@ -1615,9 +1615,17 @@
     "count": 10,
     "sha256": "4c4950dd1f45943a4c553523591a795bb466622fa6bad30a70b8b0a1f41f0906"
   },
+  "tests/test_stage540_handoff_paths.py": {
+    "count": 20,
+    "sha256": "c7b0e0d98098529fc10a58676167af051564b53269460fa47278d71887eedc08"
+  },
   "tests/test_stage540_release_policy.py": {
     "count": 9,
     "sha256": "bf7afbdf8bc40dc0817f3a054c5dcde617e790a816936898fc996c663a65ec1a"
+  },
+  "tests/test_stage540_schedule_get.py": {
+    "count": 9,
+    "sha256": "bb1e06f909a2bf3cf7cdf1fd36793c45d9ba01b24b22b2e6c88a0ea0e1453e3e"
   },
   "tests/test_stage541_protected_release.py": {
     "count": 7,

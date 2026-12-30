@@ -41,6 +41,16 @@ def _unique_items(items: list[tuple]) -> dict:
     return value
 
 
+def relative_artifact_path(name: str) -> Path:
+    """Parse a canonical relative name without collapsing path segments."""
+    if not isinstance(name, str) or "\\" in name or "\0" in name:
+        raise EvidenceError("invalid relative evidence name")
+    relative = Path(name)
+    if relative.is_absolute() or not relative.parts or any(part in ("", ".", "..") for part in name.split("/")):
+        raise EvidenceError("invalid relative evidence name")
+    return relative
+
+
 class ArtifactStore:
     """Resolve regular files under the lead's private evidence directory."""
 
@@ -50,11 +60,7 @@ class ArtifactStore:
         self.root = root.resolve()
 
     def path(self, name: str) -> Path:
-        if not isinstance(name, str) or "\\" in name or "\0" in name:
-            raise EvidenceError("invalid relative evidence name")
-        relative = Path(name)
-        if relative.is_absolute() or not relative.parts or any(part in ("", ".", "..") for part in name.split("/")):
-            raise EvidenceError("invalid relative evidence name")
+        relative = relative_artifact_path(name)
         path = self.root
         try:
             for part in relative.parts:
