@@ -51,6 +51,10 @@
     "count": 1,
     "sha256": "017475709249ff25b498aab935c2b3e38e77eeeea7e47fd844f3019c6d05fabd"
   },
+  "tests/test_stage576_feedback_history.py": {
+    "count": 3,
+    "sha256": "a6ff2eb29b08ff6b650c1531fcc3bce39450312336a37a38b0efe7167cfd8914"
+  },
   "tests/test_vetmanager_connection_service.py": {
     "count": 1,
     "sha256": "63054bc5eb0430e2973f99f8cddfb2e579c3d43510b8862a57e28109fc0bd9a6"

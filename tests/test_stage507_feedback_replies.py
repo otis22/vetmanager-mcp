@@ -4,7 +4,7 @@ from argparse import Namespace
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 import auth.request as auth_request
 from scripts.triage_agent_feedback import _reply_to_report
@@ -157,6 +157,51 @@ async def test_dashboard_shows_only_own_feedback_after_sign_in(tmp_path, monkeyp
 
 
 @pytest.mark.asyncio
+async def test_history_is_opt_in_for_mcp_and_visible_in_the_dashboard(tmp_path, monkeypatch):
+    await _prepare_db(tmp_path, monkeypatch)
+    app = mcp.http_app(path="/mcp", transport="streamable-http")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
+        await _register(client, "author@example.test")
+        async with get_session_factory()() as session:
+            await session.execute(text(
+                "INSERT INTO agent_feedback_reports "
+                "(id, account_id, source, category, severity, status, summary, details, "
+                "reply_origin, reply_origin_evidence, held_reply, reply, reply_sequence) "
+                "VALUES (91, 1, 'human', 'other', 'medium', 'linked', 'Synthetic', 'Synthetic', "
+                "'reviewed_legacy', 'synthetic-proof', 'Old <b>synthetic</b>', 'New synthetic', 1)"
+            ))
+            await session.execute(text(
+                "INSERT INTO agent_feedback_replies "
+                "(operation_id, feedback_id, position, phase, result_version, body, operator, storage_epoch) "
+                "VALUES ('synthetic-op', 91, 1, 'release', 'synthetic-v1', 'New synthetic', 'test', 'synthetic-epoch')"
+            ))
+            await session.commit()
+        page = await client.get("/account")
+        assert page.status_code == 200
+        assert "New synthetic" in page.text
+        assert "Old &lt;b&gt;synthetic&lt;/b&gt;" in page.text
+        assert "Old <b>synthetic</b>" not in page.text
+
+    args = {"feedback_id": 91}
+    for account_id in (1, 2):
+        headers, runtime = patch_runtime_credentials("testclinic", "test-key-mock", account_id=account_id)
+        with headers, runtime:
+            basic = (await mcp.call_tool("get_my_feedback", args)).structured_content
+            history = (await mcp.call_tool(
+                "get_my_feedback", {**args, "include_history": True},
+            )).structured_content
+        if account_id == 1:
+            assert set(basic) == {"found", "feedback"}
+            assert set(basic["feedback"]) == {"feedback_id", "submitted_at", "subject", "status", "reply"}
+            assert basic["feedback"] == history["feedback"]
+            assert [entry["reply"] for entry in history["reply_history"]] == [
+                "New synthetic", "Old <b>synthetic</b>",
+            ]
+        else:
+            assert basic == history == {"found": False}
+
+
+@pytest.mark.asyncio
 async def test_feedback_pagination_and_ownerless_records(tmp_path, monkeypatch):
     await _prepare_db(tmp_path, monkeypatch)
     app = mcp.http_app(path="/mcp", transport="streamable-http")
@@ -214,12 +259,41 @@ def test_browser_reply_is_visible_to_the_author_only(page, live_server_url, run_
 
     async def publish_reply():
         async with get_session_factory()() as session:
-            feedback_id = await session.scalar(select(AgentFeedbackReport.id))
+            feedback_id = await session.scalar(
+                select(AgentFeedbackReport.id)
+                .where(AgentFeedbackReport.account_id == 1, AgentFeedbackReport.is_human_web_submission.is_(True))
+                .order_by(AgentFeedbackReport.id.desc())
+                .limit(1)
+            )
         await _reply_to_report(Namespace(report_id=feedback_id, reply_file=reply_file))
+        return feedback_id
 
-    run_async(publish_reply())
+    feedback_id = run_async(publish_reply())
     page.reload()
     history.get_by_text("Проверочный персональный ответ").wait_for()
+
+    async def record_history():
+        async with get_session_factory()() as session:
+            await session.execute(text(
+                "UPDATE agent_feedback_reports SET reply_origin = 'reviewed_legacy', "
+                "reply_origin_evidence = 'synthetic-proof', held_reply = reply, "
+                "reply = 'Проверочный итог выпуска', reply_sequence = 1 WHERE id = :feedback_id"
+            ), {"feedback_id": feedback_id})
+            await session.execute(text(
+                "INSERT INTO agent_feedback_replies "
+                "(operation_id, feedback_id, position, phase, result_version, body, operator, storage_epoch) "
+                "SELECT 'synthetic-op', id, 1, 'release', 'synthetic-v1', reply, 'test', 'synthetic-epoch' "
+                "FROM agent_feedback_reports WHERE id = :feedback_id"
+            ), {"feedback_id": feedback_id})
+            await session.commit()
+
+    run_async(record_history())
+    page.reload()
+    history.get_by_text("Проверочный итог выпуска").wait_for()
+    previous = history.get_by_text("Проверочный персональный ответ")
+    assert not previous.is_visible()
+    history.get_by_text("Предыдущие ответы").click()
+    previous.wait_for()
     other_context = page.context.browser.new_context()
     try:
         other = other_context.new_page()
@@ -227,5 +301,6 @@ def test_browser_reply_is_visible_to_the_author_only(page, live_server_url, run_
         assert other.get_by_test_id("feedback-history").get_by_text(
             "Проверочный персональный ответ",
         ).count() == 0
+        assert other.get_by_test_id("feedback-history").get_by_text("Проверочный итог выпуска").count() == 0
     finally:
         other_context.close()

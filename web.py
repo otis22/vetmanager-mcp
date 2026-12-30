@@ -585,7 +585,7 @@ async def _render_account_dashboard_response(
     raw_cursor = request.query_params.get("before_feedback_id", "")
     before_feedback_id = (int(raw_cursor) if raw_cursor.isascii()
                           and raw_cursor.isdecimal() and len(raw_cursor) <= 18 else None)
-    feedback_items, feedback_next_id = await list_owned_feedback(account_id, before_feedback_id)
+    feedback_items, feedback_next_id = await list_owned_feedback(account_id, before_feedback_id, include_history=True)
     return _html_response(
         request,
         render_account_page(

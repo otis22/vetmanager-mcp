@@ -15,7 +15,7 @@ import re
 from typing import Any
 
 from fastmcp.exceptions import ToolError
-from sqlalchemy import delete, false, func, select, update
+from sqlalchemy import case, delete, false, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from exceptions import ToolInputError
@@ -25,6 +25,7 @@ from service_metrics import record_known_issue_lookup
 from storage import get_session_factory
 from storage_models import (
     AgentFeedbackReport,
+    AgentFeedbackReply,
     FEEDBACK_CATEGORIES,
     FEEDBACK_CATEGORY_BUG,
     FEEDBACK_CATEGORY_OTHER,
@@ -47,6 +48,7 @@ from storage_models import (
 from tool_access_registry import TOOL_REQUIRED_SCOPES
 
 _OWN_FEEDBACK_PAGE_SIZE = 50
+DIAGNOSTIC_FEEDBACK_TOOL = "__stage157_diagnostic__"
 _PUBLIC_FEEDBACK_STATUS = {
     "grouped": "reviewing",
     "triaged": "reviewing",
@@ -55,47 +57,100 @@ _PUBLIC_FEEDBACK_STATUS = {
 }
 
 
-def _own_feedback(account_id: int):
+def _runtime_reply_origin(credentials) -> str | None:
+    source = getattr(credentials, "source", None)
+    if source in ("bearer", "oauth") and getattr(credentials, "account_id", None) is not None:
+        return source
+    return None
+
+
+def _own_feedback(account_id: int, *, include_history: bool):
     report = AgentFeedbackReport
     owner = report.account_id == account_id if type(account_id) is int and account_id > 0 else false()
-    return select(report.id, report.created_at, report.status, report.summary,
-                  report.is_human_web_submission, report.reply).where(
-        owner,
-    )
+    statement = select(report.id, report.created_at, report.status, report.summary,
+                       report.is_human_web_submission, report.reply).where(owner)
+    if include_history:
+        statement = statement.add_columns(
+            report.reply_origin, report.reply_row_key, report.reply_sequence,
+            case((report.reply_origin == "reviewed_legacy", report.held_reply)).label("legacy_reply"),
+        )
+    return statement
+
+
+def _feedback_timestamp(value: datetime) -> str:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc).isoformat()
 
 
 def _public_feedback(row) -> dict:
-    submitted = row.created_at
-    if submitted.tzinfo is None:
-        submitted = submitted.replace(tzinfo=timezone.utc)
     subject = ("Жалоба из кабинета" if row.is_human_web_submission else
                sanitize_text(row.summary, limit=120))
     return {
         "feedback_id": row.id,
-        "submitted_at": submitted.astimezone(timezone.utc).isoformat(),
+        "submitted_at": _feedback_timestamp(row.created_at),
         "subject": subject,
         "status": _PUBLIC_FEEDBACK_STATUS.get(row.status, "received"),
         "reply": row.reply,
     }
 
 
-async def list_owned_feedback(account_id: int, before_id: int | None = None) -> tuple[list[dict], int | None]:
-    statement = _own_feedback(account_id)
+async def _public_reply_history(session: AsyncSession, rows, account_id: int) -> dict[int, list[dict]]:
+    visible = {row.id: row for row in rows if row.reply_origin is not None}
+    histories: dict[int, list[dict]] = {row.id: [] for row in rows}
+    if visible:
+        reply = AgentFeedbackReply
+        report = AgentFeedbackReport
+        statement = (
+            select(reply.feedback_id, reply.position, reply.phase, reply.created_at, reply.body, report.reply_row_key)
+            .join(report, report.id == reply.feedback_id)
+            .where(reply.feedback_id.in_(visible), report.account_id == account_id, report.reply_origin.is_not(None))
+            .order_by(reply.feedback_id, reply.position.desc())
+        )
+        for item in (await session.execute(statement)).all():
+            row = visible[item.feedback_id]
+            if item.reply_row_key == row.reply_row_key and item.position <= row.reply_sequence:
+                histories[row.id].append({
+                    "position": item.position, "phase": item.phase,
+                    "replied_at": _feedback_timestamp(item.created_at), "reply": item.body,
+                })
+        for row in visible.values():
+            if row.legacy_reply is not None:
+                histories[row.id].append({
+                    "position": 0, "phase": None, "replied_at": None, "reply": row.legacy_reply,
+                })
+    return histories
+
+
+async def list_owned_feedback(
+    account_id: int, before_id: int | None = None, *, include_history: bool = False,
+) -> tuple[list[dict], int | None]:
+    statement = _own_feedback(account_id, include_history=include_history)
     if before_id is not None:
         statement = statement.where(AgentFeedbackReport.id < before_id)
     statement = statement.order_by(AgentFeedbackReport.id.desc()).limit(_OWN_FEEDBACK_PAGE_SIZE + 1)
     async with get_session_factory()() as session:
         rows = (await session.execute(statement)).all()
-    visible = rows[:_OWN_FEEDBACK_PAGE_SIZE]
+        visible = rows[:_OWN_FEEDBACK_PAGE_SIZE]
+        items = [_public_feedback(row) for row in visible]
+        if include_history:
+            histories = await _public_reply_history(session, visible, account_id)
+            for item in items:
+                item["reply_history"] = histories[item["feedback_id"]]
     next_id = visible[-1].id if len(rows) > _OWN_FEEDBACK_PAGE_SIZE else None
-    return [_public_feedback(row) for row in visible], next_id
+    return items, next_id
 
 
-async def read_owned_feedback(account_id: int, feedback_id: int) -> dict | None:
-    statement = _own_feedback(account_id).where(AgentFeedbackReport.id == feedback_id)
+async def read_owned_feedback(account_id: int, feedback_id: int, *, include_history: bool = False) -> dict | None:
+    statement = _own_feedback(account_id, include_history=include_history).where(AgentFeedbackReport.id == feedback_id)
     async with get_session_factory()() as session:
         row = (await session.execute(statement)).one_or_none()
-    return _public_feedback(row) if row is not None else None
+        if row is None:
+            return None
+        item = _public_feedback(row)
+        if include_history:
+            item["reply_history"] = (await _public_reply_history(session, (row,), account_id))[feedback_id]
+        return item
 
 
 REPORT_HINT = (
@@ -794,6 +849,7 @@ async def create_feedback_report(
             status=FEEDBACK_STATUS_NEW,
             account_id=getattr(credentials, "account_id", None),
             bearer_token_id=getattr(credentials, "bearer_token_id", None),
+            reply_origin=_runtime_reply_origin(credentials),
             related_tool=incident.related_tool,
             related_call_id=sanitize_text(related_call_id, limit=128),
             request_id=sanitize_text(request_id, limit=128),
@@ -853,6 +909,7 @@ async def create_account_human_feedback_report(
             severity=FEEDBACK_SEVERITY_MEDIUM,
             status=FEEDBACK_STATUS_NEW,
             account_id=account_id,
+            reply_origin="web",
             summary="Account dashboard feedback",
             details=details,
             redaction_version=0,
@@ -998,6 +1055,7 @@ async def write_auto_feedback_event(*, credentials, tool_name: str, exc: BaseExc
             status=FEEDBACK_STATUS_LINKED,
             account_id=account_id,
             bearer_token_id=bearer_token_id,
+            reply_origin=_runtime_reply_origin(credentials),
             related_tool=tool_name,
             summary=f"Matched known issue during {tool_name} failure",
             details="Auto-event created for a tool failure matching a verified known issue.",

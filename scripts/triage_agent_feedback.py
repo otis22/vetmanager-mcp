@@ -28,6 +28,7 @@ from agent_feedback_service import (
     validate_agent_playbook,
     validate_match_rules_json,
 )
+from scripts.feedback_reply_operator import register_reply_commands
 from storage import get_session_factory
 from storage_models import (
     AgentFeedbackReport,
@@ -505,6 +506,8 @@ async def _reply_to_report(args: argparse.Namespace) -> None:
         raise SystemExit("Unable to read or sanitize feedback reply.") from None
     report = AgentFeedbackReport
     async with get_session_factory()() as session:
+        if session.get_bind().dialect.name == "postgresql":
+            raise SystemExit("Use append-feedback-reply with a regional approval on PostgreSQL.")
         result = await session.execute(update(report).where(
             report.id == args.report_id, report.account_id.is_not(None),
         ).values(reply=reply))
@@ -1033,6 +1036,7 @@ def _build_parser() -> argparse.ArgumentParser:
     reply.add_argument("report_id", type=int)
     reply.add_argument("--reply-file", required=True)
     reply.set_defaults(func=_reply_to_report)
+    register_reply_commands(sub)
 
     show = sub.add_parser(
         "show",

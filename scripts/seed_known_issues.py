@@ -24,6 +24,7 @@ from fastmcp.exceptions import ToolError
 from sqlalchemy import func, select
 
 from agent_feedback_service import (
+    DIAGNOSTIC_FEEDBACK_TOOL as DIAGNOSTIC_TOOL,
     AUTO_EVENT_WRITE_TIMEOUT_SECONDS,
     FeedbackIncident,
     augment_tool_error,
@@ -36,7 +37,6 @@ from storage import get_session_factory
 from storage_models import Account, AgentFeedbackReport, KnownIssue, KnownIssueMatchEvent, ServiceBearerToken
 
 SEED_STATUS = "workaround_available"
-DIAGNOSTIC_TOOL = "__stage157_diagnostic__"
 DIAGNOSTIC_MARKER = "stage157 synthetic feedback diagnostic"
 DIAGNOSTIC_TITLE = "[seed:stage157-diagnostic] Stage 157 auto-event diagnostic"
 _LONG_DIGIT_RE = re.compile(r"\d{6,}")

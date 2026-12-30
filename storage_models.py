@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from datetime import datetime, timezone
+from uuid import uuid4
 
 from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -708,6 +709,14 @@ class AgentFeedbackReport(Base):
 
     __tablename__ = "agent_feedback_reports"
     __table_args__ = (
+        UniqueConstraint("reply_row_key", name="uq_feedback_reply_row_key"),
+        CheckConstraint(
+            "(reply_origin IS NULL AND reply_origin_evidence IS NULL) OR "
+            "(account_id IS NOT NULL AND reply_origin IS NOT NULL AND ("
+            "(reply_origin IN ('web', 'bearer', 'oauth') AND reply_origin_evidence IS NULL) OR "
+            "(reply_origin = 'reviewed_legacy' AND reply_origin_evidence IS NOT NULL)))",
+            name="ck_feedback_reply_origin",
+        ),
         CheckConstraint(
             f"source IN ({', '.join(repr(s) for s in FEEDBACK_SOURCES)})",
             name="ck_agent_feedback_reports_source",
@@ -768,6 +777,11 @@ class AgentFeedbackReport(Base):
     suggested_fix: Mapped[str | None] = mapped_column(Text, nullable=True)
     reproduce: Mapped[str | None] = mapped_column(Text, nullable=True)
     reply: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reply_row_key: Mapped[str | None] = mapped_column(String(36), default=lambda: str(uuid4()))
+    reply_origin: Mapped[str | None] = mapped_column(String(20))
+    reply_origin_evidence: Mapped[str | None] = mapped_column(String(128))
+    held_reply: Mapped[str | None] = mapped_column(Text)
+    reply_sequence: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     error_fingerprint_hash: Mapped[str | None] = mapped_column(String(96), nullable=True, index=True)
     known_issue_id: Mapped[int | None] = mapped_column(ForeignKey("known_issues.id"), nullable=True)
     duplicate_of_id: Mapped[int | None] = mapped_column(
@@ -779,6 +793,27 @@ class AgentFeedbackReport(Base):
     is_human_web_submission: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
+
+
+class AgentFeedbackReply(Base):
+    """One approved operator result for a feedback report."""
+
+    __tablename__ = "agent_feedback_replies"
+    __table_args__ = (
+        UniqueConstraint("feedback_id", "position", name="uq_feedback_reply_position"),
+        UniqueConstraint("feedback_id", "phase", "result_version", name="uq_feedback_reply_result"),
+        CheckConstraint("phase IN ('triage', 'release')", name="ck_feedback_reply_phase"),
+    )
+
+    operation_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    feedback_id: Mapped[int] = mapped_column(ForeignKey("agent_feedback_reports.id", ondelete="CASCADE"))
+    position: Mapped[int] = mapped_column(Integer)
+    phase: Mapped[str] = mapped_column(String(8))
+    result_version: Mapped[str] = mapped_column(String(128))
+    body: Mapped[str] = mapped_column(Text)
+    operator: Mapped[str] = mapped_column(String(128))
+    storage_epoch: Mapped[str] = mapped_column(String(36))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class ReportAiJobRating(Base):

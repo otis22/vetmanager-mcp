@@ -105,7 +105,12 @@ def _pages() -> dict[str, str]:
                "subject": "Сводка выписки",
                "status": "reviewing", "reply": None}
     answered = {**pending, "feedback_id": 42, "status": "reviewed",
-                "reply": "Мы уточнили, где посмотреть ответ. Спасибо за сообщение."}
+                "reply": "Ответ теперь доступен в кабинете.",
+                "reply_history": [
+                    {"reply": "Ответ теперь доступен в кабинете.", "replied_at": "2026-12-03T10:00:00+00:00"},
+                    {"reply": "Проверили обращение и передали его в разработку.",
+                     "replied_at": "2026-12-02T10:00:00+00:00"},
+                ]}
     return {
         "needs_connection": _account_page(active_connection=None, active_connection_count=0,
                                           integration_health_status="unknown"),
@@ -140,6 +145,8 @@ def validate_pages(pages: dict[str, str]) -> None:
         raise ValueError("inventory issuance scene must select inventory access")
     if "Ответа пока нет" not in pages["feedback_pending"] or 'data-feedback-id="42"' not in pages["feedback_answered"]:
         raise ValueError("feedback scenes must show a pending and an answered report")
+    if "Предыдущие ответы" not in pages["feedback_answered"]:
+        raise ValueError("answered feedback scene must show previous replies")
 
 
 def open_visual_scene(page, scene: str) -> None:
@@ -147,6 +154,8 @@ def open_visual_scene(page, scene: str) -> None:
         for selector in ('[data-testid="token-section"]',
                          '[data-testid="token-manual-form"]'):
             page.locator(selector).evaluate("element => element.open = true")
+    if scene == "feedback_answered":
+        page.locator('[data-feedback-id="42"] details').evaluate("element => element.open = true")
     if scene in SCENE_STATES:
         ready = f'[data-activation-state="{SCENE_STATES[scene]}"]'
     else:

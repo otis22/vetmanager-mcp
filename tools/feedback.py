@@ -94,20 +94,24 @@ class FeedbackValidationMiddleware(Middleware):
 
 def register(mcp: FastMCP) -> None:
     @mcp.tool
-    async def get_my_feedback(feedback_id: PositiveReferenceIdParam) -> dict:
+    async def get_my_feedback(feedback_id: PositiveReferenceIdParam, include_history: bool = False) -> dict:
         """Read the status and reply for feedback from this authenticated account.
 
         Use the feedback_id returned by report_problem. The same account can
         see its submitted reports in the dashboard. No need to retry the
-        original request to check for a reply.
+        original request to check for a reply. Pass include_history=true to
+        read the reply history in newest-first order.
         Domain synonyms: обратная связь, обращение, ответ поддержки, feedback.
         """
         credentials = get_current_runtime_credentials()
         if credentials is None or credentials.account_id is None:
             return {"found": False}
-        result = await read_owned_feedback(credentials.account_id, feedback_id)
+        result = await read_owned_feedback(credentials.account_id, feedback_id, include_history=include_history)
         if result is None:
             return {"found": False}
+        if include_history:
+            history = result.pop("reply_history")
+            return {"found": True, "feedback": result, "reply_history": history}
         return {"found": True, "feedback": result}
 
     @mcp.tool

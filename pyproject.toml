@@ -43,6 +43,7 @@ only-include = [
     "clinic_timezone.py",
     "activation_telemetry.py",
     "agent_feedback_service.py",
+    "feedback_reply_service.py",
     "auth",
     "auth_audit.py",
     "bearer_auth.py",
