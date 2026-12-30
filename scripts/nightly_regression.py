@@ -23,6 +23,7 @@ from scripts.offline_gate_manifest import inventory
 MANIFEST = ROOT / "scripts/real_group_manifest.json"
 COUNTS = ("passed", "failed", "skipped-not-configured", "skipped-error")
 DEFAULT_STEPS = ("build", "startup", "create-stage385", "create-stage400", "create-stage408", "default", "cleanup")
+READ_STEPS = (*DEFAULT_STEPS[:-2], "collect", "auth", "real-group", "cleanup")
 PUBLIC_NODE = re.compile(r"tests/(?:[A-Za-z0-9_]+/)*test_[A-Za-z0-9_]+\.py"
                          r"(?:::[A-Za-z_][A-Za-z0-9_]*)*::test_[A-Za-z0-9_]+")
 
@@ -264,6 +265,21 @@ def default_failed_steps(path):
     return observed_report(path, failed)[1] or {}
 
 
+def read_failed_step(path):
+    def failed(summary_path):
+        summary = json.loads(summary_path.read_bytes())
+        checkout = os.environ.get("NIGHTLY_CHECKOUT", "")
+        if not re.fullmatch(r"[0-9a-f]{40}", checkout) or summary["sha"] != checkout:
+            raise ValueError("unverified read status")
+        for step in READ_STEPS:
+            code = confirmed_step_exit(summary, step)
+            if code:
+                return [step, code]
+        return None
+
+    return observed_report(path, failed)[1]
+
+
 def public_default_failure(allowed, failed):
     if not failed:
         return None
@@ -493,7 +509,13 @@ def run_regression(private: Path, results: dict, diagnostics: dict) -> int:
                 if group == "read":
                     diagnostics["read_cleanup_exit"] = confirmed_step_exit(summary, "cleanup")
                     if evidence is not None and evidence.parent == group_root and evidence.name.startswith("read-"):
-                        diagnostics["read"] = observe_read_evidence(evidence, set(groups[group]), image_id, code)
+                        read = observe_read_evidence(evidence, set(groups[group]), image_id, code)
+                        if (code != 0 and latest.get("group") == "read" and not index.is_symlink()
+                                and re.fullmatch(r"read-[0-9a-f]{12}", latest["directory"])):
+                            step = read_failed_step(evidence / "summary.json")
+                            if step is not None:
+                                read["failed_step"] = step
+                        diagnostics["read"] = read
             aggregate = run_command("aggregate", [*base, "--aggregate", "--evidence-dir",
                 str(group_root)], private, results)
             codes["aggregate"] = aggregate

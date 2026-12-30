@@ -560,7 +560,7 @@ def test_stage539_postprocessing_checks_complete_original_receipt(tmp_path, faul
     assert "archive_unverified" in summary
 
 
-def _stage539_attempt(tmp_path, monkeypatch, scenario):
+def _stage539_attempt(tmp_path, monkeypatch, scenario, *, read_stop=None):
     checkout = tmp_path / "checkout"
     checkout.mkdir()
     manifest = checkout / "manifest.json"
@@ -664,6 +664,19 @@ def _stage539_attempt(tmp_path, monkeypatch, scenario):
         elif name in groups:
             path = Path(argv[-1])
             node, = groups[name]
+            if name == "read" and read_stop is not None:
+                index_group, checkout_sha, step_code = read_stop
+                directory = path / "read-0123456789ab"
+                directory.mkdir()
+                (directory / "summary.json").write_text(json.dumps({
+                    "sha": checkout_sha,
+                    "results": {"startup": 125, "cleanup": 0},
+                    "steps": {"startup": step_code, "cleanup": 0},
+                }))
+                (path / "attempts.jsonl").write_text(json.dumps({
+                    "group": index_group, "directory": directory.name,
+                }) + "\n")
+                return code
             test_code = 0 if name == "read" and scenario in {"cleanup_missing", "cleanup_failed"} else code
             directory = reports(path / f"{name}-synthetic", name, node, test_code)
             summary = {"results": {"cleanup": 0, "real-group": test_code},
@@ -1012,6 +1025,44 @@ def test_stage5393_publisher_rechecks_public_node(tmp_path, monkeypatch, substit
     assert result.returncode == 0 and publication == "artifact_ready=false\n"
     assert "default JUnit: verified" in summary and "default failed node: unavailable" in summary
     assert substitution not in summary
+
+
+@pytest.mark.parametrize("case", [
+    "confirmed", "other_group", "other_sha", "step_mismatch", "untrusted_label", "invalid_cleanup",
+])
+def test_stage5394_read_stop_uses_only_confirmed_current_step(tmp_path, monkeypatch, case):
+    stop = ("auth-web" if case == "other_group" else "read",
+            ("a" if case == "other_sha" else "b") * 40,
+            1 if case == "step_mismatch" else 125)
+    dispatch, outputs = _stage539_attempt(tmp_path, monkeypatch, "read_reports", read_stop=stop)
+    previous = json.loads(outputs["diagnostics"])
+    assert dispatch["outcome"] == previous["read"] == 1
+    assert dispatch["artifact"] is False
+    assert len(previous["blocked"]) == 7
+    assert ["read", "evidence_incomplete"] in previous["reasons"]
+    extension = json.loads(outputs["evidence_diagnostics"])
+    read = extension["read"]
+    assert read["cleanup_exit"] == 0
+    assert [read[part] for part in ("shard", "junit", "outcome")] == ["missing"] * 3
+    if case in ("confirmed", "untrusted_label", "invalid_cleanup"):
+        assert read["failed_step"] == ["startup", 125]
+    else:
+        assert "failed_step" not in read
+    if case == "untrusted_label":
+        read["failed_step"] = ["synthetic-private-message", 125]
+    if case == "invalid_cleanup":
+        read["failed_step"] = ["cleanup", 1]
+        read["cleanup_exit"] = True
+    result, publication, summary, _ = _postprocess_command(
+        tmp_path / "publish", fault="missing", outcome="failure", observation=outputs["observation"],
+        diagnostics=outputs["diagnostics"], evidence_diagnostics=json.dumps(extension, separators=(",", ":")),
+    )
+    assert result.returncode == 0 and publication == "artifact_ready=false\n"
+    expected = "startup (step_failed, exit 125)" if case == "confirmed" else "unavailable"
+    assert f"- read stop: {expected}\n" in summary
+    assert "read: contour_command_failed (exit 1)" in summary
+    assert ("read cleanup: exit 0" in summary) == (case != "invalid_cleanup")
+    assert "synthetic-private-message" not in summary
 
 
 def test_stage5393_invalid_extension_keeps_legacy_receipt(tmp_path, monkeypatch):

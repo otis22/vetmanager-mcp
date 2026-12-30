@@ -328,8 +328,21 @@ jobs:
                       print(f"- default failed node: {f'`{node}`' if proved else 'unavailable'}")
               if read_code is not None and isinstance(read, dict):
                   cleanup_exit = read.get("cleanup_exit")
-                  if type(cleanup_exit) is int and -255 <= cleanup_exit <= 255:
+                  cleanup_confirmed = type(cleanup_exit) is int and -255 <= cleanup_exit <= 255
+                  if cleanup_confirmed:
                       print(f"- read cleanup: exit {cleanup_exit}")
+                  if read_code != 0:
+                      failed_step = read.get("failed_step")
+                      read_steps = ("build", "startup", "create-stage385", "create-stage400",
+                                    "create-stage408", "collect", "auth", "real-group", "cleanup")
+                      if (isinstance(failed_step, list) and len(failed_step) == 2
+                              and failed_step[0] in read_steps and type(failed_step[1]) is int
+                              and 0 < abs(failed_step[1]) <= 255
+                              and (failed_step[0] != "cleanup"
+                                   or (cleanup_confirmed and failed_step[1] == cleanup_exit))):
+                          print(f"- read stop: {failed_step[0]} (step_failed, exit {failed_step[1]})")
+                      else:
+                          print("- read stop: unavailable")
                   for component in ("shard", "junit", "outcome"):
                       if read.get(component) in states:
                           print(f"- read {component}: {read[component]}")
