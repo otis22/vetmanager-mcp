@@ -29,6 +29,7 @@ from service_metrics import (
 _MAX_ERROR_BYTES = 4096
 _MAX_REQUEST_BYTES = 65536
 _MAX_REQUEST_CHUNKS = 128
+_HANDSHAKE_LOOKUP_TIMEOUT_SECONDS = 0.25
 _HANDSHAKE_SLOTS = BoundedSemaphore(16)
 _HANDSHAKE_TASKS: set[asyncio.Task] = set()
 _VERSION_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
@@ -198,7 +199,7 @@ def _schedule_handshake(data: dict, token: str | None) -> None:
     async def observe() -> None:
         try:
             try:
-                async with asyncio.timeout(.25):
+                async with asyncio.timeout(_HANDSHAKE_LOOKUP_TIMEOUT_SECONDS):
                     account_id = await _lookup_handshake_account(token, data["auth_source"])
                 _emit_handshake(data, account_id=account_id,
                                 auth_outcome="matched" if account_id is not None else "unmatched")

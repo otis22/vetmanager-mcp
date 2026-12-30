@@ -29,6 +29,7 @@ def _payload(response):
 
 @pytest.mark.asyncio
 async def test_real_http_handshake_is_visible_by_account_and_minute(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(observation, "_HANDSHAKE_LOOKUP_TIMEOUT_SECONDS", 2.0)
     monkeypatch.setattr(observation.RUNTIME_LOGGER.logger, "disabled", False)
     database = tmp_path / "handshake-live.sqlite"
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{database}")
