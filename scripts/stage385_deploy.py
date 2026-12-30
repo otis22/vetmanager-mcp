@@ -22,7 +22,9 @@ import yaml
 
 from scripts.deploy_mcp_probe import stateless_protocol_ready as _stateless_protocol_ready
 from scripts.drcloudy_state import durable_unlink, sync_directory
-from scripts.stage385_release import IMAGE_ID, SHA, make_rollback_manifest, write_rollback_manifest
+from scripts.stage385_release import (
+    IMAGE_ID, SHA, SENTRY_DSN_VARIABLES, make_rollback_manifest, write_rollback_manifest,
+)
 from scripts.report_contact_release_guard import image_protects_report_contacts
 from scripts.quiesce_mcp_slot import _drain_finished, _wait_write_fence
 from scripts.update_env_secret import update_env_secret
@@ -595,7 +597,7 @@ def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pe
                     try:
                         old_services = yaml.safe_load(old_compose.read_text())["services"]
                         if "availability-probe" in old_services:
-                            _compose(old_compose, project, old_image, "up", "-d", "--no-build",
+                            _compose(old_compose, project, old_image, "up", "-d", "--no-build", "--no-deps",
                                      "availability-probe", "prometheus", "grafana", timeout=180,
                                      site_base_url=site_base_url)
                         else:
@@ -606,6 +608,11 @@ def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pe
                     for service in slots:
                         _ready(SLOTS[service])
                     _require_worker_images(project, slots, old_image)
+                    for service in slots:
+                        _compose(rollback_file, project, old_image, "exec", "-T", service,
+                                 "python", "-c",
+                                 "import os, sys; sys.exit(any(os.environ.get(key) != '' for key in sys.argv[1:]))",
+                                 *SENTRY_DSN_VARIABLES)
                     _write_site(before, site)
                     print(f"rolled back to exact image {old_image}", file=sys.stderr)
                 else:

@@ -15,6 +15,7 @@ from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
 import sentry_sdk
+from sentry_sdk.envelope import Envelope
 from sentry_sdk.integrations.logging import ignore_logger
 from sentry_sdk.integrations.starlette import StarletteIntegration
 from sentry_sdk.transport import HttpTransport
@@ -28,6 +29,7 @@ from urllib3.exceptions import (
 from privacy_utils import REGISTRATION_ADDRESS_PATH, scrub_report_export_path
 from phone_redaction import redact_phone_numbers
 from observability_logging import RUNTIME_LOGGER
+from sentry_envelope import protect_envelope
 from service_metrics import record_sentry_delivery_accepted, record_sentry_delivery_lost
 
 SUPPORTED_ERROR_TRACKING_BACKENDS = {"sentry"}
@@ -450,6 +452,9 @@ class ObservableSentryTransport(HttpTransport):
         self._warning_state: dict[str, tuple[float, int]] = {}
         super().__init__(options)
 
+    def _prepare_envelope(self, envelope: Envelope):
+        return super()._prepare_envelope(protect_envelope(envelope, self.options))
+
     def _request(self, method: str, endpoint_type: Any, body: Any, headers: Any) -> Any:
         _SENTRY_REQUEST.active = True
         try:
@@ -528,7 +533,9 @@ def configure_error_tracking() -> bool:
         dsn=dsn,
         environment=(os.environ.get("ERROR_TRACKING_ENVIRONMENT") or "production").strip(),
         release=_resolve_release(),
-        send_default_pii=False,
+        auto_session_tracking=False,
+        send_client_reports=False,
+        spotlight=False,
         traces_sample_rate=traces_sample_rate,
         integrations=[StarletteIntegration()],
         before_send=_sanitize_event,
@@ -565,7 +572,7 @@ def capture_handled_connection_failure(exc: BaseException, *, account_id: int) -
     if not _configured or not sentry_sdk.is_initialized():
         return
     try:
-        with sentry_sdk.push_scope() as scope:
+        with sentry_sdk.new_scope() as scope:
             scope.set_tag(_HANDLED_CONNECTION_FAILURE_TAG, "true")
             scope.set_tag("account_id", str(account_id))
             scope.clear_breadcrumbs()
@@ -579,7 +586,7 @@ def capture_report_ai_observation_failure(exc: BaseException, *, operation: str)
     if not _configured or not sentry_sdk.is_initialized():
         return
     try:
-        with sentry_sdk.push_scope() as scope:
+        with sentry_sdk.new_scope() as scope:
             scope.set_tag("report_ai_observation_failure", "true")
             scope.set_tag("operation", operation)
             scope.set_tag("exc_type", type(exc).__name__)

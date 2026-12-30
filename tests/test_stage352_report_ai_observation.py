@@ -164,7 +164,7 @@ def test_sentry_observation_event_contains_no_exception_text_or_stack(monkeypatc
     monkeypatch.setattr(error_tracking, "_configured", True)
     monkeypatch.setattr(error_tracking.sentry_sdk, "is_initialized", lambda: True)
     with (
-        patch.object(error_tracking.sentry_sdk, "push_scope", return_value=context),
+        patch.object(error_tracking.sentry_sdk, "new_scope", return_value=context),
         patch.object(error_tracking.sentry_sdk, "capture_message") as message,
         patch.object(error_tracking.sentry_sdk, "capture_exception") as exception,
     ):

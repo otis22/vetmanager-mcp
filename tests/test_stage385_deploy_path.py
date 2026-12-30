@@ -5,6 +5,7 @@ import json
 import io
 import secrets
 import subprocess
+import sys
 import tarfile
 import urllib.error
 
@@ -132,7 +133,8 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
                       fail_probe=False, site_base_url="https://example.org",
                       site_env_style="equals", previous_privacy=False, site_privacy=None,
                       card_rollback_state="clear", protected=False, resume=False,
-                      corrupt_bundle=False, mixed=False, refuse_candidate=False, ingress_check=None):
+                      corrupt_bundle=False, mixed=False, refuse_candidate=False, ingress_check=None,
+                      rollback_dsn_slot=None):
     monkeypatch.delenv("SITE_BASE_URL", raising=False)
     live = tmp_path / "live"
     release = live / "releases" / ("a" * 40)
@@ -218,6 +220,13 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
         if "up" in args and "--force-recreate" in args:
             running_image = image
             serving = True
+        if path.name == "rollback.yml" and args[:2] == ("exec", "-T"):
+            _, _, slot, _, _, code, *names = args
+            events.append(("rollback_dsn_verified", slot))
+            env = dict.fromkeys(names, "")
+            if slot == rollback_dsn_slot:
+                env["SENTRY_DSN"] = "synthetic"
+            subprocess.run([sys.executable, "-c", code, *names], env=env, check=True)
         if args[:7] == ("run", "-T", "--rm", "--no-deps", "mcp", "python", "-c"):
             events.append(("card_rollback_state",))
             assert path == release / "docker-compose.yml" and image == new_image
@@ -499,6 +508,31 @@ def test_failed_probe_start_restores_release_state_and_old_monitoring(monkeypatc
     assert any(event[0] == "compose_dir" and event[1] == previous
                and "prometheus" in event[2] for event in events)
     assert site.read_text() == render_nginx_site(PROD_SITE, "active", registration_privacy=False)
+
+
+def test_rollback_monitoring_cannot_recreate_workers_with_original_dsn(monkeypatch, tmp_path):
+    events, _, old_image = _simulate_cutover(monkeypatch, tmp_path, repeat=True, fail_probe=True)
+    monitoring, = [event for event in events
+                   if event[:3] == ("compose", "docker-compose.yml", old_image)
+                   and "up" in event[3] and "availability-probe" in event[3]]
+    assert "--no-deps" in monitoring[3]
+    checks = [("rollback_dsn_verified", slot) for slot in stage385_deploy.SLOTS]
+    assert events.index(monitoring) < min(events.index(check) for check in checks)
+    assert max(events.index(check) for check in checks) < events.index(("nginx", "active"), events.index(monitoring))
+    manifest, = (tmp_path / "live/release-state/rollback").glob("*/rollback.yml")
+    services = yaml.safe_load(manifest.read_text())["services"]
+    for service in stage385_deploy.SLOTS:
+        environment = services[service]["environment"]
+        for key in ("ERROR_TRACKING_DSN", "SENTRY_DSN"):
+            assert [entry for entry in environment if entry.split("=", 1)[0] == key] == [f"{key}="]
+
+
+def test_rollback_stays_in_maintenance_when_effective_dsn_is_present(monkeypatch, tmp_path):
+    events, site, _ = _simulate_cutover(
+        monkeypatch, tmp_path, repeat=True, fail_probe=True, rollback_dsn_slot="mcp2",
+    )
+    assert ("rollback_dsn_verified", "mcp2") in events
+    assert "return 503" in site.read_text()
 
 
 def test_failed_local_nginx_route_automatically_rolls_back(monkeypatch, tmp_path):

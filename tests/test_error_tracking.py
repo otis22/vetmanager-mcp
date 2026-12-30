@@ -33,7 +33,7 @@ def test_handled_connection_capture_uses_only_account_id_tag(monkeypatch):
     monkeypatch.setattr(error_tracking, "_configured", True)
     monkeypatch.setattr(error_tracking.sentry_sdk, "is_initialized", lambda: True)
     with (
-        patch.object(error_tracking.sentry_sdk, "push_scope", return_value=scope_context),
+        patch.object(error_tracking.sentry_sdk, "new_scope", return_value=scope_context),
         patch.object(error_tracking.sentry_sdk, "capture_exception") as capture,
     ):
         error_tracking.capture_handled_connection_failure(RuntimeError("clinic.example secret"), account_id=42)
@@ -112,7 +112,9 @@ def test_configure_error_tracking_initializes_sentry(monkeypatch):
     assert kwargs["dsn"] == "https://public@example.ingest.sentry.io/1"
     assert kwargs["environment"] == "staging"
     assert kwargs["release"] == "vetmanager-mcp@test"
-    assert kwargs["send_default_pii"] is False
+    assert kwargs["auto_session_tracking"] is False
+    assert kwargs["send_client_reports"] is False
+    assert kwargs["spotlight"] is False
     assert kwargs["traces_sample_rate"] == 0.25
     assert kwargs["before_send"] is error_tracking._sanitize_event
     assert kwargs["transport"] is error_tracking.ObservableSentryTransport
