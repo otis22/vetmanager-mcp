@@ -134,6 +134,8 @@ def test_download_and_poll_keep_separate_outcome_paths():
 
 @pytest.mark.asyncio
 async def test_download_security_failure_remains_its_own_failure(monkeypatch, tmp_path):
+    monkeypatch.setattr(stage276, "TEST_DOMAIN", "offline.example")
+    monkeypatch.delenv("REPORT_EXPORT_PROBE_REPORT_ID", raising=False)
     shared = SharedExportRun()
     shared._outcome = ExportStartOutcome(17)
     monkeypatch.setattr(stage276, "patch_runtime_credentials",
