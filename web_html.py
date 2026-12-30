@@ -1379,9 +1379,20 @@ def _render_feedback_history(items: list[dict], next_id: int | None) -> str:
         status = labels[item["status"]]
         date_text = escape(item["submitted_at"][:16].replace("T", " "))
         subject = escape(item.get("subject") or "Обращение")
-        reply = escape(item["reply"]) if item["reply"] else "Ответа пока нет"
+        reply = ("Ответа пока нет" if item["reply"] is None
+                 else escape(item["reply"]) or "Ответ сохранён без текста")
+        previous = item.get("reply_history", [])[1:]
+        history = ""
+        if previous:
+            entries = []
+            for entry in previous:
+                body = escape(entry["reply"]) or "Ответ сохранён без текста"
+                submitted = entry["replied_at"]
+                date_label = f'<time datetime="{escape(submitted)}">{escape(submitted[:10])}</time>' if submitted else ""
+                entries.append(f"<li>{date_label}<p>{body}</p></li>")
+            history = f"<details><summary>Предыдущие ответы</summary><ul>{''.join(entries)}</ul></details>"
         rows.append(f'<li data-feedback-id="{number}"><strong>№ {number} {subject}</strong> · {date_text} UTC · '
-                    f'{status}<p>{reply}</p></li>')
+                    f'{status}<p>{reply}</p>{history}</li>')
     body = f"<ul>{''.join(rows)}</ul>" if rows else "<p>Здесь появятся ваши обращения и ответы на них.</p>"
     navigation = (f'<p><a href="/account?before_feedback_id={escape(str(next_id))}#feedback-history">'
                   'Более ранние обращения</a></p>' if next_id is not None else "")
@@ -1996,7 +2007,7 @@ def render_account_page(
     feedback_success_html = (
         f'<div class="success">{escape(feedback_success)}</div>' if feedback_success else ""
     )
-    feedback_link_text = ("Мои обращения · есть ответы" if any(item.get("reply") for item in feedback_items or ())
+    feedback_link_text = ("Мои обращения · есть ответы" if any(item.get("reply") is not None for item in feedback_items or ())
                           else "Мои обращения")
     feedback_form_html = f"""
         <details class="section-block" id="agent-feedback-section" data-testid="agent-feedback-section">

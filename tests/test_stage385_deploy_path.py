@@ -132,7 +132,7 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
                       fail_probe=False, site_base_url="https://example.org",
                       site_env_style="equals", previous_privacy=False, site_privacy=None,
                       card_rollback_state="clear", protected=False, resume=False,
-                      corrupt_bundle=False, mixed=False, refuse_candidate=False):
+                      corrupt_bundle=False, mixed=False, refuse_candidate=False, ingress_check=None):
     monkeypatch.delenv("SITE_BASE_URL", raising=False)
     live = tmp_path / "live"
     release = live / "releases" / ("a" * 40)
@@ -269,6 +269,8 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
     monkeypatch.setattr(stage385_deploy, "_stateless_protocol_ready", preflight)
     def nginx_smoke(hostname):
         events.append(("nginx_smoke", hostname))
+        if ingress_check is not None:
+            ingress_check()
         if fail_nginx:
             raise TimeoutError("local nginx route failed")
 

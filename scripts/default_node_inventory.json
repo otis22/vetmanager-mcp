@@ -1556,8 +1556,8 @@
     "sha256": "f3dddaa465198b6f179a4414d584e5696f040e8117f402afe685db8921194cef"
   },
   "tests/test_stage507_feedback_replies.py": {
-    "count": 6,
-    "sha256": "51c8d9486a404b4b810064a36a672d064f73b088d5594dd83b1ef73d60bd1b6d"
+    "count": 7,
+    "sha256": "b5e8da38128360932441b5d9527a27bc8b30979bf64e569ed5f3486a014aba12"
   },
   "tests/test_stage510_report_ai_needs_clarification.py": {
     "count": 50,
@@ -1706,6 +1706,10 @@
   "tests/test_stage575_medical_card_image.py": {
     "count": 32,
     "sha256": "9a0cf77f204790d7c249d855be3e1f201f1bb53127019debd2ab8294a9be9aaf"
+  },
+  "tests/test_stage576_feedback_history.py": {
+    "count": 2,
+    "sha256": "fb06cfa2032cdf7f2cabc635c321f8f5f107d28e199460bb9750d3333e448dcf"
   },
   "tests/test_stage87_post_migration.py": {
     "count": 8,
