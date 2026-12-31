@@ -1,8 +1,8 @@
 """Financial entity tools: Payment, ClosingOfInvoices, InvoiceDocument, Cassa, CassaClose."""
 
 import asyncio
-from exceptions import ToolInputError, reportable_error
-from datetime import date, timedelta
+import re
+from datetime import date, datetime, timedelta, timezone
 from time import monotonic
 from typing import Annotated
 from urllib.parse import urlencode
@@ -10,12 +10,15 @@ from urllib.parse import urlencode
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from pydantic import Field
+
+from exceptions import ToolInputError, reportable_error
 from filters import JsonList, OptionalFilterList
 from filters import (
     FILTER_FIELDS_BY_ENTITY,
     Filter,
     build_list_query_params,
     eq as _filter_eq,
+    gt as _filter_gt,
     gte as _filter_gte,
     in_ as _filter_in,
     lt as _filter_lt,
@@ -48,6 +51,46 @@ def _with_invoice_title_guidance(payload: dict) -> dict:
 
 _INVOICE_DOCUMENT_PERIOD_CALL_BUDGET = 1000
 _PeriodGoodIds = Annotated[JsonList[PositiveReferenceIdParam], Field(min_length=1, max_length=20)]
+
+
+_CASH_EXPENSE_PATH = "/rest/api/cassarashod"
+_EXPENSE_PERIOD_INSTANT = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+    r"(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
+)
+_EXPENSE_REST_INSTANT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}")
+_EXPENSE_AMOUNT = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
+
+
+def _cash_expense_period_bound(value: str) -> str:
+    if _EXPENSE_PERIOD_INSTANT.fullmatch(value):
+        try:
+            bound = datetime.fromisoformat(value).astimezone(timezone.utc)
+            return bound.replace(tzinfo=None).isoformat(sep=" ")
+        except (ValueError, OverflowError):
+            pass
+    raise ToolInputError("Use RFC 3339 period bounds with seconds and an explicit time zone offset.")
+
+
+def _cash_expense_page_error() -> ToolError:
+    return reportable_error("Cannot confirm the cash expense order page. Retry with the same period and cursor.")
+
+
+def _cash_expense_rest_date(value: object) -> str:
+    if isinstance(value, str) and _EXPENSE_REST_INSTANT.fullmatch(value):
+        try:
+            return datetime.fromisoformat(value).isoformat() + "Z"
+        except ValueError:
+            pass
+    raise _cash_expense_page_error()
+
+
+def _cash_expense_amount(value: object) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, str) and _EXPENSE_AMOUNT.fullmatch(value):
+        return value
+    raise _cash_expense_page_error()
 
 
 def register(mcp: FastMCP) -> None:
@@ -792,6 +835,76 @@ def register(mcp: FastMCP) -> None:
         """
         payload = await crud_get_by_id("/rest/api/invoiceDocument", doc_id)
         return _with_invoice_title_guidance(payload)
+
+    @mcp.tool
+    async def get_cash_expense_orders(
+        start_at: str,
+        end_before: str,
+        operation_type_id: PositiveReferenceIdParam,
+        limit: LimitParam = 20,
+        after_id: PositiveReferenceIdParam | None = None,
+    ) -> dict:
+        """List cash expense orders (расходные кассовые ордера) by operation ID and order date.
+
+        Use RFC 3339 bounds with an explicit offset and seconds. The start is included
+        and the end is excluded. Returned dates are in UTC. For the next page, keep
+        the filters and use next_after_id. An empty page leaves the operation ID
+        unverified. Orders describe documents and their status, not proof of payment.
+        """
+        start = _cash_expense_period_bound(start_at)
+        end = _cash_expense_period_bound(end_before)
+        if start >= end:
+            raise ToolInputError("The start of the period must precede its end.")
+        filters = [
+            _filter_eq("operation_type_id", operation_type_id),
+            _filter_gte("date", start),
+            _filter_lt("date", end),
+        ]
+        if after_id is not None:
+            filters.append(_filter_gt("id", after_id))
+        response = await crud_list(
+            _CASH_EXPENSE_PATH, limit=limit, offset=0, filters=filters,
+            sort=[{"property": "id", "direction": "ASC"}],
+        )
+        rows, total = extract_list_page(response, endpoint=_CASH_EXPENSE_PATH, entity_key="cassarashod")
+        if total is None or len(rows) != min(limit, total):
+            raise _cash_expense_page_error()
+
+        lower = start.replace(" ", "T") + "Z"
+        upper = end.replace(" ", "T") + "Z"
+        orders = []
+        last_id = after_id or 0
+        for row in rows:
+            order_id = normalize_record_id(row.get("id"), label="cash expense order")
+            operation_id = normalize_record_id(row.get("operation_type_id"), label="cash expense operation")
+            date_value = _cash_expense_rest_date(row.get("date"))
+            status = row.get("status")
+            if (
+                order_id <= last_id or operation_id != operation_type_id
+                or not lower <= date_value < upper
+                or not isinstance(status, str) or status not in _PAYMENT_STATUSES
+            ):
+                raise _cash_expense_page_error()
+            if "summa" not in row or "summa_cashless" not in row:
+                raise _cash_expense_page_error()
+            document_date = row.get("document_date")
+            orders.append({
+                "id": order_id,
+                "date": date_value,
+                "document_date": _cash_expense_rest_date(document_date) if document_date is not None else None,
+                "status": status,
+                "operation_type_id": operation_id,
+                "summa": _cash_expense_amount(row["summa"]),
+                "summa_cashless": _cash_expense_amount(row["summa_cashless"]),
+            })
+            last_id = order_id
+        complete = len(orders) == total
+        return {
+            "orders": orders,
+            "complete": complete,
+            "next_after_id": None if complete else last_id,
+            "operation_type_status": "observed" if orders else "unverified",
+        }
 
     @mcp.tool
     async def get_cassas(

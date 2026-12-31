@@ -147,6 +147,7 @@ TOOL_REQUIRED_SCOPES: dict[str, tuple[str, ...]] = {
     "get_cassa_by_id": (SCOPE_FINANCE_READ,),
     "get_cassa_close_by_id": (SCOPE_FINANCE_READ,),
     "get_cassa_closes": (SCOPE_FINANCE_READ,),
+    "get_cash_expense_orders": (SCOPE_FINANCE_READ,),
     "get_cassas": (SCOPE_FINANCE_READ,),
     "get_cities": (SCOPE_REFERENCE_READ,),
     "get_city_by_id": (SCOPE_REFERENCE_READ,),

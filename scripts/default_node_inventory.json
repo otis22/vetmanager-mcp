@@ -512,8 +512,8 @@
     "sha256": "863f1b37d43a448f26f0c0c03bb5ad768c7c06d25e06fd28e492428dd48cbeb6"
   },
   "tests/test_stage265_denial_reaches_the_agent.py": {
-    "count": 145,
-    "sha256": "5a62fa7fb324752c1d89159dc06d535fe9bf3dbcab2bd52136b2e622eae441eb"
+    "count": 146,
+    "sha256": "5651f17c671875bb2947d0b80dece29cbed4a72ec00ced83f43031f5909130a9"
   },
   "tests/test_stage265_error_text_matching.py": {
     "count": 19,
@@ -1722,6 +1722,10 @@
   "tests/test_stage576_feedback_history.py": {
     "count": 2,
     "sha256": "fb06cfa2032cdf7f2cabc635c321f8f5f107d28e199460bb9750d3333e448dcf"
+  },
+  "tests/test_stage578_cash_expense_orders.py": {
+    "count": 22,
+    "sha256": "15a5ea8c3f97623cd50e02035ec9a671bcf77fdc2b50e9c4624c123b484bd59c"
   },
   "tests/test_stage87_post_migration.py": {
     "count": 8,

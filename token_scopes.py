@@ -294,6 +294,16 @@ def deserialize_token_scopes(raw_value: str | None) -> list[str]:
     return normalized
 
 
+def is_cash_expense_order_path(path: str) -> bool:
+    parts = path.split("?", 1)[0].strip("/").lower().split("/")
+    if parts[:3] != ["rest", "api", "cassarashod"]:
+        return False
+    return len(parts) == 3 or (
+        len(parts) == 4 and parts[3].isascii() and parts[3].isdecimal()
+        and bool(parts[3].lstrip("0"))
+    )
+
+
 def required_scope_for_request(method: str, path: str) -> str | None:
     """Return required coarse-grained scope for one REST request, if known."""
     normalized_method = method.strip().upper()
@@ -307,6 +317,10 @@ def required_scope_for_request(method: str, path: str) -> str | None:
         return None if normalized_method == "GET" else REQUEST_NOT_MAPPED
 
     entity = parts[2]
+    if entity == "cassarashod":
+        if normalized_method == "GET" and is_cash_expense_order_path(path):
+            return SCOPE_FINANCE_READ
+        return REQUEST_NOT_MAPPED
     if entity == "goodtag" and normalized_method in {"POST", "PUT"}:
         return SCOPE_INVENTORY_WRITE if normalized_method == "POST" and len(parts) == 3 else REQUEST_NOT_MAPPED
     if entity == "goodgroup" and normalized_method in {"POST", "PUT"}:

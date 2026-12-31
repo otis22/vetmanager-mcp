@@ -31,7 +31,7 @@ from service_metrics import (
     record_upstream_request,
 )
 from tool_access_registry import SCOPE_DENIED_ERROR_CODE, get_presets_granting_scope
-from token_scopes import REQUEST_NOT_MAPPED, required_scope_for_request
+from token_scopes import REQUEST_NOT_MAPPED, is_cash_expense_order_path, required_scope_for_request
 from upstream_transport import classify_http_status, classify_transport_error
 from vetmanager_auth import VetmanagerAuthContext
 
@@ -461,7 +461,10 @@ class VetmanagerClient:
         cache_key = ""
         entity_tag = self._entity_tag(path)
         upper_method = method.upper()
-        should_cache_get = cache_enabled and upper_method == "GET" and self._should_cache_get(path)
+        cash_expense_read = upper_method == "GET" and is_cash_expense_order_path(path)
+        should_cache_get = (
+            cache_enabled and upper_method == "GET" and not cash_expense_read and self._should_cache_get(path)
+        )
         shared_cache = os.environ.get("MCP_WORKER_SLOTS") == "3"
         cache_generation = None
         if should_cache_get:
@@ -559,6 +562,8 @@ class VetmanagerClient:
                     if timeout is not None:
                         request_kwargs["timeout"] = timeout
                     headers = self._headers()
+                    if cash_expense_read:
+                        headers["X-REST-TIME-ZONE"] = "+00:00"
                     if upper_method in {"POST", "PUT", "DELETE", "PATCH"}:
                         self._write_dispatch_started = True
                     response = await client.request(method, url, headers=headers, **request_kwargs)
@@ -583,7 +588,7 @@ class VetmanagerClient:
                         if remaining is not None and delay + _READ_REQUEST_MIN_REMAINING_SECONDS > remaining:
                             if response.status_code in {502, 503, 504}:
                                 _breaker_resolved = True
-                            self._raise_for_status(response, path=path)
+                            self._raise_for_status(response, path=path, cash_expense_read=cash_expense_read)
                         RUNTIME_LOGGER.debug(
                             "VM upstream retryable status",
                             extra={
@@ -605,11 +610,13 @@ class VetmanagerClient:
                         await _breaker_record_failure(domain_key)
                         _breaker_resolved = True
 
-                    self._raise_for_status(response, path=path)
+                    self._raise_for_status(response, path=path, cash_expense_read=cash_expense_read)
                     if capture_post_response:
                         self.captured_post_response = response.json()
                     await _breaker_record_success(domain_key)
                     _breaker_resolved = True
+                    if cash_expense_read:
+                        return self._cash_expense_payload(response)
                     payload = self.captured_post_response if capture_post_response else response.json()
                     if should_cache_get:
                         entity_name = self._entity_from_path(path)
@@ -738,7 +745,43 @@ class VetmanagerClient:
             ):
                 await _breaker_record_failure(domain_key)
 
-    def _raise_for_status(self, response: httpx.Response, *, path: str = "") -> None:
+    @staticmethod
+    def _cash_expense_payload(response: httpx.Response) -> dict:
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = None
+        if isinstance(payload, dict) and payload.get("success") is True:
+            return payload
+        if isinstance(payload, dict) and payload.get("success") is False:
+            message = "Vetmanager refused the cash expense order request."
+            code = "cash_expense_application_failure"
+        else:
+            message = "Invalid cash expense order response from Vetmanager."
+            code = "cash_expense_invalid_response"
+        status = response.status_code
+        del payload, response
+        raise VetmanagerError(message, status_code=status, error_code=code)
+
+    def _raise_for_status(
+        self, response: httpx.Response, *, path: str = "", cash_expense_read: bool = False
+    ) -> None:
+        if cash_expense_read:
+            status = response.status_code
+            if status == 200:
+                return
+            del response
+            if status == 401:
+                raise AuthError("Vetmanager authentication failed.", status_code=status)
+            if status == 403:
+                raise AuthError("Access forbidden by Vetmanager.", status_code=status)
+            if status == 404:
+                raise NotFoundError("Cash expense order resource not found.", status_code=status)
+            if status >= 500:
+                record_upstream_failure(target="vetmanager_api", reason=classify_http_status(status))
+            raise VetmanagerError(
+                f"Cash expense order request failed (HTTP {status}).", status_code=status
+            )
         if response.status_code == 401:
             try:
                 body = response.json()

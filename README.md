@@ -750,7 +750,7 @@ COMMIT;
 для отдельной продажи учитывайте признак вместе с остальными условиями
 доступности. Для перечня результатов сохраняйте подходящие строки с признаком.
 
-**147 инструментов** по 17 группам:
+**148 инструментов** по 17 группам:
 
 | Группа | Инструменты | Кол-во |
 |--------|-------------|--------|
@@ -759,7 +759,7 @@ COMMIT;
 | Admission | `get_admissions`, `get_admissions_daily_summary`, `get_admission_by_id`, `create_admission`, `update_admission`, `get_client_upcoming_visits`, `get_daily_schedule` | 7 |
 | MedicalCard | `get_medical_cards`, `get_medical_cards_by_date`, `get_medical_cards_by_client_id`, `get_medical_card_by_id`, `open_medical_card_image`, `create_medical_card`, `update_medical_card`, `get_vaccinations`, `get_pet_discharge_history`, `get_laboratory_results` | 10 |
 | Invoice | `get_invoices`, `get_average_invoice`, `get_invoice_by_id`, `update_invoice` | 4 |
-| Finance | `get_payments`, `get_payment_by_id`, `get_client_payment_applications`, `get_revenue_summary`, `get_invoice_documents`, `get_invoice_documents_by_period`, `get_invoice_document_by_id`, `get_closing_of_invoices`, `get_closing_of_invoice_by_id`, `get_cassas`, `get_cassa_by_id`, `get_cassa_closes`, `get_cassa_close_by_id` | 13 |
+| Finance | `get_payments`, `get_payment_by_id`, `get_cash_expense_orders`, `get_client_payment_applications`, `get_revenue_summary`, `get_invoice_documents`, `get_invoice_documents_by_period`, `get_invoice_document_by_id`, `get_closing_of_invoices`, `get_closing_of_invoice_by_id`, `get_cassas`, `get_cassa_by_id`, `get_cassa_closes`, `get_cassa_close_by_id` | 14 |
 | Good | `get_goods`, `get_good_by_id`, `search_invoice_goods`, `get_good_combination`, `calculate_good_combination_price`, `create_good_combination`, `create_good`, `update_good`, `set_good_for_combination` | 9 |
 | User | `get_users`, `get_user_by_id`, `update_user` | 3 |
 | Warehouse | `get_good_groups`, `get_good_group_by_id`, `create_good_group`, `rename_good_group`, `get_good_sale_params`, `get_good_sale_param_by_id`, `get_party_accounts`, `get_party_account_by_id`, `get_party_account_docs`, `get_party_account_doc_by_id`, `get_store_documents`, `get_store_document_by_id`, `get_suppliers`, `get_supplier_by_id`, `create_supplier`, `update_supplier`, `get_good_stock_balance`, `get_good_stock_balance_by_store`, `get_goods_stock_balances`, `update_good_sale_price`, `update_good_sale_markup`, `update_good_sale_price_range`, `set_good_sale_param_status` | 23 |

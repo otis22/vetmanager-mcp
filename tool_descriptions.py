@@ -1010,6 +1010,15 @@ SPECIAL_TOOL_DESCRIPTIONS: dict[str, str] = {
         "Для периода различайте дату платежа и дату счёта. "
         "Domain synonyms: платёж, оплата, поступление, касса, payment."
     ),
+    "get_cash_expense_orders": (
+        "List cash expense orders (расходные кассовые ордера) by operation ID and order date.\n\n"
+        "Use RFC 3339 bounds with an explicit offset and seconds. The start is included\n"
+        "and the end is excluded. Returned dates are in UTC. For the next page, keep\n"
+        "the filters and use next_after_id. An empty page leaves the operation ID\n"
+        "unverified. Orders describe documents and their status, not proof of payment.\n\n"
+        "Domain synonyms: расходный кассовый ордер, расходные кассовые ордера, РКО, "
+        "cash expense order, cash disbursement order."
+    ),
     "get_client_payment_applications": (
         "List payment applications for one client via /rest/api/closingOfInvoices. "
         "Use when the user asks for a client's payments or pet-scoped payment "
