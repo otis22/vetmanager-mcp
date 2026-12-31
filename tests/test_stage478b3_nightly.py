@@ -1,17 +1,22 @@
 """Nightly CI must fail closed and publish only static, sanitized evidence."""
 
+import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 from subprocess import CompletedProcess
 from types import SimpleNamespace
+from unittest.mock import Mock
 from xml.etree import ElementTree as ET
 
 import pytest
 import yaml
 
 from scripts import nightly_regression as nightly
+from scripts import run_isolated_test_suite as isolated
 from scripts.run_isolated_test_suite import group_image_build_required
 
 
@@ -305,7 +310,7 @@ async def test_prepare_derives_token_and_base_url_before_execution(tmp_path, mon
 
 
 def _postprocess_command(tmp_path, *, fault=None, outcome="success", auth_mode="full",
-                         observation="", diagnostics="", evidence_diagnostics="", default_nodes=()):
+                         observation="", diagnostics="", evidence_diagnostics="", default_nodes=(), postgres_nodes=()):
     workflow = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
     step = workflow["jobs"]["nightly"]["steps"][-2]
     assert step["name"] == "Publish triage summary"
@@ -353,9 +358,10 @@ def _postprocess_command(tmp_path, *, fault=None, outcome="success", auth_mode="
         allowed = [f"tests/test_synthetic_{name}.py::Probe::test_works[case]"]
         (scripts / f"{name}_node_inventory.json").write_text(json.dumps(inventory(allowed)))
         xml(archive / f"{name}.xml", allowed)
-    if default_nodes:
-        (evidence / "default-nodes.json").write_text(json.dumps(default_nodes))
-        (scripts / "default_node_inventory.json").write_text(json.dumps(inventory(default_nodes)))
+    for contour, nodes in (("default", default_nodes), ("postgres", postgres_nodes)):
+        if nodes:
+            (evidence / f"{contour}-nodes.json").write_text(json.dumps(nodes))
+            (scripts / f"{contour}_node_inventory.json").write_text(json.dumps(inventory(nodes)))
     for name, allowed in configured["groups"].items():
         failed = name == "read" and outcome == "failure"
         xml(archive / f"{name}.xml", allowed, failed)
@@ -440,9 +446,11 @@ if sys.argv[1:] == ["rev-parse", "--verify", "HEAD"]:
 elif sys.argv[1:] == ["archive", "b"*40, "scripts"]:
     with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as archive:
         archive.add(os.environ["SYNTHETIC_TRACKED"], arcname="scripts")
-elif sys.argv[1:] == ["show", "b"*40 + ":scripts/default_node_inventory.json"]:
+elif len(sys.argv) == 3 and sys.argv[1] == "show" and sys.argv[2] in (
+    "b"*40 + ":scripts/default_node_inventory.json", "b"*40 + ":scripts/postgres_node_inventory.json",
+):
     from pathlib import Path
-    print((Path(os.environ["SYNTHETIC_TRACKED"]) / "default_node_inventory.json").read_text())
+    print((Path(os.environ["SYNTHETIC_TRACKED"]) / Path(sys.argv[2]).name).read_text())
 else:
     raise SystemExit(2)
 """)
@@ -560,7 +568,7 @@ def test_stage539_postprocessing_checks_complete_original_receipt(tmp_path, faul
     assert "archive_unverified" in summary
 
 
-def _stage539_attempt(tmp_path, monkeypatch, scenario, *, read_stop=None):
+def _stage539_attempt(tmp_path, monkeypatch, scenario, *, read_stop=None, postgres_case=None, auth_case=None):
     checkout = tmp_path / "checkout"
     checkout.mkdir()
     manifest = checkout / "manifest.json"
@@ -611,7 +619,7 @@ def _stage539_attempt(tmp_path, monkeypatch, scenario, *, read_stop=None):
     def command(name, argv, path, results):
         code = (aggregate if name == "aggregate" else
                 int((name == "default" and scenario.startswith("default_"))
-                    or (name == "postgres" and scenario == "offline_report")
+                    or (name == "postgres" and (scenario == "offline_report" or postgres_case is not None))
                     or (name == "write-restore" and scenario in {"write_failure", "write_failure_manifest"})
                     or (name == "read" and not legacy and scenario not in {
                         "success", "write_failure_manifest", "read_disagreement"})))
@@ -629,6 +637,28 @@ def _stage539_attempt(tmp_path, monkeypatch, scenario, *, read_stop=None):
                 summary = '{"results":{"cleanup":' + "[" * 20000 + "0" + "]" * 20000 + "}}"
             (directory / "summary.json").write_text(summary)
             (directory / "cleanup.log").touch()
+            if name == "postgres" and postgres_case:
+                from scripts.offline_gate_manifest import inventory
+
+                steps = {"startup": 125, "cleanup": 0} if postgres_case == "startup" else {"postgres": 1, "cleanup": 0}
+                (directory / "summary.json").write_text(json.dumps({
+                    "sha": ("a" if postgres_case == "stale" else "b") * 40,
+                    "steps": steps, "results": steps,
+                }))
+                (directory / "postgres-failure").write_text(
+                    "pytest 2\n" if postgres_case == "mismatch" else "pytest 1\n")
+                raw = directory / "postgres.xml"
+                if postgres_case == "invalid":
+                    raw.write_text("<invalid")
+                elif postgres_case == "linked":
+                    target = raw.rename(path / "detached-postgres.xml")
+                    raw.symlink_to(target)
+                elif postgres_case in ("missing", "startup"):
+                    raw.unlink()
+                inventory_path = checkout / "scripts/postgres_node_inventory.json"
+                inventory_path.parent.mkdir(exist_ok=True)
+                inventory_path.write_text(json.dumps(inventory(
+                    [node if postgres_case != "inventory" else "tests/test_synthetic.py::test_other"])))
             if name == "default" and scenario == "offline_report":
                 (directory / "default.xml").unlink()
                 (directory / "default.xml").mkdir()
@@ -664,15 +694,28 @@ def _stage539_attempt(tmp_path, monkeypatch, scenario, *, read_stop=None):
         elif name in groups:
             path = Path(argv[-1])
             node, = groups[name]
-            if name == "read" and read_stop is not None:
-                index_group, checkout_sha, step_code = read_stop
+            if name == "read" and (read_stop is not None or auth_case is not None):
                 directory = path / "read-0123456789ab"
                 directory.mkdir()
-                (directory / "summary.json").write_text(json.dumps({
-                    "sha": checkout_sha,
-                    "results": {"startup": 125, "cleanup": 0},
-                    "steps": {"startup": step_code, "cleanup": 0},
-                }))
+                if auth_case is None:
+                    index_group, checkout_sha, step_code = read_stop
+                    summary = {"sha": checkout_sha, "results": {"startup": 125, "cleanup": 0},
+                               "steps": {"startup": step_code, "cleanup": 0}}
+                else:
+                    index_group = "read"
+                    pending = auth_case in ("launch_failed", "pending")
+                    auth_exit = 125 if auth_case == "compose_failure" else 1
+                    summary = {"sha": ("a" if auth_case == "stale" else "b") * 40,
+                               "results": {"cleanup": 0},
+                               "steps": {"auth": None if pending else auth_exit, "cleanup": 0}}
+                    if auth_case == "launch_failed":
+                        summary["auth_launch_failed"] = True
+                    if not pending:
+                        summary["results"]["auth"] = auth_exit
+                    if auth_case not in ("launch_failed", "missing", "pending"):
+                        marker = "configuration" if auth_case in ("stale", "compose_failure") else auth_case
+                        (directory / "auth-failure").write_text(marker + "\n")
+                (directory / "summary.json").write_text(json.dumps(summary))
                 (path / "attempts.jsonl").write_text(json.dumps({
                     "group": index_group, "directory": directory.name,
                 }) + "\n")
@@ -1063,6 +1106,248 @@ def test_stage5394_read_stop_uses_only_confirmed_current_step(tmp_path, monkeypa
     assert "read: contour_command_failed (exit 1)" in summary
     assert ("read cleanup: exit 0" in summary) == (case != "invalid_cleanup")
     assert "synthetic-private-message" not in summary
+
+
+@pytest.mark.parametrize(("case", "junit", "substep", "node"), [
+    ("confirmed", "verified", "pytest (exit 1)", True),
+    ("stale", "verified", "unavailable", False),
+    ("mismatch", "verified", "unavailable", True),
+    ("invalid", "invalid", "pytest (exit 1)", False),
+    ("linked", "unverified", "pytest (exit 1)", False),
+    ("missing", "missing", "pytest (exit 1)", False),
+    ("inventory", "verified", "pytest (exit 1)", False),
+    ("startup", "missing", "unavailable", False),
+])
+def test_stage539_postgres_failure_remains_in_fallback(tmp_path, monkeypatch, case, junit, substep, node):
+    dispatch, outputs = _stage539_attempt(tmp_path, monkeypatch, "read_reports", postgres_case=case)
+    assert dispatch["outcome"] == 1 and not dispatch["artifact"]
+    allowed = json.loads((tmp_path / "evidence/postgres-nodes.json").read_bytes())
+    result, publication, summary, _ = _postprocess_command(
+        tmp_path / "publish", fault="missing", outcome="failure", observation=outputs["observation"],
+        diagnostics=outputs["diagnostics"], evidence_diagnostics=outputs["evidence_diagnostics"],
+        postgres_nodes=allowed,
+    )
+    assert result.returncode == 0 and publication == "artifact_ready=false\n"
+    assert "postgres: offline_command_failed (exit 1)" in summary and "postgres cleanup: verified" in summary
+    assert f"- postgres JUnit: {junit}\n" in summary
+    assert f"- postgres failed substep: {substep}\n" in summary
+    assert f"- postgres failed node: {f'`{allowed[0]}`' if node else 'unavailable'}\n" in summary
+    if case == "startup":
+        assert "- postgres failed steps: startup (exit 125)" in summary
+    if case == "linked":
+        assert json.loads(outputs["observation"])["offline_reports_failed"] == []
+    assert "synthetic-private-message" not in summary
+
+
+@pytest.mark.parametrize(("case", "expected"), [
+    ("launch_failed", "launch_failed"),
+    ("pending", "unconfirmed"),
+    ("configuration", "configuration"),
+    ("host_resolution", "host_resolution"),
+    ("token_exchange", "token_exchange"),
+    ("missing", "unconfirmed"),
+    ("compose_failure", "unconfirmed"),
+    ("synthetic-private-message", "unconfirmed"),
+    ("stale", None),
+])
+def test_stage539_read_auth_reason_preserves_failure(tmp_path, monkeypatch, case, expected):
+    dispatch, outputs = _stage539_attempt(tmp_path, monkeypatch, "read_reports", auth_case=case)
+    assert dispatch["outcome"] == 1 and not dispatch["artifact"]
+    assert len(json.loads(outputs["diagnostics"])["blocked"]) == 7
+    result, publication, summary, _ = _postprocess_command(
+        tmp_path / "publish", fault="missing", outcome="failure", observation=outputs["observation"],
+        diagnostics=outputs["diagnostics"], evidence_diagnostics=outputs["evidence_diagnostics"],
+    )
+    assert result.returncode == 0 and publication == "artifact_ready=false\n"
+    if expected is None:
+        assert "- read auth:" not in summary
+    else:
+        assert f"- read auth: {expected}\n" in summary
+    if case not in ("launch_failed", "pending", "stale"):
+        assert f"- read stop: auth (step_failed, exit {125 if case == 'compose_failure' else 1})\n" in summary
+    assert "read cleanup: exit 0" in summary and "read junit: missing" in summary
+    assert "synthetic-private-message" not in summary
+
+
+def test_stage539_publisher_rejects_unverified_postgres_and_auth_fields(tmp_path, monkeypatch):
+    _, outputs = _stage539_attempt(
+        tmp_path, monkeypatch, "read_reports", postgres_case="confirmed", auth_case="configuration",
+    )
+    extension = json.loads(outputs["evidence_diagnostics"])
+    postgres = extension.setdefault("postgres", {"junit": "verified", "failed_steps": {"postgres": 1}})
+    postgres["substep"] = ["synthetic-private-message", 1]
+    postgres["failed_node"] = "tests/test_synthetic.py::test_postgres[synthetic-private-message]"
+    extension["read"]["auth_failure"] = "synthetic-private-message"
+    result, publication, summary, _ = _postprocess_command(
+        tmp_path / "publish", fault="missing", outcome="failure", observation=outputs["observation"],
+        diagnostics=outputs["diagnostics"], evidence_diagnostics=json.dumps(extension, separators=(",", ":")),
+        postgres_nodes=["tests/test_synthetic.py::test_postgres"],
+    )
+    assert result.returncode == 0 and publication == "artifact_ready=false\n"
+    assert "- postgres failed substep: unavailable" in summary
+    assert "- postgres failed node: unavailable" in summary
+    assert "- read auth: unconfirmed" in summary
+    assert "- read stop: auth (step_failed, exit 1)" in summary
+    assert "synthetic-private-message" not in summary
+
+
+def test_stage539_runner_records_auth_launch_without_changing_cleanup(tmp_path, monkeypatch):
+    calls = []
+
+    def output(command, **_kwargs):
+        if command[:2] == ["git", "rev-parse"]:
+            return "b" * 40
+        assert command[-3:] == ["ps", "-a", "-q"]
+        return ""
+
+    def process(command, **_kwargs):
+        if "scripts/prepare_real_test_auth.py" in command:
+            calls.append("auth")
+            raise OSError("synthetic-private-message")
+        if command[-3:] == ["down", "-v", "--remove-orphans"]:
+            calls.append("cleanup")
+        assert "scripts/run_opt_in_real_test_suite.py" not in command
+        return Mock(wait=lambda: 0)
+
+    monkeypatch.setattr(isolated, "resolved_group_environment", lambda _paths: {})
+    monkeypatch.setattr(isolated, "runtime_files", lambda: [])
+    monkeypatch.setattr(isolated, "validate_manifest", lambda *_args: None)
+    monkeypatch.setattr(isolated, "resolve_test_image_id", lambda _compose: "sha256:" + "a" * 64)
+    monkeypatch.setattr(isolated, "subprocess",
+                        SimpleNamespace(check_output=output, Popen=process, STDOUT=subprocess.STDOUT))
+    args = argparse.Namespace(suite="real", group="read", evidence_dir=tmp_path / "read", env_file=[],
+                              aggregate=False, list_groups=False, validate_manifest=False, build=False)
+    lease = Mock(pass_fds=(), owner={"phase": "live"})
+    with ExitStack() as lifetime, pytest.raises(OSError, match="synthetic-private-message"):
+        isolated.run_isolated(args, argparse.ArgumentParser(), lifetime, lease)
+    summary = json.loads(next(args.evidence_dir.glob("read-*/summary.json")).read_bytes())
+    assert calls == ["auth", "cleanup"]
+    assert summary["auth_launch_failed"] is True
+    assert summary["steps"]["auth"] is None and "auth" not in summary["results"]
+    assert summary["steps"]["cleanup"] == summary["results"]["cleanup"] == 0
+    lease.complete.assert_not_called()
+
+
+@pytest.mark.parametrize("stage", ["fingerprint", "pytest", "results", "gate", "ok", "unwritable"])
+def test_stage539_postgres_shell_keeps_commands_and_status(tmp_path, stage):
+    producer = tmp_path / "python"
+    producer.write_text(f"""#!{os.sys.executable}
+import json, os, sys
+args = sys.argv[1:]
+if "--write-fingerprint" in args:
+    stage = "fingerprint"
+elif "pytest" in args:
+    stage = "pytest"
+elif args[0] == "scripts/check_stage424_postgres_results.py":
+    stage = "results"
+else:
+    assert "--starting-fingerprint-file" in args
+    stage = "gate"
+with open(os.environ["SYNTHETIC_TRACE"], "a") as stream:
+    stream.write(json.dumps([stage, args]) + "\\n")
+raise SystemExit(17 if stage == os.environ["FAIL_STAGE"] else 0)
+""")
+    producer.chmod(0o700)
+    receipt = tmp_path / "postgres-failure"
+    if stage == "unwritable":
+        receipt.mkdir()
+    failed = "pytest" if stage == "unwritable" else stage
+    trace = tmp_path / "trace"
+    command = isolated.POSTGRES_COMMAND.replace("/evidence/", str(tmp_path) + "/")
+    result = subprocess.run(
+        ["sh", "-c", command], check=False, capture_output=True,
+        env=dict(os.environ, PATH=str(tmp_path) + os.pathsep + os.environ["PATH"],
+                 FAIL_STAGE=failed, SYNTHETIC_TRACE=str(trace)),
+    )
+    steps = ["fingerprint", "pytest", "results", "gate"]
+    seen = [json.loads(line) for line in trace.read_text().splitlines()]
+    assert [name for name, _ in seen] == (steps if failed == "ok" else steps[:steps.index(failed) + 1])
+    assert result.returncode == (0 if failed == "ok" else 17)
+    assert result.stdout == result.stderr == b""
+    if stage == "ok":
+        assert not receipt.exists()
+    elif stage != "unwritable":
+        assert receipt.read_text() == f"{failed} 17\n"
+
+
+@pytest.mark.parametrize(("case", "marker"), [
+    ("configuration", "configuration"),
+    ("invalid_domain", None),
+    ("host_resolution", "host_resolution"),
+    ("token_exchange", "token_exchange"),
+    ("cleanup", None),
+    ("ambiguous", None),
+    ("success", None),
+])
+def test_stage539_auth_helper_emits_only_known_failures(tmp_path, monkeypatch, capsys, case, marker):
+    import host_resolver
+    import vetmanager_connection_service as service
+    from exceptions import AuthError, HostResolutionError, VetmanagerError
+    from tests import live_test_lifecycle
+
+    calls = []
+
+    async def resolve(domain):
+        assert domain == "synthetic"
+        calls.append("resolve")
+        raise HostResolutionError("synthetic-private-message")
+
+    async def exchange(domain, *, login, password):
+        assert domain == login == password == "synthetic"
+        calls.append("exchange")
+        if case in ("token_exchange", "cleanup"):
+            raise AuthError("synthetic-private-message", status_code=401)
+        if case == "ambiguous":
+            raise VetmanagerError("synthetic-private-message")
+        return "https://synthetic.invalid", "synthetic"
+
+    async def close():
+        calls.append("cleanup")
+        if case == "cleanup":
+            raise RuntimeError("synthetic-private-message")
+
+    for key in ("TEST_DOMAIN", "TEST_API_KEY", "TEST_USER_LOGIN", "TEST_USER_PASSWORD"):
+        monkeypatch.setenv(key, "synthetic")
+    monkeypatch.delenv("TEST_USER_TOKEN", raising=False)
+    if case == "configuration":
+        monkeypatch.delenv("TEST_API_KEY")
+    if case in ("host_resolution", "invalid_domain"):
+        monkeypatch.setenv("TEST_USER_TOKEN", "synthetic")
+    if case == "invalid_domain":
+        monkeypatch.setenv("TEST_DOMAIN", "synthetic invalid")
+        monkeypatch.setattr(host_resolver, "_resolve_vetmanager_host_uncached",
+                            Mock(side_effect=AssertionError("unexpected address lookup")))
+    else:
+        monkeypatch.setattr(host_resolver, "resolve_vetmanager_host", resolve)
+    monkeypatch.setattr(service, "exchange_user_token", exchange)
+    monkeypatch.setattr(live_test_lifecycle, "close_loop_http_clients", close)
+    monkeypatch.setattr("sys.argv", ["prepare_real_test_auth.py", str(tmp_path / "auth.env"), "--require-api"])
+    with monkeypatch.context() as logging_state:
+        import logging
+
+        logging_state.setattr(logging, "disable", lambda *_args: None)
+        script = ROOT / "scripts/prepare_real_test_auth.py"
+        if case == "success":
+            runpy.run_path(str(script), run_name="__main__")
+            assert (tmp_path / "auth.env").read_text().endswith("TEST_USER_TOKEN_BASE_URL=https://synthetic.invalid\n")
+        else:
+            with pytest.raises(SystemExit) as stopped:
+                runpy.run_path(str(script), run_name="__main__")
+            assert stopped.value.code == 1
+            assert not (tmp_path / "auth.env").exists()
+    expected_calls = [] if case in ("configuration", "invalid_domain") else [
+        "resolve" if case == "host_resolution" else "exchange"]
+    assert calls == [*expected_calls, "cleanup"]
+    receipt = tmp_path / "auth-failure"
+    if marker:
+        assert receipt.read_text() == marker + "\n"
+    else:
+        assert not receipt.exists()
+    stderr = capsys.readouterr().err
+    if case == "invalid_domain":
+        host_resolver._resolve_vetmanager_host_uncached.assert_not_called()
+        assert "Test auth preparation failed: VetmanagerError" in stderr
+    assert "synthetic-private-message" not in stderr
 
 
 def test_stage5393_invalid_extension_keeps_legacy_receipt(tmp_path, monkeypatch):

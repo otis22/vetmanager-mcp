@@ -33,6 +33,23 @@ from scripts.test_recovery_supervisor import (
 
 ROOT = Path(__file__).resolve().parents[1]
 
+POSTGRES_COMMAND = r"""
+pg_step() {
+    step=$1
+    shift
+    "$@" || {
+        code=$?
+        (printf '%s %s\n' "$step" "$code" > /evidence/postgres-failure) 2>/dev/null || :
+        return "$code"
+    }
+}
+pg_step fingerprint python scripts/offline_gate_manifest.py postgres --write-fingerprint /evidence/postgres.start &&
+pg_step pytest python -W error -m pytest -q -m postgres --junitxml=/evidence/postgres.xml &&
+pg_step results python scripts/check_stage424_postgres_results.py /evidence/postgres.xml &&
+pg_step gate python scripts/offline_gate_manifest.py postgres --junit /evidence/postgres.xml \
+    --output /evidence/postgres-gate.json --starting-fingerprint-file /evidence/postgres.start
+"""
+
 
 def _config_only_environment():
     env = dict(os.environ, TEST_POSTGRES_PASSWORD="config-only-synthetic",
@@ -337,8 +354,13 @@ def run_isolated(args, parser, lifetime, lease=None):
             code = supervise(command, compose, project, hook, evidence / (name + ".log"), pass_fds=pass_fds)
         else:
             with (evidence / (name + ".log")).open("w") as log:
-                process = subprocess.Popen(command, cwd=ROOT, stdout=log,
-                                           stderr=subprocess.STDOUT, start_new_session=True, pass_fds=pass_fds)
+                try:
+                    process = subprocess.Popen(command, cwd=ROOT, stdout=log,
+                                               stderr=subprocess.STDOUT, start_new_session=True, pass_fds=pass_fds)
+                except OSError:
+                    if name == "auth":
+                        summary["auth_launch_failed"] = True
+                    raise
                 try:
                     code = process.wait()
                 except BaseException:
@@ -437,11 +459,7 @@ def run_isolated(args, parser, lifetime, lease=None):
         if args.suite in ("default", "all"):
             run("default", test_command("python", "scripts/run_default_test_suite.py"))
         if args.suite in ("postgres", "all"):
-            run("postgres", test_command("sh", "-c", "python scripts/offline_gate_manifest.py postgres --write-fingerprint /evidence/postgres.start && "
-                "python -W error -m pytest -q -m postgres --junitxml=/evidence/postgres.xml && "
-                "python scripts/check_stage424_postgres_results.py /evidence/postgres.xml && "
-                "python scripts/offline_gate_manifest.py postgres --junit /evidence/postgres.xml "
-                "--output /evidence/postgres-gate.json --starting-fingerprint-file /evidence/postgres.start"))
+            run("postgres", test_command("sh", "-c", POSTGRES_COMMAND))
         if args.suite in ("real", "all"):
             real_code = run("real", test_command("python", "scripts/run_opt_in_real_test_suite.py",
                                                 real=True, real_junit=True), recovery=True)
