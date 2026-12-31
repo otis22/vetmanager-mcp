@@ -32,6 +32,35 @@ EXCLUDED_PARTS = {
 
 ALLOWLIST: dict[tuple[str, str, str], str] = {
     (
+        "scripts/schedule_release_probe.py", "_transport_check", "import httpx",
+    ): "Loads HTTPX only in the probe, keeping receipt verification usable without runtime dependencies.",
+    (
+        "scripts/schedule_release_probe.py", "_synthetic_response", "import httpx",
+    ): "Keeps the synthetic HTTPX response dependency out of the receipt reader.",
+    (
+        "scripts/schedule_release_probe.py", "_approved_live_fixture",
+        "from scripts.offline_gate_manifest import source_fingerprint",
+    ): "Loads source fingerprinting only when validating a live approval.",
+    (
+        "scripts/schedule_release_probe.py", "_approved_live_fixture",
+        "from scripts.train_handoff import _check_incident_safety",
+    ): "Breaks the cycle with the receipt reader while sharing its incident safety check.",
+    (
+        "scripts/schedule_release_probe.py", "_exercise", "from host_resolver import reset_billing_resolver",
+    ): "Loads resolver dependencies inside the approved exercise and the isolated process environment.",
+    (
+        "scripts/schedule_release_probe.py", "_exercise", "from server import mcp",
+    ): "Registers the server only after the admission check and transport guards are in place.",
+    (
+        "scripts/schedule_release_probe.py", "_exercise", "from tests.runtime_factories import patch_runtime_credentials",
+    ): "Loads the credential fixture only inside the isolated exercise after approval.",
+    (
+        "scripts/schedule_release_probe.py", "_exercise", "from vm_transport.breaker import reset_breakers",
+    ): "Loads the application transport cleanup only inside the approved exercise.",
+    (
+        "scripts/schedule_release_probe.py", "_exercise", "from vm_transport.pool import reset_shared_http_client",
+    ): "Loads the application HTTP pool inside the approved exercise and the isolated process environment.",
+    (
         "scripts/sale_setting_operator.py", "main",
         "from scripts.sale_setting_operator_ru import PublishedRU",
     ): "Breaks the operator CLI -> RU implementation -> shared EU operator cycle.",

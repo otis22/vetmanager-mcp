@@ -17,9 +17,10 @@ from xml.etree import ElementTree as ET
 from scripts.capture_train_handoff import _git_tree, compare_input_details, tracked_input_details
 from scripts.offline_gate_manifest import CONTOURS, MARKERS, inventory, junit_nodes, test_imports
 from scripts.real_group_gate import configured_manifest
+from scripts.schedule_release_probe import PAGES, live_pages, validate_receipt as validate_schedule_get_receipt
 from scripts.train_handoff_core import (
     ArtifactStore, EvidenceError, ManualRequired, applicable_gates, changed_paths,
-    container_command, git_blob, git_output, json_object, run_git, sha256, verify_version,
+    container_command, git_blob, git_output, json_object, relative_artifact_path, run_git, sha256, verify_version,
 )
 from scripts.train_handoff_results import check_junit, check_offline, check_real, read_failed_real, require_success
 from scripts.train_handoff_reviews import check_review_history
@@ -74,6 +75,20 @@ def _file(store: ArtifactStore, hashes: dict, name: str) -> Path:
     return store.path(name)
 
 
+def _observation_paths(receipt: str, digests: dict) -> dict:
+    """Rebase producer names from the directory that holds its sealed receipt."""
+    if not isinstance(digests, dict):
+        raise EvidenceError("observed artifacts must map relative names to digests")
+    root = Path(receipt).parent
+    paths = {}
+    for name, digest in digests.items():
+        path = (root / relative_artifact_path(name)).as_posix()
+        if path in (receipt, receipt + ".log"):
+            raise EvidenceError("observed artifact conflicts with the execution receipt or log")
+        paths[path] = digest
+    return paths
+
+
 def _observed(store: ArtifactStore, hashes: dict, filename: str, *, role: str | None = None,
               repo: Path | None = None, tree: str | None = None, inputs: dict | None = None,
               stdin_digest: str | None = None) -> dict:
@@ -105,7 +120,10 @@ def _observed(store: ArtifactStore, hashes: dict, filename: str, *, role: str | 
         raise EvidenceError("observed initial and final input fingerprints differ")
     if stdin_digest is not None and record.get("stdin_sha256") != stdin_digest:
         raise EvidenceError("observed execution consumed a different input")
-    record["outputs"] = {**record["outputs"], filename + ".log": record["log_sha256"]}
+    record["outputs"] = _observation_paths(filename, record["outputs"])
+    record["outputs"][filename + ".log"] = record["log_sha256"]
+    if "consumed_artifacts" in record:
+        record["consumed_artifacts"] = _observation_paths(filename, record["consumed_artifacts"])
     return record
 
 
@@ -148,8 +166,11 @@ def _bind_observation(store, hashes, gate, run, inputs, repo) -> dict:
             raise EvidenceError("captured producer used a different test image")
     external = {"red", "collection", "attempts", "sanitization"}
     for label, item in run["files"].items():
-        if label not in external and (item not in hashes or observed["outputs"].get(item) != hashes[item]):
+        if label in external:
+            continue
+        if item not in hashes or observed["outputs"].get(item) != hashes[item]:
             raise EvidenceError("report is not a fresh output of the authenticated execution")
+        store.read(item, hashes[item])
     if gate in ("default", "browser", "fast"):
         labels = ("junit",) if gate == "fast" else ("junit", "coverage", "manifest")
         paths = {str(store.path(run["files"][label])) for label in labels}
@@ -962,6 +983,62 @@ def _check_incident_safety(store, hashes, assessment, groups) -> None:
     release_real_scope(groups, incidents, independent)
 
 
+def _verify_schedule_get(repo, store, checkpoint, final, assessment_digest):
+    hashes = checkpoint["files"]
+    profile = final["schedule_get"]
+    receipt = profile["execution"]
+    mode = profile["mode"]
+    if mode not in ("synthetic", "live"):
+        raise EvidenceError("unknown schedule GET execution mode")
+    if receipt != f"schedule-get/{mode}.json":
+        raise EvidenceError("schedule GET execution must use the current profile receipt")
+    fixture_digest = None
+    network = "none"
+    pages = PAGES
+    mounts = ["-v", f"{repo}:/app:ro"]
+    authorization = []
+    assessment = None
+    if mode == "live":
+        name = final.get("real_assessment")
+        if not assessment_digest or hashes.get(name) != assessment_digest:
+            raise ManualRequired("schedule GET needs an independently confirmed resource assessment")
+        assessment = _json_file(store, hashes, name)
+        if any(assessment.get(key) != final[key] for key in ("base", "head", "tree")):
+            raise EvidenceError("schedule GET assessment belongs to another candidate")
+        _check_incident_safety(store, hashes, assessment, ["schedule-get"])
+        fixture_digest = assessment.get("schedule_get_fixture_sha256")
+        if not isinstance(fixture_digest, str) or not re.fullmatch(r"[a-f0-9]{64}", fixture_digest):
+            raise ManualRequired("schedule GET fixture lacks independent confirmation")
+        shape = assessment["schedule_get_fixture_shape"]
+        pages = live_pages(shape["rows"], shape["seam"])
+        network = "bridge"
+        mounts.extend(("-v", f"{store.root}:/evidence:ro"))
+        authorization = ["--assessment", name, "--assessment-sha256", assessment_digest]
+    snapshot = _json_file(store, hashes, final["snapshot"])
+    check_snapshot(snapshot, checkpoint["generation"], final["tree"], checkpoint["started"], checkpoint["sealed"])
+    _check_environment_observations(store, hashes, snapshot, {"default"}, checkpoint["started"])
+    inputs = snapshot["contours"]["default"]
+    image = inputs["image_id"]
+    if assessment is not None and assessment["schedule_get_input_fingerprint"] != inputs["fingerprint"]:
+        raise EvidenceError("schedule GET assessment belongs to different test inputs")
+    observed = _observed(store, hashes, receipt, role="run.schedule-get", repo=repo, tree=final["tree"],
+                         stdin_digest=fixture_digest)
+    if not isinstance(image, str) or not re.fullmatch(r"sha256:[a-f0-9]{64}", image):
+        raise EvidenceError("schedule GET requires an immutable test image")
+    if observed["image_id"] != image or observed["ending_image_id"] != image:
+        raise EvidenceError("schedule GET requires the independently observed image")
+    runner = ["docker", "run", "--rm", "-i", "--network", network, *mounts, "-w", "/app", image,
+              "python", "-B", "-W", "error", "-m", "scripts.schedule_release_probe", mode, *authorization]
+    if (observed["exit"] != 0 or observed["argv"] != runner
+            or observed.get("stdin_sha256") != fixture_digest or observed["checkout"].get("head") != final["head"]
+            or datetime.fromisoformat(observed["started"]) < datetime.fromisoformat(checkpoint["started"])
+            or datetime.fromisoformat(observed["finished"]) > datetime.fromisoformat(checkpoint["sealed"])):
+        raise EvidenceError("schedule GET did not complete on the authenticated candidate")
+    validate_schedule_get_receipt(_json_file(store, hashes, receipt + ".log"), mode, pages)
+    return {"scope": "release", "gate": "schedule-get", "status": "verified", "mode": mode,
+            "full_real": "not_evaluated"}
+
+
 def _verify_window(repo, store, checkpoint, index, window, scope, gates, current, paths, changes,
                    *, release_groups=None, upstream=None, incident_error=None) -> list:
     snapshot = _json_file(store, checkpoint["files"], window["snapshot"])
@@ -1171,6 +1248,15 @@ def verify(repo, store, index_name, generation, checkpoint_hash, base, tree, hea
                             "reason": "unclassified changed paths", "paths": sorted(gaps)})
         gates &= {"default", "postgres", "real", "browser", "visual", "live", "shell"}
         final = {**final, "base": base}
+        if "schedule_get" in final or "scripts/schedule_release_probe.py" in paths:
+            try:
+                row = _verify_schedule_get(repo, store, checkpoint, final, real_assessment_sha256)
+            except ManualRequired as exc:
+                row = {"scope": "release", "gate": "schedule-get", "status": "manual-required", "reason": str(exc)}
+            except (KeyError, TypeError, ValueError) as exc:
+                reason = str(exc) if isinstance(exc, EvidenceError) else "missing or invalid schedule GET evidence"
+                row = {"scope": "release", "gate": "schedule-get", "status": "blocked", "reason": reason}
+            summary.append(row)
         groups = release_real_groups(repo, base_tree, tree, changes)
         manifest = json_object(git_blob(repo, tree, "scripts/real_group_manifest.json"))
         if not gaps:

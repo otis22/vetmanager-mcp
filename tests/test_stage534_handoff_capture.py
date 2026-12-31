@@ -266,7 +266,7 @@ def test_browser_authenticates_the_default_producer(tmp_path, monkeypatch):
 
     files = {"junit": "default.xml", "manifest": "default.json", "coverage": "coverage.xml",
              "collection": "browser.nodes"}
-    hashes = {name: name for name in files.values()}
+    hashes = {name: hashlib.sha256(b"").hexdigest() for name in files.values()}
     image = "sha256:" + "1" * 64
     result = {"exit": 0, "argv": ["docker", "compose", "--profile", "test", "run", "--rm", "test"],
               "image_id": image, "ending_image_id": image,
