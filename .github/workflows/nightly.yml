@@ -271,13 +271,13 @@ jobs:
           import subprocess
           import sys
 
-          def verified_default_node(node, record):
+          def verified_offline_node(contour, node, record):
               if (not isinstance(node, str) or len(node) > 240
                       or not re.fullmatch(r"tests/(?:[A-Za-z0-9_]+/)*test_[A-Za-z0-9_]+\.py"
                                           r"(?:::[A-Za-z_][A-Za-z0-9_]*)*::test_[A-Za-z0-9_]+", node)):
                   return False
               directory = Path(os.environ["RUNNER_TEMP"]) / f"nightly-{record['run']}-{record['attempt']}"
-              path = directory / "default-nodes.json"
+              path = directory / f"{contour}-nodes.json"
               try:
                   if directory.is_symlink() or path.is_symlink() or not path.is_file() or path.stat().st_size > 4 * 1024**2:
                       return False
@@ -290,42 +290,61 @@ jobs:
                   if node not in members or len(members) != len(set(members)):
                       return False
                   expected = json.loads(subprocess.check_output(
-                      ["git", "show", f"{record['checkout']}:scripts/default_node_inventory.json"]))
+                      ["git", "show", f"{record['checkout']}:scripts/{contour}_node_inventory.json"]))
                   return expected.get(name) == {
                       "count": len(members), "sha256": hashlib.sha256("\n".join(members).encode()).hexdigest(),
                   }
               except (OSError, ValueError, AttributeError, RecursionError, subprocess.SubprocessError):
                   return False
 
+          def render_offline(contour, report, record):
+              code = record["commands"][contour]
+              if code is None or not isinstance(report, dict):
+                  return
+              rejected = contour in record["offline_reports_failed"]
+              junit = report.get("junit")
+              states = ("not_checked", "missing", "invalid", "verified")
+              if contour == "postgres":
+                  states += ("unverified",)
+              if junit in states and (junit == "invalid") == rejected:
+                  print(f"- {contour} JUnit: {junit}")
+              if code == 0:
+                  return
+              steps = ("build", "startup", "create-stage385", "create-stage400", "create-stage408", contour, "cleanup")
+              failed = report.get("failed_steps")
+              if (isinstance(failed, dict) and failed.keys() <= set(steps)
+                      and all(type(value) is int and 0 < abs(value) <= 255 for value in failed.values())):
+                  labels = [f"{step} (exit {failed[step]})" for step in steps if step in failed]
+                  print(f"- {contour} failed steps: " + (", ".join(labels) or "unavailable"))
+              else:
+                  failed = {}
+              if contour == "postgres":
+                  substep = report.get("substep")
+                  verified = (isinstance(substep, list) and len(substep) == 2
+                              and substep[0] in ("fingerprint", "pytest", "results", "gate")
+                              and type(substep[1]) is int and 0 < substep[1] <= 255
+                              and substep[1] == failed.get("postgres"))
+                  detail = f"{substep[0]} (exit {substep[1]})" if verified else "unavailable"
+                  print(f"- postgres failed substep: {detail}")
+              node = report.get("failed_node")
+              proved = (junit == "verified" and not rejected and (contour == "default" or "postgres" in failed)
+                        and verified_offline_node(contour, node, record))
+              print(f"- {contour} failed node: {f'`{node}`' if proved else 'unavailable'}")
+
           def render_evidence(record, read_code, reasons):
               text = os.environ.get("NIGHTLY_EVIDENCE_DIAGNOSTICS", "")
               if not text or len(text) > 2048:
                   return
               extra = json.loads(text)
-              if (not isinstance(extra, dict) or set(extra) != {"observation", "default", "read"}
+              if (not isinstance(extra, dict)
+                      or not {"observation", "default", "read"} <= extra.keys() <= {"observation", "default", "postgres", "read"}
                       or json.dumps(extra, separators=(",", ":")) != text
                       or json.dumps(extra["observation"], separators=(",", ":")) != json.dumps(record, separators=(",", ":"))):
                   return
               states = ("not_checked", "missing", "invalid", "verified")
-              default, read = extra["default"], extra["read"]
-              code = record["commands"]["default"]
-              if code is not None and isinstance(default, dict):
-                  junit = default.get("junit")
-                  if junit in states and (junit == "invalid") == ("default" in record["offline_reports_failed"]):
-                      print(f"- default JUnit: {junit}")
-                  if code != 0:
-                      failed_steps = default.get("failed_steps")
-                      steps = ("build", "startup", "create-stage385", "create-stage400",
-                               "create-stage408", "default", "cleanup")
-                      if (isinstance(failed_steps, dict) and failed_steps.keys() <= set(steps)
-                              and all(type(value) is int and value != 0 and -255 <= value <= 255
-                                      for value in failed_steps.values())):
-                          labels = [f"{step} (exit {failed_steps[step]})" for step in steps if step in failed_steps]
-                          print("- default failed steps: " + (", ".join(labels) or "unavailable"))
-                      node = default.get("failed_node")
-                      proved = (junit == "verified" and "default" not in record["offline_reports_failed"]
-                                and verified_default_node(node, record))
-                      print(f"- default failed node: {f'`{node}`' if proved else 'unavailable'}")
+              for contour in ("default", "postgres"):
+                  render_offline(contour, extra.get(contour), record)
+              read = extra["read"]
               if read_code is not None and isinstance(read, dict):
                   cleanup_exit = read.get("cleanup_exit")
                   cleanup_confirmed = type(cleanup_exit) is int and -255 <= cleanup_exit <= 255
@@ -333,6 +352,8 @@ jobs:
                       print(f"- read cleanup: exit {cleanup_exit}")
                   if read_code != 0:
                       failed_step = read.get("failed_step")
+                      auth = read.get("auth_failure")
+                      stopped = None
                       read_steps = ("build", "startup", "create-stage385", "create-stage400",
                                     "create-stage408", "collect", "auth", "real-group", "cleanup")
                       if (isinstance(failed_step, list) and len(failed_step) == 2
@@ -340,9 +361,16 @@ jobs:
                               and 0 < abs(failed_step[1]) <= 255
                               and (failed_step[0] != "cleanup"
                                    or (cleanup_confirmed and failed_step[1] == cleanup_exit))):
-                          print(f"- read stop: {failed_step[0]} (step_failed, exit {failed_step[1]})")
+                          stopped = failed_step[0]
+                          print(f"- read stop: {stopped} (step_failed, exit {failed_step[1]})")
                       else:
                           print("- read stop: unavailable")
+                      if stopped == "auth":
+                          if failed_step[1] != 1 or auth not in ("configuration", "host_resolution", "token_exchange"):
+                              auth = "unconfirmed"
+                          print(f"- read auth: {auth}")
+                      elif (failed_step is None or stopped == "cleanup") and auth in ("launch_failed", "unconfirmed"):
+                          print(f"- read auth: {auth}")
                   for component in ("shard", "junit", "outcome"):
                       if read.get(component) in states:
                           print(f"- read {component}: {read[component]}")

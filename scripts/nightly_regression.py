@@ -22,8 +22,8 @@ from scripts.offline_gate_manifest import inventory
 
 MANIFEST = ROOT / "scripts/real_group_manifest.json"
 COUNTS = ("passed", "failed", "skipped-not-configured", "skipped-error")
-DEFAULT_STEPS = ("build", "startup", "create-stage385", "create-stage400", "create-stage408", "default", "cleanup")
-READ_STEPS = (*DEFAULT_STEPS[:-2], "collect", "auth", "real-group", "cleanup")
+SETUP_STEPS = ("build", "startup", "create-stage385", "create-stage400", "create-stage408")
+READ_STEPS = (*SETUP_STEPS, "collect", "auth", "real-group", "cleanup")
 PUBLIC_NODE = re.compile(r"tests/(?:[A-Za-z0-9_]+/)*test_[A-Za-z0-9_]+\.py"
                          r"(?:::[A-Za-z_][A-Za-z0-9_]*)*::test_[A-Za-z0-9_]+")
 
@@ -254,40 +254,63 @@ def confirmed_step_exit(summary, step):
     return None
 
 
-def default_failed_steps(path):
-    def failed(summary_path):
+def current_summary(path):
+    def checked(summary_path):
         summary = json.loads(summary_path.read_bytes())
         checkout = os.environ.get("NIGHTLY_CHECKOUT", "")
         if not re.fullmatch(r"[0-9a-f]{40}", checkout) or summary["sha"] != checkout:
-            raise ValueError("unverified default status")
-        return {step: code for step in DEFAULT_STEPS if (code := confirmed_step_exit(summary, step))}
+            raise ValueError("unverified isolated status")
+        return summary
 
-    return observed_report(path, failed)[1] or {}
+    return observed_report(path, checked)[1]
 
 
-def read_failed_step(path):
-    def failed(summary_path):
-        summary = json.loads(summary_path.read_bytes())
-        checkout = os.environ.get("NIGHTLY_CHECKOUT", "")
-        if not re.fullmatch(r"[0-9a-f]{40}", checkout) or summary["sha"] != checkout:
-            raise ValueError("unverified read status")
-        for step in READ_STEPS:
-            code = confirmed_step_exit(summary, step)
-            if code:
-                return [step, code]
+def failed_steps(summary, steps):
+    return {step: code for step in steps if (code := confirmed_step_exit(summary, step))}
+
+
+def observed_marker(path, pattern):
+    def checked(marker):
+        with marker.open("rb") as stream:
+            return re.fullmatch(pattern, stream.read(80))
+
+    return observed_report(path, checked)[1]
+
+
+def postgres_substep(directory, code):
+    if not code:
         return None
+    match = observed_marker(directory / "postgres-failure", rb"(fingerprint|pytest|results|gate) ([1-9][0-9]{0,2})\n")
+    if match is not None and int(match[2]) == code:
+        return [match[1].decode("ascii"), code]
+    return None
 
-    return observed_report(path, failed)[1]
+
+def read_failure(directory):
+    summary = current_summary(directory / "summary.json")
+    failures = failed_steps(summary, READ_STEPS)
+    first = next(iter(failures), None)
+    detail = {} if first is None else {"failed_step": [first, failures[first]]}
+    if first == "auth":
+        match = (observed_marker(directory / "auth-failure", rb"(configuration|host_resolution|token_exchange)\n")
+                 if failures[first] == 1 and "real-group" not in summary["steps"] else None)
+        detail["auth_failure"] = match[1].decode("ascii") if match else "unconfirmed"
+    elif first in (None, "cleanup") and isinstance(summary, dict):
+        steps, results = summary.get("steps"), summary.get("results")
+        if (isinstance(steps, dict) and isinstance(results, dict) and steps.get("auth", False) is None
+                and "auth" not in results and "real-group" not in steps and "real-group" not in results):
+            detail["auth_failure"] = "launch_failed" if summary.get("auth_launch_failed") is True else "unconfirmed"
+    return detail
 
 
-def public_default_failure(allowed, failed):
+def public_offline_failure(contour, allowed, failed):
     if not failed:
         return None
 
     def checked_inventory(path):
         return json.loads(path.read_bytes()) == inventory(allowed)
 
-    verified = observed_report(ROOT / "scripts/default_node_inventory.json", checked_inventory)[1]
+    verified = observed_report(ROOT / f"scripts/{contour}_node_inventory.json", checked_inventory)[1]
     if verified:
         return min((node for node in failed if len(node) <= 240 and PUBLIC_NODE.fullmatch(node)), default=None)
     return None
@@ -355,6 +378,7 @@ def main() -> int:
     diagnostics = {"offline_reports_failed": [], "offline_stop": None, "reasons": [],
                    "cleanup": {"default": "not_checked", "postgres": "not_checked"},
                    "default": {"junit": "not_checked", "failed_steps": {}, "failed_node": None},
+                   "postgres": {"junit": "not_checked", "failed_steps": {}, "failed_node": None, "substep": None},
                    "read": {field: "not_checked" for field in ("shard", "junit", "outcome", "agreement")},
                    "read_cleanup_exit": None,
                    "read_sanitize_failed": []}
@@ -384,7 +408,7 @@ def save_observation(results: dict, diagnostics: dict, outcome: int | None) -> N
     details = {"observation": record, "read": None if read.get("status") == "blocked" else read.get("exit"),
                "blocked": [name for name, result in results.items() if result.get("status") == "blocked"],
                "reasons": diagnostics["reasons"], "cleanup": diagnostics["cleanup"]}
-    extension = {"observation": record, "default": diagnostics["default"],
+    extension = {"observation": record, "default": diagnostics["default"], "postgres": diagnostics["postgres"],
                  "read": {**diagnostics["read"], "cleanup_exit": diagnostics["read_cleanup_exit"],
                           "sanitize_failed": diagnostics["read_sanitize_failed"]}}
     try:
@@ -438,14 +462,20 @@ def run_regression(private: Path, results: dict, diagnostics: dict) -> int:
         if codes["inventory"] == 0:
             codes["default"] = run_command("default", [*base, "--suite", "default",
                 "--evidence-dir", str(private / "default")], private, results)
-            default = diagnostics["default"]
             if codes["default"] != 0:
-                default["failed_steps"] = default_failed_steps(private / "default/summary.json")
+                diagnostics["default"]["failed_steps"] = failed_steps(
+                    current_summary(private / "default/summary.json"), (*SETUP_STEPS, "default", "cleanup"))
             codes["postgres"] = run_command("postgres", [*base, "--suite", "postgres",
                 "--evidence-dir", str(private / "postgres")], private, results)
+            if codes["postgres"] != 0:
+                postgres = diagnostics["postgres"]
+                postgres["failed_steps"] = failed_steps(
+                    current_summary(private / "postgres/summary.json"), (*SETUP_STEPS, "postgres", "cleanup"))
+                postgres["substep"] = postgres_substep(private / "postgres", postgres["failed_steps"].get("postgres"))
             if not same_image(image_id, observations=diagnostics["reasons"]):
                 codes["image"] = 1
             for contour in ("default", "postgres"):
+                report = diagnostics[contour]
                 raw = private / contour / f"{contour}.xml"
                 if raw.exists():
                     try:
@@ -457,20 +487,20 @@ def run_regression(private: Path, results: dict, diagnostics: dict) -> int:
                     except (OSError, ValueError, ET.ParseError):
                         diagnostics["offline_reports_failed"].append(contour)
                         codes["artifact"] = 1
-                        if contour == "default":
-                            default["junit"] = "invalid"
+                        report["junit"] = "invalid"
                     except (AttributeError, RecursionError, TypeError):
                         diagnostics["offline_reports_failed"].append(contour)
-                        if contour == "default":
-                            default["junit"] = "invalid"
+                        report["junit"] = "invalid"
                         raise
                     else:
-                        if contour == "default":
-                            default["junit"] = "verified"
-                            if codes["default"] != 0:
-                                default["failed_node"] = public_default_failure(allowed, failed)
-                elif contour == "default":
-                    default["junit"] = "missing"
+                        report["junit"] = "verified"
+                        if contour == "postgres" and observed_report(raw, lambda _: True)[0] != "verified":
+                            report["junit"] = "unverified"
+                        current_failure = contour == "default" or "postgres" in report["failed_steps"]
+                        if codes[contour] != 0 and current_failure and report["junit"] == "verified":
+                            report["failed_node"] = public_offline_failure(contour, allowed, failed)
+                else:
+                    report["junit"] = "missing"
             image_unsafe = codes.get("image") == 1
             default_unsafe = False
             unsafe = (image_unsafe
@@ -512,9 +542,7 @@ def run_regression(private: Path, results: dict, diagnostics: dict) -> int:
                         read = observe_read_evidence(evidence, set(groups[group]), image_id, code)
                         if (code != 0 and latest.get("group") == "read" and not index.is_symlink()
                                 and re.fullmatch(r"read-[0-9a-f]{12}", latest["directory"])):
-                            step = read_failed_step(evidence / "summary.json")
-                            if step is not None:
-                                read["failed_step"] = step
+                            read.update(read_failure(evidence))
                         diagnostics["read"] = read
             aggregate = run_command("aggregate", [*base, "--aggregate", "--evidence-dir",
                 str(group_root)], private, results)

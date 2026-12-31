@@ -1488,8 +1488,8 @@
     "sha256": "f6f8511599e83c5f2b8d350481e1766a1558dfc82846133e7ebdc95a578231f5"
   },
   "tests/test_stage478b3_nightly.py": {
-    "count": 110,
-    "sha256": "1d688e22c80060351695daf982da7ba92e52f198642a50aaa412f8355cd9bfa3"
+    "count": 142,
+    "sha256": "4924ef6855a6b579d17de17662d028b2b30e1d108cc91be93841112c1123e1df"
   },
   "tests/test_stage478b_deploy_baseline.py": {
     "count": 8,
