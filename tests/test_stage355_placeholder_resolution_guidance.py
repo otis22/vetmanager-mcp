@@ -55,7 +55,8 @@ async def test_tool_descriptions_do_not_promise_automatic_resolution() -> None:
         assert "плейсхолдер" in description.lower()
 
 
-def test_landing_faq_explains_private_mode_and_resolution() -> None:
+def test_landing_faq_explains_private_mode_and_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("SITE_BASE_URL", raising=False)
     html = render_landing_page()
     faq = html.split('id="faq"', 1)[1].split("</section>", 1)[0]
     questions = (
@@ -78,9 +79,9 @@ def test_landing_faq_explains_private_mode_and_resolution() -> None:
         "Подставляйте контактные данные — телефон, адрес электронной почты и почтовый адрес — только для меток, полученных из ответа Vetmanager в этом же запросе",
         "так модель не сможет получить контакты перебором идентификаторов.",
         "Значения обезличенных полей видит только пользователь: в модель они не передаются.",
-        "Имена, которые сотрудники вписали в свободный текст, например в заметки медкарты, режим не распознаёт.",
     ):
         assert phrase.lower() in faq.lower()
+    assert re.search(r"некоторые имена в свободном тексте[^.]*фильтр может пропустить\.", faq, re.I)
     assert "Имена подставляются для любых меток" not in faq
     assert "не более 10 секунд на всю подстановку" not in faq
     assert "Персональные данные видит только пользователь, а в модель они не попадают ни на одном этапе." not in faq
@@ -89,6 +90,14 @@ def test_landing_faq_explains_private_mode_and_resolution() -> None:
     assert "privacy-keys-card" not in html
     assert not re.search(r"(?:vm_st_|(?:api[_ -]?key|rest[_ -]?key)\s*[=:]\s*[\"']?\w{8,})", faq, re.I)
     assert not re.search(r"(?:передайте|пришлите|вставьте).{0,40}ключ.{0,25}(?:модел|чат|агент)", faq, re.I)
+
+    legacy_warning = (
+        "Имена, которые сотрудники вписали в свободный текст, например в заметки медкарты, режим не распознаёт."
+    )
+    assert legacy_warning not in faq
+    monkeypatch.setenv("SITE_BASE_URL", "https://drcloudy-mcp.vromanichev.online")
+    eu_faq = render_landing_page().split('id="faq"', 1)[1].split("</section>", 1)[0]
+    assert legacy_warning in eu_faq
 
 
 def test_guidance_has_no_key_literal_or_instruction_to_share_key() -> None:
