@@ -39,6 +39,12 @@ def get_site_base_url() -> str:
     return raw.rstrip("/")
 
 
+def is_ru_public_site() -> bool:
+    """Select RU public web copy without treating invalid configured origins as RU."""
+    origin = os.environ.get("SITE_BASE_URL") or DEFAULT_SITE_BASE_URL
+    return origin.removesuffix("/") == DEFAULT_SITE_BASE_URL
+
+
 def get_mcp_path() -> str:
     """Return normalized public MCP path."""
     raw = (os.environ.get("MCP_PATH") or DEFAULT_MCP_PATH).strip()

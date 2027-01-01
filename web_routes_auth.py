@@ -8,6 +8,7 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import HTMLResponse, RedirectResponse
 
 from exceptions import RateLimitError
+from oauth_metadata import is_ru_public_site
 from observability_logging import RUNTIME_LOGGER
 from privacy_utils import REGISTRATION_ADDRESS_PATH
 from registration_hint import (
@@ -234,11 +235,13 @@ def register_auth_routes(
     @observed_route(mcp, "/login", methods=["GET"], include_in_schema=False)
     async def login_page(request: Request) -> HTMLResponse:
         csrf_token = resolve_csrf_token(request)
+        agent = _selected_agent(request.query_params.get("agent"))
         return html_response(
             request,
             render_login_page(
                 csrf_token=csrf_token,
                 next_url=_safe_next_url(request.query_params.get("next")),
+                selected_chatgpt=agent == "chatgpt" and is_ru_public_site(),
             ),
             with_csrf_cookie=True,
             csrf_token=csrf_token,
@@ -247,6 +250,8 @@ def register_auth_routes(
     @observed_route(mcp, "/login", methods=["POST"], include_in_schema=False)
     async def login_submit(request: Request) -> HTMLResponse | RedirectResponse:
         form = await read_form(request)
+        selected_chatgpt = _selected_agent(form.get("agent")) == "chatgpt" and is_ru_public_site()
+        next_url = _safe_next_url(form.get("next"))
         try:
             validate_csrf_request(request, form.get(CSRF_FIELD_NAME))
         except ValueError as exc:
@@ -257,7 +262,8 @@ def register_auth_routes(
                     csrf_token=csrf_token,
                     error=str(exc),
                     email=form.get("email", ""),
-                    next_url=_safe_next_url(form.get("next")),
+                    next_url=next_url,
+                    selected_chatgpt=selected_chatgpt,
                 ),
                 status_code=403,
                 with_csrf_cookie=True,
@@ -293,7 +299,8 @@ def register_auth_routes(
                     csrf_token=csrf_token,
                     error="Too many login attempts.",
                     email=form.get("email", ""),
-                    next_url=_safe_next_url(form.get("next")),
+                    next_url=next_url,
+                    selected_chatgpt=selected_chatgpt,
                 ),
                 status_code=429,
                 with_csrf_cookie=True,
@@ -330,7 +337,8 @@ def register_auth_routes(
                         csrf_token=csrf_token,
                         error="Too many login attempts.",
                         email=form.get("email", ""),
-                        next_url=_safe_next_url(form.get("next")),
+                        next_url=next_url,
+                        selected_chatgpt=selected_chatgpt,
                     ),
                     status_code=429,
                     with_csrf_cookie=True,
@@ -343,7 +351,8 @@ def register_auth_routes(
                     csrf_token=csrf_token,
                     error="Invalid email or password.",
                     email=form.get("email", ""),
-                    next_url=_safe_next_url(form.get("next")),
+                    next_url=next_url,
+                    selected_chatgpt=selected_chatgpt,
                 ),
                 status_code=401,
                 with_csrf_cookie=True,
@@ -362,9 +371,10 @@ def register_auth_routes(
             },
         )
         record_business_event("web_login_succeeded")
+        destination = next_url or ("/account?agent=chatgpt" if selected_chatgpt else "/account")
         response = redirect_response(
             request,
-            url=_safe_next_url(form.get("next")) or "/account",
+            url=destination,
             status_code=303,
         )
         set_account_session_cookie(response, account.id)

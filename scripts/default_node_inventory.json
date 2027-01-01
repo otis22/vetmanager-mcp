@@ -1727,6 +1727,10 @@
     "count": 22,
     "sha256": "15a5ea8c3f97623cd50e02035ec9a671bcf77fdc2b50e9c4624c123b484bd59c"
   },
+  "tests/test_stage579_chatgpt_handoff.py": {
+    "count": 5,
+    "sha256": "a52a92baa25272606b86ad9f4a67d3bb59f126ac3b7159793c21db3e6ef1ec05"
+  },
   "tests/test_stage87_post_migration.py": {
     "count": 8,
     "sha256": "a57d9b48d50ed35aa08ce1052d8bc74eed75f38064f72945d09ccdb804e83967"

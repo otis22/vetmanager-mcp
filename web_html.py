@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from oauth_metadata import get_mcp_path, get_site_base_url
+from oauth_metadata import get_mcp_path, get_site_base_url, is_ru_public_site
 import re
 from datetime import datetime, timezone
 from html import escape
@@ -1092,11 +1092,17 @@ def render_register_page(
     error_html = f'<div class="error">{escape(error)}</div>' if error else ""
     agent_html = f'<input type="hidden" name="agent" value="{escape(selected_agent)}">' if selected_agent else ""
     hint_html = _render_registration_hint(hint, csrf_token, agent_html) if hint else ""
+    selected_chatgpt = selected_agent == "chatgpt" and is_ru_public_site()
+    login_url = "/login?agent=chatgpt" if selected_chatgpt else "/login"
+    choice_html = (
+        "<p>Вы выбрали ChatGPT. Создайте аккаунт, затем откройте инструкцию подключения в кабинете.</p>"
+        if selected_chatgpt else ""
+    )
     return render_shell(
         "Регистрация аккаунта",
         f"""
         <h1>Регистрация аккаунта</h1>
-        <p>Аккаунт нужен, чтобы подключить клинику и выдать помощнику доступ. Занимает пару минут.</p>
+        <p>Аккаунт нужен, чтобы подключить клинику и выдать помощнику доступ. Занимает пару минут.</p>{choice_html}
         {error_html}
         {hint_html}
         <form method="post" action="/register" data-testid="register-form">
@@ -1112,7 +1118,7 @@ def render_register_page(
           <button type="submit" class="primary" data-testid="register-submit">Создать аккаунт</button>
         </form>
         <div class="actions">
-          <a class="link" href="/login">Уже есть аккаунт</a>
+          <a class="link" href="{login_url}">Уже есть аккаунт</a>
           <a class="link" href="/">На лендинг</a>
         </div>
         """,
@@ -1126,18 +1132,25 @@ def render_login_page(
     error: str | None = None,
     email: str = "",
     next_url: str = "",
+    selected_chatgpt: bool = False,
 ) -> str:
     error_html = f'<div class="error">{escape(error)}</div>' if error else ""
     next_html = f'<input type="hidden" name="next" value="{escape(next_url)}">' if next_url else ""
+    register_url = "/register?agent=chatgpt" if selected_chatgpt else "/register"
+    agent_html = '<input type="hidden" name="agent" value="chatgpt">' if selected_chatgpt else ""
+    choice_html = (
+        "<p>Вы выбрали ChatGPT. Войдите, чтобы открыть инструкцию подключения в кабинете.</p>"
+        if selected_chatgpt else ""
+    )
     return render_shell(
         "Вход в аккаунт",
         f"""
         <h1>Вход в аккаунт</h1>
-        <p>Войдите, чтобы управлять подключением клиники и ключами доступа.</p>
+        <p>Войдите, чтобы управлять подключением клиники и ключами доступа.</p>{choice_html}
         {error_html}
         <form method="post" action="/login" data-testid="login-form">
           {hidden_csrf_input(csrf_token)}
-          {next_html}
+          {next_html}{agent_html}
           <label>Email
             <input type="email" name="email" autocomplete="email" value="{escape(email)}" required data-testid="login-email">
           </label>
@@ -1147,7 +1160,7 @@ def render_login_page(
           <button type="submit" class="primary" data-testid="login-submit">Войти</button>
         </form>
         <div class="actions">
-          <a class="link" href="/register">Создать аккаунт</a>
+          <a class="link" href="{register_url}">Создать аккаунт</a>
           <a class="link" href="/">На лендинг</a>
         </div>
         """,
@@ -1629,6 +1642,17 @@ def render_account_page(
         if selected_agent_label
         else ""
     )
+    if selected_agent == "chatgpt" and is_ru_public_site():
+        if integration_ready:
+            selected_agent_html = (
+                '<p>Вы выбрали ChatGPT. <a class="link" href="#chatgpt-section">'
+                'Открыть инструкцию подключения</a>.</p>'
+            )
+        else:
+            clinic_step = "Восстановите подключение к Vetmanager" if active_connection else "Подключите клинику"
+            selected_agent_html = (
+                f"<p>Вы выбрали ChatGPT. {clinic_step}, затем откройте раздел «Подключения ChatGPT».</p>"
+            )
     activation_state = compute_activation_state(
         active_connection=active_connection,
         integration_health_status=integration_health_status,
