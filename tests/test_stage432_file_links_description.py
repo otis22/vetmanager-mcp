@@ -39,6 +39,15 @@ async def test_medical_card_and_pet_profile_descriptions_explain_file_links():
                      "which files opened and which failed", "Keep file URLs out of feedback"):
         assert guidance in by_id
 
+    for guidance in (
+        "open_medical_card_image",
+        "explicit request to show a JPEG or PNG",
+        "card_id and the selected attachment's image_ref",
+        "presentation=image only when the client supports MCP image results",
+        "the original medical card in Vetmanager, subject to the user's access",
+    ):
+        assert guidance in by_id, f"get_medical_card_by_id: missing {guidance!r}"
+
 
 @pytest.mark.asyncio
 async def test_html_file_link_survives_full_and_description_fields(monkeypatch):
