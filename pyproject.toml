@@ -44,6 +44,8 @@ only-include = [
     "activation_telemetry.py",
     "agent_feedback_service.py",
     "feedback_reply_service.py",
+    "guest_support_protocol.py",
+    "guest_support_service.py",
     "auth",
     "auth_audit.py",
     "bearer_auth.py",
@@ -126,6 +128,7 @@ only-include = [
     "web_routes_auth.py",
     "web_routes_oauth.py",
     "web_routes_system.py",
+    "web_routes_guest_support.py",
     "web_security.py",
 ]
 

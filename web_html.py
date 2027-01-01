@@ -8,6 +8,7 @@ from oauth_metadata import get_mcp_path, get_site_base_url, is_ru_public_site
 import re
 from datetime import datetime, timezone
 from html import escape
+from guest_support_protocol import GUEST_HELP_PATH, get_guest_support_settings
 from first_request_examples import EXAMPLE_DISCLAIMER, FIRST_REQUEST_EXAMPLES
 
 from env_utils import env_email
@@ -1085,6 +1086,12 @@ def _render_registration_hint(view: RegistrationHintView, csrf_token: str, agent
         """
 
 
+def _guest_help_link(topic: str) -> str:
+    if get_guest_support_settings() is None:
+        return ""
+    return f'<a class="link" href="{GUEST_HELP_PATH}?topic={topic}">Помощь со входом и подключением</a>'
+
+
 def render_register_page(
     *, csrf_token: str, error: str | None = None, email: str = "", selected_agent: str = "",
     hint: RegistrationHintView | None = None,
@@ -1120,6 +1127,7 @@ def render_register_page(
         <div class="actions">
           <a class="link" href="{login_url}">Уже есть аккаунт</a>
           <a class="link" href="/">На лендинг</a>
+          {_guest_help_link("connection")}
         </div>
         """,
         noindex=True,
@@ -1162,6 +1170,7 @@ def render_login_page(
         <div class="actions">
           <a class="link" href="{register_url}">Создать аккаунт</a>
           <a class="link" href="/">На лендинг</a>
+          {_guest_help_link("login")}
         </div>
         """,
     )

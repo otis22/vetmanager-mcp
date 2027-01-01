@@ -22,6 +22,8 @@ from feedback_reply_service import (
     FeedbackReplyError, ReplyApproval, ReplyRecipient, ReplyTarget, append_feedback_reply,
     check_feedback_reply, confirm_legacy_reply_author,
 )
+from guest_support_service import clean_guest_text
+from scripts.guest_feedback_operator import GuestRecipient, GuestSlotJournal, run_guest_reply
 from storage import get_database_url, get_session_factory
 
 
@@ -90,11 +92,37 @@ def _approval(control: Path, operation_id: str) -> dict:
 
 
 def _reply_approval(record: dict, operation_id: str) -> ReplyApproval:
-    approval = ReplyApproval(recipient=_recipient(record.pop("recipient")), **record)
+    recipient_record = record.pop("recipient")
+    if recipient_record.get("kind") == "guest":
+        recipient = GuestRecipient(**recipient_record)
+        _uuid(recipient.row_key)
+        if type(recipient.feedback_id) is not int or recipient.feedback_id < 1:
+            raise ValueError("Guest feedback recipient is invalid")
+    else:
+        recipient = _recipient(recipient_record)
+    approval = ReplyApproval(recipient=recipient, **record)
     if (approval.operation_id != operation_id or approval.phase not in ("triage", "release")
             or not _SAFE_LABEL.fullmatch(approval.result_version) or not _DIGEST.fullmatch(approval.body_digest)):
         raise ValueError("Feedback reply approval is invalid")
     return approval
+
+
+def _write_private(path: Path, data: dict) -> None:
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                     prefix=".feedback-reply-", delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            json.dump(data, stream, sort_keys=True)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.replace(temporary, path)
+            fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 class ReplyJournal:
@@ -109,21 +137,7 @@ class ReplyJournal:
             raise ValueError("Feedback operation journal is invalid")
 
     def _save(self) -> None:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.path.parent,
-                                         prefix=".feedback-reply-", delete=False) as stream:
-            temporary = Path(stream.name)
-            try:
-                json.dump(self.data, stream, sort_keys=True)
-                stream.flush()
-                os.fsync(stream.fileno())
-                os.replace(temporary, self.path)
-                fd = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY)
-                try:
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
-            finally:
-                temporary.unlink(missing_ok=True)
+        _write_private(self.path, self.data)
 
     def _find(self, approval: ReplyApproval) -> tuple[dict | None, list[str], str]:
         operations = self.data["operations"]
@@ -166,9 +180,9 @@ async def _run(args, control: Path) -> dict:
     with _operator_lock(control):
         target = _reply_target(control)
         record = _approval(control, args.approval_id)
-        journal = ReplyJournal(control / "journal.json", target)
         async with get_session_factory()() as session:
             if args.command == "confirm-feedback-author":
+                ReplyJournal(control / "journal.json", target)
                 if (record.pop("region"), record.pop("storage_epoch"), record.pop("operator")) != (
                     target.region, target.storage_epoch, target.operator,
                 ):
@@ -182,6 +196,19 @@ async def _run(args, control: Path) -> dict:
                 return {"status": "author_confirmed", "feedback_id": recipient.feedback_id}
 
             approval = _reply_approval(record, args.approval_id)
+            if isinstance(approval.recipient, GuestRecipient):
+                anchor = Path(os.environ["FEEDBACK_GUEST_LEDGER_ANCHOR"])
+                _require_private(anchor.parent, directory=True)
+                if anchor.resolve().is_relative_to(control.resolve()):
+                    raise FeedbackReplyError("Guest witness must be held separately from the reply journal.")
+                ledger_identity = _uuid(os.environ["FEEDBACK_GUEST_LEDGER_ID"])
+                guest_journal = GuestSlotJournal(control / "guest-slots.json", anchor, target, ledger_identity,
+                                                 _read_private, _write_private)
+                guest_body = (clean_guest_text(Path(args.reply_file).read_text(encoding="utf-8"), limit=2000).text
+                              if args.command == "append-feedback-reply" else None)
+                return await run_guest_reply(session, target, approval, guest_body, guest_journal)
+
+            journal = ReplyJournal(control / "journal.json", target)
             body = None
             if args.command == "append-feedback-reply":
                 body = sanitize_text(Path(args.reply_file).read_text(encoding="utf-8"), limit=2000, required=True)

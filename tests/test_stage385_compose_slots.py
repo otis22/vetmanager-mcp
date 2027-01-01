@@ -42,3 +42,14 @@ def test_production_build_context_excludes_local_secrets():
     assert "*.db" in patterns
     assert "*.db.*" in patterns
     assert ".feedback_fingerprint_pepper.*" in patterns
+
+
+def test_guest_environment_reaches_the_three_ru_slots_and_is_cleared_on_eu():
+    keys = {"FEEDBACK_GUEST_MODE", "FEEDBACK_GUEST_RELEASE_SHA", "FEEDBACK_GUEST_SECRET"}
+    ru = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]
+    for slot in SLOTS:
+        assert keys <= set(ru[slot]["environment"])
+        assert "ERROR_TRACKING_RELEASE" not in ru[slot]["environment"]
+    eu = yaml.load((ROOT / "docker-compose.drcloudy.yml").read_text(), Loader=yaml.BaseLoader)["services"]
+    assert all(eu["mcp"]["environment"][key] == "" for key in keys)
+    assert all(eu[slot]["profiles"] == ["drcloudy-disabled"] for slot in ("mcp2", "mcp3"))

@@ -207,7 +207,7 @@ def ru_contour(tmp_path, monkeypatch):
     operator = ru.PublishedRU(root, "https://example.org", history=object(), run=run, site=site)
     monkeypatch.setattr(operator, "_inventory", lambda _: {"protected": True})
     return SimpleNamespace(operator=operator, workers=workers, events=events, controls=controls,
-                           state_bytes=state_bytes, state_path=state_dir / "current.json", site=site)
+                           state_bytes=state_bytes, state_path=state_dir / "current.json", site=site, release=release)
 
 
 def test_ru_prepare_proves_three_stopped_writers_including_a_hard_exit_owner(ru_contour):
@@ -267,6 +267,24 @@ def test_ru_conditional_completion_and_resume_keep_the_published_image_and_state
                for item in ru_contour.workers)
     assert ru_contour.state_path.read_bytes() == ru_contour.state_bytes
     assert sum(event[0] == "sql" for event in ru_contour.events) == 1
+
+
+def test_ru_shutdown_and_resume_preserve_the_guest_ingress_version(ru_contour):
+    contour = ru_contour
+    state = json.loads(contour.state_bytes) | {"guest_ingress_release": SHA}
+    contour.release.state = state
+    contour.release.state_bytes = json.dumps(state).encode()
+    contour.state_path.write_bytes(contour.release.state_bytes)
+    gate = contour.operator.root / "guest-ingress" / SHA
+    active = ru.deployment.render_nginx_site(PROD_SITE, "active", guest_gate=gate)
+    contour.site.write_text(active)
+    identity = contour.operator.prepare()["record"]
+    assert contour.site.read_text() == ru.deployment.render_nginx_site(PROD_SITE, "maintenance", guest_gate=gate)
+    assert "proxy_pass" not in contour.site.read_text()
+    assert all(not worker["State"]["Running"] for worker in contour.workers)
+    assert contour.operator.resume(identity)["status"] == "resumed"
+    assert contour.site.read_text() == active
+    assert contour.state_path.read_bytes() == contour.release.state_bytes
 
 
 def test_ru_failed_resume_fences_the_same_three_workers_and_allows_a_safe_retry(ru_contour, monkeypatch):

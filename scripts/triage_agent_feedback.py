@@ -17,7 +17,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from fastmcp.exceptions import ToolError
-from sqlalchemy import case, delete, func, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 
 from agent_feedback_service import (
     KB_AGENT_STATUSES,
@@ -35,6 +35,7 @@ from storage_models import (
     FEEDBACK_SOURCES,
     FEEDBACK_STATUS_LINKED,
     FEEDBACK_STATUSES,
+    GuestFeedbackTicket,
     KNOWN_ISSUE_STATUSES,
     KnownIssue,
     KnownIssueMatchEvent,
@@ -540,11 +541,20 @@ async def _export(args: argparse.Namespace) -> None:
 
 async def _retention(args: argparse.Namespace) -> None:
     cutoff = _now() - timedelta(days=args.days)
+    guest = select(GuestFeedbackTicket.report_row_key).where(
+        GuestFeedbackTicket.report_row_key == AgentFeedbackReport.reply_row_key,
+    )
     async with get_session_factory()() as session:
         result = await session.execute(
             delete(AgentFeedbackReport)
-            .where(AgentFeedbackReport.status.in_(("ignored", "linked", "triaged")))
-            .where(AgentFeedbackReport.created_at < cutoff)
+            .where(or_(
+                AgentFeedbackReport.status.in_(("ignored", "linked", "triaged"))
+                & (AgentFeedbackReport.created_at < cutoff)
+                & ~guest.exists(),
+                AgentFeedbackReport.reply_row_key.in_(
+                    select(GuestFeedbackTicket.report_row_key).where(GuestFeedbackTicket.expires_at <= _now()),
+                ),
+            ))
         )
         trace_result = await session.execute(
             delete(KnownIssueNoMatchTrace).where(KnownIssueNoMatchTrace.created_at < cutoff)

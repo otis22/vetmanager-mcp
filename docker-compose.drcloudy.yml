@@ -53,6 +53,9 @@ services:
       STORAGE_ENCRYPTION_KEY: ${STORAGE_ENCRYPTION_KEY:?DrCloudy encryption key is required}
       WEB_SESSION_SECRET: ${WEB_SESSION_SECRET:?DrCloudy web session secret is required}
       FEEDBACK_FINGERPRINT_PEPPER: ${FEEDBACK_FINGERPRINT_PEPPER:?DrCloudy feedback pepper is required}
+      FEEDBACK_GUEST_MODE: ""
+      FEEDBACK_GUEST_RELEASE_SHA: ""
+      FEEDBACK_GUEST_SECRET: ""
       METRICS_AUTH_TOKEN: ${METRICS_AUTH_TOKEN:?DrCloudy metrics token is required}
       MCP_TRANSPORT: streamable-http
       MCP_HOST: 0.0.0.0

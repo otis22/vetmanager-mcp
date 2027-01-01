@@ -31,10 +31,12 @@ from scripts.update_env_secret import update_env_secret
 from scripts.availability_probe import _service_health_url
 from scripts.sale_setting_operation_lock import operation_lock, require_operation_owner
 from oauth_metadata import DEFAULT_SITE_BASE_URL
+from guest_support_protocol import GUEST_PATHS, GUEST_SUBMIT_PATH
 
 
 SITE = Path("/etc/nginx/sites-available/vetmanager-mcp.conf")
 SLOTS = {"mcp": 8000, "mcp2": 8001, "mcp3": 8002}
+GUEST_ENV = ("FEEDBACK_GUEST_MODE", "FEEDBACK_GUEST_RELEASE_SHA", "FEEDBACK_GUEST_SECRET")
 UPSTREAMS = """upstream mcp_backend {
     server 127.0.0.1:8000;
     server 127.0.0.1:8001;
@@ -94,6 +96,77 @@ REGISTRATION_PRIVACY_LOCATION = """    location = /register/clinic-address {
     }
 """
 
+GUEST_PATH_PATTERN = "(?:" + "|".join(GUEST_PATHS) + ")"
+GUEST_PRIVATE = """        access_log off;
+        error_log /dev/null;
+        add_header Cache-Control "no-store" always;
+        add_header Referrer-Policy "no-referrer" always;
+"""
+GUEST_PROXY = """        proxy_hide_header Cache-Control;
+        proxy_hide_header Referrer-Policy;
+        proxy_pass http://mcp_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+"""
+
+
+def _guest_gate(live: Path, sha: str) -> Path:
+    if not isinstance(sha, str) or not SHA.fullmatch(sha):
+        raise ValueError("Invalid RU guest release identity")
+    return live / "guest-ingress" / sha
+
+
+def guest_gate_for_state(live: Path, state: dict) -> Path | None:
+    if "guest_ingress_release" not in state:
+        return None
+    sha = state["guest_ingress_release"]
+    if sha != Path(state["release"]).name:
+        raise ValueError("RU guest ingress is bound to a different release")
+    return _guest_gate(live, sha)
+
+
+def _require_guest_gate_closed(gate: Path | None) -> None:
+    if gate is not None and any(os.path.lexists(gate / name) for name in ("read-open", "write-open")):
+        raise RuntimeError("RU guest ingress must be closed during cutover")
+
+
+def _guest_tls_locations(gate: Path, *, active: bool) -> str:
+    if not re.fullmatch(r"/[A-Za-z0-9_./-]+", str(gate)) or ".." in gate.parts:
+        raise ValueError("Invalid RU guest ingress path")
+    locations = []
+    for path in GUEST_PATHS:
+        location = f"    location = {path} {{\n" + GUEST_PRIVATE
+        if active:
+            location += (
+                "        open_file_cache off;\n"
+                "        client_max_body_size 8k;\n"
+                "        client_body_buffer_size 8k;\n"
+                f"        if (!-f {gate}/read-open) {{ return 404; }}\n"
+            )
+            if path == GUEST_SUBMIT_PATH:
+                location += f"        if (!-f {gate}/write-open) {{ return 503; }}\n"
+            location += GUEST_PROXY
+        else:
+            location += "        return 404;\n"
+        locations.append(location + "    }\n")
+    locations.append(
+        f'    location ~ "^{GUEST_PATH_PATTERN}/+$" {{\n'
+        + GUEST_PRIVATE + "        return 404;\n    }\n"
+    )
+    return "".join(locations)
+
+
+def _guest_http_refusal() -> str:
+    return (
+        "\n    error_page 418 = @mcp_guest_https_required;\n"
+        f'    if ($uri ~ "^{GUEST_PATH_PATTERN}/*$") {{ return 418; }}\n'
+        "    location @mcp_guest_https_required {\n"
+        + GUEST_PRIVATE + "        return 404;\n    }\n"
+    )
+
 
 def _run(*args: str, cwd: Path | None = None, env: dict | None = None,
          timeout: int = 120) -> str:
@@ -101,7 +174,8 @@ def _run(*args: str, cwd: Path | None = None, env: dict | None = None,
                           check=True, capture_output=True, text=True).stdout.strip()
 
 
-def render_nginx_site(base: str, mode: str, *, registration_privacy: bool = True) -> str:
+def render_nginx_site(base: str, mode: str, *, registration_privacy: bool = True,
+                      guest_gate: Path | None = None) -> str:
     """Transform the observed TLS site, preserving its Certbot directives."""
     if mode not in {"maintenance", "active"}:
         raise ValueError("Unknown nginx mode")
@@ -131,7 +205,12 @@ def render_nginx_site(base: str, mode: str, *, registration_privacy: bool = True
     if mode == "active" and registration_privacy:
         replacement += REGISTRATION_PRIVACY_LOCATION
     body = body[:locations[0].start()] + "\n" + replacement + body[locations[0].end():]
-    result = base[:start + 1] + body + base[end:]
+    tail = base[end:]
+    if guest_gate is not None:
+        body = "\n" + _guest_tls_locations(guest_gate, active=mode == "active") + body
+        http_start = tail.index("server {") + len("server {")
+        tail = tail[:http_start] + _guest_http_refusal() + tail[http_start:]
+    result = base[:start + 1] + body + tail
     return (UPSTREAMS + result) if mode == "active" else result
 
 
@@ -183,11 +262,39 @@ def _compose(path: Path, project: str, image: str, *args: str, timeout: int = 12
                UID=str(os.getuid() or 1000), GID=str(os.getgid() or 1000),
                REDIS_URL="redis://redis:6379/0", RATE_LIMIT_REQUIRE_REDIS="1",
                STREAMABLE_HTTP_DRAIN_ENABLED="1")
+    for name in GUEST_ENV:
+        env.pop(name, None)
     if site_base_url is not None:
         env["SITE_BASE_URL"] = site_base_url
     return _run("docker", "compose", "--env-file", str(path.parent / ".env"),
                 "-p", project, "-f", str(path), "--profile", "production", *args,
                 cwd=path.parent, env=env, timeout=timeout)
+
+
+def _guest_environment(services: dict, sha: str) -> dict:
+    app = services["mcp"]["environment"]
+    expected = {key: app.get(key) or "" for key in GUEST_ENV}
+    mode, release, secret = (expected[key] for key in GUEST_ENV)
+    if mode:
+        origin = app.get("SITE_BASE_URL") or ""
+        if (mode not in {"enabled", "read-only"} or release != sha or
+                not re.fullmatch(r"[a-f0-9]{64}", secret) or origin.removesuffix("/") != DEFAULT_SITE_BASE_URL):
+            raise RuntimeError("RU guest environment disagrees with the staged release")
+        expected["SITE_BASE_URL"] = origin
+    for slot in SLOTS:
+        environment = services[slot]["environment"]
+        if any((environment.get(key) or "") != value for key, value in expected.items()):
+            raise RuntimeError(f"RU guest environment differs in {slot}")
+    return expected
+
+
+def _require_guest_worker_env(project: str, expected: dict, sha: str) -> None:
+    for slot in SLOTS:
+        values = json.loads(_run("docker", "inspect", "-f", "{{json .Config.Env}}", _container(project, slot)))
+        environment = dict(item.split("=", 1) for item in values)
+        if (any((environment.get(key) or "") != value for key, value in expected.items())
+                or environment.get("ERROR_TRACKING_RELEASE") != sha):
+            raise RuntimeError(f"RU guest runtime environment differs in {slot}")
 
 
 def _site_base_url_override(env_file: Path) -> str | None:
@@ -440,13 +547,23 @@ def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pe
     state_dir.mkdir(mode=0o700, exist_ok=True)
     state_file = state_dir / "current.json"
     state = json.loads(state_file.read_text()) if state_file.exists() else None
+    next_gate = _guest_gate(live, sha)
+    maintenance_gate = next_gate
+    previous_gate = guest_gate_for_state(live, state) if state else None
+    _require_guest_gate_closed(previous_gate)
+    _require_guest_gate_closed(next_gate)
     bundle = state_dir / "rollback" / sha
     recovery_ready = state_dir / f"recover-protected-{sha}"
     if recover_protected:
         if (not state or recovery_ready.is_symlink() or not recovery_ready.is_file()
                 or not recovery_ready.samefile(bundle / "metadata.json")):
             raise RuntimeError("Protected recovery has no verified shutdown receipt")
-        project = json.loads((bundle / "metadata.json").read_text())["project"]
+        receipt = json.loads((bundle / "metadata.json").read_text())
+        if "guest_ingress_release" not in receipt:
+            maintenance_gate = None
+        elif receipt["guest_ingress_release"] != sha:
+            raise RuntimeError("Protected recovery has a different RU guest ingress release")
+        project = receipt["project"]
         old_image = state["image"]
         if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", project) or not IMAGE_ID.fullmatch(old_image):
             raise RuntimeError("Protected recovery has an invalid rollback identity")
@@ -465,8 +582,12 @@ def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pe
         registration_privacy = state.get("registration_privacy", False)
         if type(registration_privacy) is not bool:
             raise RuntimeError("Invalid active nginx registration privacy state")
-        active_before = render_nginx_site(base, "active", registration_privacy=registration_privacy)
-        expected_site = render_nginx_site(base, "maintenance") if recover_protected else active_before
+        active_before = render_nginx_site(base, "active", registration_privacy=registration_privacy,
+                                          guest_gate=previous_gate)
+        expected_site = (
+            render_nginx_site(base, "maintenance", guest_gate=maintenance_gate)
+            if recover_protected else active_before
+        )
         if before != expected_site:
             mode = "Maintenance" if recover_protected else "Active"
             raise RuntimeError(f"{mode} nginx site disagrees with release state")
@@ -477,8 +598,8 @@ def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pe
         base = before
         old_compose = live / "docker-compose.yml"
         slots = ("mcp",)
-    maintenance = render_nginx_site(base, "maintenance")
-    active = render_nginx_site(base, "active")
+    maintenance = render_nginx_site(base, "maintenance", guest_gate=maintenance_gate)
+    active = render_nginx_site(base, "active", guest_gate=next_gate)
     host_match = re.search(r"(?m)^\s*server_name\s+([a-z0-9.-]+);", base)
     if host_match is None:
         raise RuntimeError("Base nginx hostname is missing")
@@ -495,6 +616,8 @@ def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pe
                                       old_image, project, slot_count=len(slots))
     metadata = {"old_image": old_image, "project": project, "old_slots": list(slots),
                 "old_release": str(old_compose.parent), "protected_image": new_image}
+    if maintenance_gate is not None:
+        metadata["guest_ingress_release"] = sha
     if recover_protected:
         _require_recovery_bundle(bundle, live, metadata=metadata, rollback=rollback,
                                  base=base, before=before)
@@ -534,6 +657,7 @@ def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pe
     if recover_protected:
         _require_card_rollback_clear(release_compose)
     resolved = json.loads(release_compose("config", "--format", "json"))
+    guest_environment = _guest_environment(resolved["services"], sha)
     metrics_token = resolved["services"]["mcp"]["environment"].get("METRICS_AUTH_TOKEN")
     if not metrics_token:
         raise RuntimeError("MCP metrics token did not reach the new Compose service")
@@ -562,6 +686,8 @@ def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pe
             _ready(port)
             _stateless_protocol_ready(port)
         _require_worker_images(project, tuple(SLOTS), new_image)
+        _require_guest_worker_env(project, guest_environment, sha)
+        _require_guest_gate_closed(next_gate)
         new_ingress_attempted = True
         _write_site(active, site)
         _nginx_local_smoke(hostname)
@@ -577,6 +703,7 @@ def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pe
             print(f"observability restart failed after app cutover: {exc}", file=sys.stderr)
         state_file.write_text(json.dumps({
             "release": str(release), "image": new_image, "registration_privacy": True,
+            "guest_ingress_release": sha,
         }, indent=2))
         print(f"cutover complete: {sha}; slots=3; rollback={rollback_file}")
     except Exception:
@@ -613,6 +740,7 @@ def _deploy_locked(release: Path, live: Path, sha: str, *, site: Path = SITE, pe
                                  "python", "-c",
                                  "import os, sys; sys.exit(any(os.environ.get(key) != '' for key in sys.argv[1:]))",
                                  *SENTRY_DSN_VARIABLES)
+                    _require_guest_gate_closed(previous_gate)
                     _write_site(before, site)
                     print(f"rolled back to exact image {old_image}", file=sys.stderr)
                 else:

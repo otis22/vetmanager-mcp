@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from request_context import get_current_request_context
+from guest_support_protocol import guest_support_path
 from privacy_utils import (
     allow_registration_network_log,
     mask_ip_to_network,
@@ -52,6 +53,9 @@ _RESERVED_LOG_RECORD_ATTRS = {
     "thread",
     "threadName",
 }
+_CLIENT_ADDRESS_FIELDS = {
+    "client_ip", "x-forwarded-for", "x-real-ip", "remote_addr", "ip_address",
+}
 
 
 def get_log_format() -> str:
@@ -72,9 +76,7 @@ def _extra_fields(record: logging.LogRecord) -> dict[str, Any]:
         if key in _RESERVED_LOG_RECORD_ATTRS or key.startswith("_"):
             continue
         extra[key] = (
-            mask_ip_to_network(value) if key.lower() in {
-                "client_ip", "x-forwarded-for", "x-real-ip", "remote_addr", "ip_address"
-            } else value
+            mask_ip_to_network(value) if key.lower() in _CLIENT_ADDRESS_FIELDS else value
         )
     return extra
 
@@ -233,10 +235,22 @@ class ReportExportPathFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         args = record.args
         if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
+            path = guest_support_path(args[2])
+            if path is not None:
+                if len(args) != 5:
+                    return False
+                record.msg = '%s - "%s %s HTTP/%s" %d'
+                record.args = ("[private]", args[1], path, args[3], args[4])
+                for key in list(record.__dict__):
+                    if key.lower() in _CLIENT_ADDRESS_FIELDS | {"client_addr", "request_line"}:
+                        del record.__dict__[key]
+                return True
             replaced = scrub_registration_hint_path(scrub_report_export_path(args[2]))
             if replaced != args[2]:
                 record.args = args[:2] + (replaced,) + args[3:]
         if isinstance(record.msg, str):
+            if any(guest_support_path(part) is not None for part in record.msg.split()):
+                return False
             record.msg = scrub_registration_hint_path(scrub_report_export_path(record.msg))
         return True
 
