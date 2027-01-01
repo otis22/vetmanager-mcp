@@ -136,6 +136,11 @@ def test_ru_first_admission_blocks_reply_while_automatic_rollback_is_possible(hi
     control = tmp_path / "regional-control"
     control.mkdir(mode=0o700)
     database = make_url(os.environ["DATABASE_URL"])
+    if database.host == "pg":
+        with history_pg.connect() as conn:
+            address = conn.execute(text("SELECT host(inet_server_addr())")).scalar_one()
+        database = database.set(host=address)
+        monkeypatch.setenv("DATABASE_URL", database.render_as_string(hide_password=False))
     _private_json(control / "target.json", {
         "region": "ru", "storage_epoch": str(uuid4()), "system_identifier": "100",
         "database": database.database, "server_address": "192.0.2.1", "schema": "public",
