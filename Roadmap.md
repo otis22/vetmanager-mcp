@@ -228,7 +228,7 @@
 - 539.1 Изолировать проверку и публикацию архива Nightly ([№144](https://github.com/otis22/vetmanager-mcp/pull/144)); базовую сводку сохранил [№149](https://github.com/otis22/vetmanager-mcp/pull/149) — `done`
 - 539.2 Сохранять наблюдаемые исходы и причины остановки при недоступном архиве — `done`
 - 539.3 Сверить первое штатное Nightly с версией 539.2 и уточнить квитанцию Default и read — `done`
-- 539.4 Завершить приёмку [PR №178](https://github.com/otis22/vetmanager-mcp/pull/178) после успешного первого CI и сверить квитанции PostgreSQL и read на следующем штатном Nightly — `in_progress`
+- 539.4 После [PR №178](https://github.com/otis22/vetmanager-mcp/pull/178) поправить тестовый контур PostgreSQL, отдельно разобрать остановку read на auth и подтвердить первый зелёный плановый Nightly с полным охватом и проверенным архивом — `in_progress`
 
 ## Очередь от 18.12.2026
 
