@@ -60,7 +60,7 @@ def test_stage209_public_copy_keeps_direct_cta_and_privacy_contract():
     assert "Подключить за 5 минут" not in html
     assert "Пример ответа" in hero_html
     assert "Логин и пароль от Vetmanager не сохраняются" in html
-    assert "Для связи хранится отдельный защищённый ключ подключения" in html
+    assert "Для связи сервис хранит зашифрованный ключ API Vetmanager" in html
     assert "Данные в примере вымышленные" in html
     assert 'id="developer-onboarding"' in html
     assert 'document.getElementById(window.location.hash.slice(1))' in html
@@ -401,7 +401,7 @@ def test_stage177_landing_mentions_chatgpt_connector_plainly():
     section_html = html.split('data-testid="chatgpt-connector-section"', 1)[1].split("</section>", 1)[0]
     assert "С какими помощниками работает" in section_html
     assert "Для ChatGPT сначала подключите Vetmanager" in section_html
-    assert "Выгрузки отчётов временно хранятся в очищенном виде до трёх суток" in html
+    assert "Файл выгрузки доступен по ссылке до трёх суток" in html
     assert '<a class="inline-link" href="/register">Подключить</a>' in section_html
     assert "Bearer" not in section_html
     assert "API key" not in section_html

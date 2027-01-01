@@ -10,11 +10,71 @@ verbatim so existing test_landing_page.py assertions continue to hold.
 
 from __future__ import annotations
 
-from oauth_metadata import get_mcp_path, get_site_base_url
+from oauth_metadata import get_mcp_path, get_site_base_url, is_ru_public_site
 from html import escape
 from first_request_examples import EXAMPLE_DISCLAIMER, FIRST_REQUEST_EXAMPLES
 
 _DEFAULT_SITE_BASE_URL = "https://vetmanager-mcp.vromanichev.ru"
+
+_RU_DATA_OVERVIEW = """<ul class="section-lede" id="data-overview">
+          <li><strong>Обычный ответ.</strong> Помощник получает данные Vetmanager в пределах выданных прав и выбранного режима.
+            Сервис не ведёт архив обычных ответов. Часть данных он кратко хранит в памяти.
+            Сервис хранит технические сведения об аккаунте, подключении и его использовании.</li>
+          <li><strong>Выгрузка отчёта.</strong> Сервис временно сохраняет CSV. Любой, у кого есть ссылка,
+            может скачать файл до трёх суток с момента подготовки файла, пока действует доступ, с которым её выдали.
+            Если очистка выключена, выгрузка может содержать персональные данные.
+            При включённой очистке фильтр скрывает распознаваемые значения, но часть сведений может остаться.</li>
+          <li><strong>Режим без персональных данных.</strong> Сервис заменяет распознаваемые поля, например ФИО и контакты,
+            метками, когда известна запись. В отчётах и свободном тексте фильтр скрывает распознаваемые сведения.
+            Например, отдельная фамилия в заметке может остаться.</li>
+          <li><strong>Отзыв доступа.</strong> В кабинете отзовите ключ доступа или отключите подключение помощника.
+            После отзыва перестают работать новые запросы и ссылки, выданные через это подключение.
+            Скачанные файлы и полученные ответы останутся у получателя.</li>
+        </ul>"""
+
+_DATA_COPY = {
+    "__HERO_DATA__": (
+        "Для обычных ответов данные клиники не сохраняются. Выгрузки отчётов временно хранятся в очищенном "
+        "виде до трёх суток. Логин и пароль Vetmanager не сохраняются.",
+        'Мы не храним архив обычных ответов. Файл выгрузки доступен по ссылке до трёх суток. '
+        '<a href="#faq">Ваши данные</a>.',
+    ),
+    "__DATA_FOR_ANSWERS__": (
+        "Данные клиники берём только чтобы ответить на вопрос",
+        "Помощник получает данные в пределах выданных прав",
+    ),
+    "__DATA_OVERVIEW__": (
+        '<p class="section-lede">\n          Здесь — ответы о подключении, защите и работе с данными вашей клиники.\n        </p>',
+        _RU_DATA_OVERVIEW,
+    ),
+    "__VETMANAGER_CREDENTIALS__": (
+        "Нет. Логин и пароль от Vetmanager не сохраняются. Для связи хранится отдельный защищённый ключ подключения "
+        "в зашифрованном виде. Данные клиники — записи, приёмы и платежи — не сохраняются: они запрашиваются только "
+        "в момент ответа.",
+        "Нет. Логин и пароль от Vetmanager не сохраняются. Для связи сервис хранит зашифрованный ключ API Vetmanager "
+        "или токен, полученный при входе в Vetmanager.",
+    ),
+    "__PRIVACY_MODE__": (
+        "Это настройка подключения в личном кабинете. Когда она включена, сервис передаёт помощнику метки вместо "
+        "ФИО, телефонов, адресов электронной почты и почтовых адресов клиентов и сотрудников, включая врачей. "
+        "Метка указывает на запись, но не содержит значения:",
+        "Это настройка подключения. Если известна запись, сервис передаёт метки вместо распознаваемых полей, "
+        "например ФИО и контактов. Метка указывает на запись, но не содержит значения:",
+    ),
+    "__PRIVACY_LIMIT__": (
+        "Помощник выполняет расчёты, группировку и построение отчётов по идентификаторам. "
+        "Персональные данные ему недоступны: повторный запрос записи возвращает ту же метку.",
+        "Помощник может группировать записи по меткам. Свободный текст и отчёты фильтруются по распознаваемым признакам.",
+    ),
+    "__ASSISTANT_MASKED_KEY__": (
+        "Это обезличенное подключение. Помощник работает только с метками и формирует ответ без персональных данных.",
+        "Это подключение с очисткой. Помощник может использовать метки в ответах.",
+    ),
+    "__FREE_TEXT_LIMIT__": (
+        "Имена, которые сотрудники вписали в свободный текст, например в заметки медкарты, режим не распознаёт.",
+        "Некоторые имена в свободном тексте, например в заметках медкарты, фильтр может пропустить.",
+    ),
+}
 
 
 def _resolve_site_base_url() -> str:
@@ -1650,7 +1710,7 @@ def render_landing_page(script_nonce: str = "") -> str:
           </div>
           <p class="hero-price"><strong>Бесплатно.</strong> Оплата не нужна ни сейчас, ни потом.</p>
           <p class="hero-fineprint">По умолчанию помощник читает данные и может запускать отчёты. Изменение записей и удаление требуют других прав.</p>
-          <p class="hero-fineprint">Для обычных ответов данные клиники не сохраняются. Выгрузки отчётов временно хранятся в очищенном виде до трёх суток. Логин и пароль Vetmanager не сохраняются.</p>
+          <p class="hero-fineprint">__HERO_DATA__</p>
           <p class="returning-hint">Уже зарегистрированы? <a href="/login">Войти в кабинет</a></p>
           <div class="trust-strip">
             <span class="trust-item">
@@ -1659,7 +1719,7 @@ def render_landing_page(script_nonce: str = "") -> str:
             </span>
             <span class="trust-item">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 18 22 12 16 6"/><path d="M8 6 2 12 8 18"/></svg>
-              Данные клиники берём только чтобы ответить на вопрос
+              __DATA_FOR_ANSWERS__
             </span>
             <span class="trust-item">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/><path d="M22 4 12 14.01l-3-3"/></svg>
@@ -2018,9 +2078,7 @@ claude mcp add --transport http vetmanager &lt;адрес&gt; --header &quot;Aut
       <div class="shell">
         <p class="section-label">Ваши данные</p>
         <h2 class="section-title">Как мы работаем с данными</h2>
-        <p class="section-lede">
-          Здесь — ответы о подключении, защите и работе с данными вашей клиники.
-        </p>
+        __DATA_OVERVIEW__
 
         <details class="disclosure" style="margin-top: 24px;">
           <summary>
@@ -2048,7 +2106,7 @@ claude mcp add --transport http vetmanager &lt;адрес&gt; --header &quot;Aut
           </summary>
           <div class="body">
             <p>
-              Нет. Логин и пароль от Vetmanager не сохраняются. Для связи хранится отдельный защищённый ключ подключения в зашифрованном виде. Данные клиники — записи, приёмы и платежи — не сохраняются: они запрашиваются только в момент ответа.
+              __VETMANAGER_CREDENTIALS__
             </p>
           </div>
         </details>
@@ -2088,13 +2146,13 @@ claude mcp add --transport http vetmanager &lt;адрес&gt; --header &quot;Aut
         <details class="disclosure">
           <summary><span class="ic-pre"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/></svg></span>Что такое режим без персональных данных?<svg class="chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg></summary>
           <div class="body">
-            <p>Это настройка подключения в личном кабинете. Когда она включена, сервис передаёт помощнику метки вместо ФИО, телефонов, адресов электронной почты и почтовых адресов клиентов и сотрудников, включая врачей. Метка указывает на запись, но не содержит значения:</p>
+            <p>__PRIVACY_MODE__</p>
             <ul>
               <li><code>[client:123:last_name]</code> — фамилия клиента с идентификатором 123</li>
               <li><code>[user:5:doctor_name]</code> — ФИО сотрудника с идентификатором 5</li>
               <li><code>[client:123:cell_phone]</code> — мобильный телефон клиента</li>
             </ul>
-            <p>Помощник выполняет расчёты, группировку и построение отчётов по идентификаторам. Персональные данные ему недоступны: повторный запрос записи возвращает ту же метку.</p>
+            <p>__PRIVACY_LIMIT__</p>
           </div>
         </details>
 
@@ -2103,10 +2161,10 @@ claude mcp add --transport http vetmanager &lt;адрес&gt; --header &quot;Aut
           <div class="body">
             <p>Для этого используются два ключа доступа:</p>
             <ul>
-              <li><strong>Ключ 1 — для помощника.</strong> Это обезличенное подключение. Помощник работает только с метками и формирует ответ без персональных данных.</li>
+              <li><strong>Ключ 1 — для помощника.</strong> __ASSISTANT_MASKED_KEY__</li>
               <li><strong>Ключ 2 — для подстановки значений.</strong> Это ключ с полным доступом: REST-ключ Vetmanager или отдельное подключение без обезличивания. Он хранится в защищённом окружении клиники и помощнику не передаётся.</li>
             </ul>
-            <p>Подстановку выполняет отдельная программа после того, как помощник сформировал ответ. Она находит в ответе метки и заменяет их значениями, полученными по второму ключу. Значения обезличенных полей видит только пользователь: в модель они не передаются. Имена, которые сотрудники вписали в свободный текст, например в заметки медкарты, режим не распознаёт.</p>
+            <p>Подстановку выполняет отдельная программа после того, как помощник сформировал ответ. Она находит в ответе метки и заменяет их значениями, полученными по второму ключу. Значения обезличенных полей видит только пользователь: в модель они не передаются. __FREE_TEXT_LIMIT__</p>
           </div>
         </details>
 
@@ -2317,6 +2375,9 @@ claude mcp add --transport http vetmanager &lt;адрес&gt; --header &quot;Aut
         ),
     )
     html = html.replace("__EXAMPLE_DISCLAIMER__", escape(EXAMPLE_DISCLAIMER))
+    ru_copy = is_ru_public_site()
+    for placeholder, (legacy, ru) in _DATA_COPY.items():
+        html = html.replace(placeholder, ru if ru_copy else legacy)
     if base_url != _DEFAULT_SITE_BASE_URL:
         html = html.replace(_DEFAULT_SITE_BASE_URL, base_url)
     if "__MCP_SERVER_URL__" in html:
