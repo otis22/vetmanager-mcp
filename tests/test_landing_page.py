@@ -4,6 +4,7 @@ import httpx
 import pytest
 
 from landing_page import render_landing_page
+from oauth_metadata import DEFAULT_SITE_BASE_URL
 from server import mcp
 
 
@@ -30,14 +31,24 @@ async def test_root_landing_page_renders_product_message():
 
 
 @pytest.mark.asyncio
-async def test_landing_agent_choice_is_mobile_safe_and_uses_simple_copy():
+async def test_landing_agent_choice_is_mobile_safe_and_uses_simple_copy(monkeypatch):
+    monkeypatch.setenv("SITE_BASE_URL", DEFAULT_SITE_BASE_URL)
     app = mcp.http_app(path="/mcp", transport="streamable-http")
     transport = httpx.ASGITransport(app=app)
 
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
         response = await client.get("/")
+        monkeypatch.setenv("SITE_BASE_URL", "https://drcloudy-mcp.vromanichev.online")
+        eu_response = await client.get("/")
 
     html = response.text
+    hero = html.split('<p class="hero-lede">', 1)[1].split("</p>", 1)[0]
+    assert '<a href="#chatgpt-connector">Выбрать помощника</a>' in hero
+    assert html.count('href="#chatgpt-connector"') == 1
+    assert html.count('id="chatgpt-connector"') == 1
+    assert 'id="chatgpt-connector" tabindex="-1"' in html
+    assert 'href="#chatgpt-connector"' not in eu_response.text
+    assert 'id="chatgpt-connector">' in eu_response.text
     assert 'data-testid="agent-choice"' in html
     assert "/register?agent=chatgpt" in html
     assert "/register?agent=claude" in html

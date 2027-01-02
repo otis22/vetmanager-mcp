@@ -567,14 +567,14 @@ def render_landing_page(script_nonce: str = "") -> str:
       font-size: 0.92rem;
       color: var(--ink-400);
     }
-    .returning-hint a {
+    .returning-hint a, .hero-lede a {
       color: var(--ink-700);
       text-decoration: underline;
       text-decoration-color: var(--line-strong);
       text-underline-offset: 3px;
       font-weight: 500;
     }
-    .returning-hint a:hover { text-decoration-color: var(--accent); color: var(--ink-900); }
+    .returning-hint a:hover, .hero-lede a:hover { text-decoration-color: var(--accent); color: var(--ink-900); }
 
     .trust-strip {
       display: flex;
@@ -1705,8 +1705,7 @@ def render_landing_page(script_nonce: str = "") -> str:
           <p class="section-label">Для ветклиник и врачей</p>
           <h1>Ваш ИИ-помощник теперь знает <em>вашу клинику</em></h1>
           <p class="hero-lede">
-            Подключите Vetmanager к ИИ-помощнику, которым вы уже пользуетесь,
-            и спрашивайте о записях, приёмах и выручке обычными словами.
+            __HERO_INTRO__
           </p>
           <div class="cta-row">
             <a class="cta" href="/register">
@@ -1805,7 +1804,7 @@ def render_landing_page(script_nonce: str = "") -> str:
       </div>
     </section>
 
-    <section class="section" id="chatgpt-connector">
+    <section class="section" id="chatgpt-connector"__ASSISTANT_FOCUS__>
       <div class="shell explainer" data-testid="chatgpt-connector-section">
         <div class="label-block">
           <p class="section-label">Ваш выбор</p>
@@ -2383,6 +2382,15 @@ claude mcp add --transport http vetmanager &lt;адрес&gt; --header &quot;Aut
     )
     html = html.replace("__EXAMPLE_DISCLAIMER__", escape(EXAMPLE_DISCLAIMER))
     ru_copy = is_ru_public_site()
+    hero_intro = (
+        'Подключите Vetmanager к своему ИИ-помощнику и спрашивайте о записях, приёмах и выручке. '
+        '<a href="#chatgpt-connector">Выбрать помощника</a>'
+        if ru_copy else
+        "Подключите Vetmanager к ИИ-помощнику, которым вы уже пользуетесь,\n"
+        "            и спрашивайте о записях, приёмах и выручке обычными словами."
+    )
+    html = html.replace("__HERO_INTRO__", hero_intro)
+    html = html.replace("__ASSISTANT_FOCUS__", ' tabindex="-1"' if ru_copy else "")
     for placeholder, (legacy, ru) in _DATA_COPY.items():
         html = html.replace(placeholder, ru if ru_copy else legacy)
     if base_url != _DEFAULT_SITE_BASE_URL:
