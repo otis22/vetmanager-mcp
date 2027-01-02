@@ -278,8 +278,10 @@ class PublishedRU(PublishedEU):
             privacy = release.state.get("registration_privacy", False)
             if type(privacy) is not bool:
                 raise OperatorBlocked("ru_published_privacy_state_unknown")
-            active = deployment.render_nginx_site(base, "active", registration_privacy=privacy)
-            maintenance = deployment.render_nginx_site(base, "maintenance")
+            guest_gate = deployment.guest_gate_for_state(self.root, release.state)
+            active = deployment.render_nginx_site(base, "active", registration_privacy=privacy,
+                                                  guest_gate=guest_gate)
+            maintenance = deployment.render_nginx_site(base, "maintenance", guest_gate=guest_gate)
             if self.site.read_text() != active:
                 raise OperatorBlocked("ru_published_ingress_not_confirmed")
             workers = self._workers(release)

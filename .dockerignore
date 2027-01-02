@@ -17,3 +17,5 @@ data/
 *.pem
 *.key
 !artifacts/known-issues/stage-332/**
+
+.mcp123-work/

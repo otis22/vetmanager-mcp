@@ -20,8 +20,10 @@ from sqlalchemy import func, select, text
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from observability_logging import RUNTIME_LOGGER
+from guest_support_protocol import guest_support_path
 from oauth_service import live_oauth_grant_ids_for_account, is_broad_oauth_full_access_scope
 from request_context import attach_request_context_headers, get_request_context
 from secret_manager import get_storage_encryption_key
@@ -50,6 +52,7 @@ from web_html import display_access_label, display_oauth_access_label, render_ac
 from web_routes_account import register_account_routes
 from web_routes_auth import register_auth_routes
 from web_routes_export import register_export_routes
+from web_routes_guest_support import register_guest_support_routes
 from web_routes_oauth import register_oauth_routes
 from web_routes_system import register_system_routes
 from web_security import (
@@ -161,6 +164,20 @@ def _html_response(
             existing_token=csrf_token or request.cookies.get(CSRF_COOKIE_NAME),
         )
     return response
+
+
+class GuestSlashRefusalMiddleware:
+    """Reject guest path aliases before the router constructs a redirect URL."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["path"].endswith("/") and guest_support_path(scope["path"]):
+            response = _html_response(Request(scope), "Страница недоступна", status_code=404, no_store=True)
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
 
 
 def _redirect_response(
@@ -642,6 +659,8 @@ def register_web_routes(mcp: FastMCP) -> None:
         plain_text_response=_plain_text_response,
         check_storage_readiness=_check_storage_readiness,
     )
+
+    register_guest_support_routes(mcp, observed_route=_observed_custom_route, html_response=_html_response)
 
     register_auth_routes(
         mcp,

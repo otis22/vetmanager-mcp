@@ -816,6 +816,36 @@ class AgentFeedbackReply(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class GuestFeedbackTicket(Base):
+    """Private access proof and one operator reply for an ownerless feedback row."""
+
+    __tablename__ = "guest_feedback_tickets"
+    __table_args__ = (
+        CheckConstraint("region = 'ru' AND topic IN ('login', 'connection')", name="ck_guest_feedback_topic"),
+        CheckConstraint(
+            "(reply IS NULL AND reply_operation IS NULL AND reply_epoch IS NULL AND reply_approval IS NULL) OR "
+            "(reply IS NOT NULL AND reply_operation IS NOT NULL AND reply_epoch IS NOT NULL AND reply_approval IS NOT NULL)",
+            name="ck_guest_feedback_reply",
+        ),
+        UniqueConstraint("intent_nonce", name="uq_guest_feedback_intent"),
+        UniqueConstraint("reply_operation", name="uq_guest_feedback_operation"),
+    )
+
+    report_row_key: Mapped[str] = mapped_column(
+        String(36), ForeignKey("agent_feedback_reports.reply_row_key", ondelete="CASCADE"), primary_key=True,
+    )
+    region: Mapped[str] = mapped_column(String(2))
+    topic: Mapped[str] = mapped_column(String(16))
+    intent_nonce: Mapped[str] = mapped_column(String(64))
+    payload_mac: Mapped[str] = mapped_column(String(64))
+    secret_verifier: Mapped[str] = mapped_column(String(64))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    reply: Mapped[str | None] = mapped_column(Text)
+    reply_operation: Mapped[str | None] = mapped_column(String(36))
+    reply_epoch: Mapped[str | None] = mapped_column(String(36))
+    reply_approval: Mapped[str | None] = mapped_column(String(64))
+
+
 class ReportAiJobRating(Base):
     """Original sanitized Report AI intent and optional agent rating."""
 

@@ -33,7 +33,7 @@ from identifier_aliases import IdentifierAliasMiddleware, public_text
 from tools.invoice_failure_diagnostics import InvoiceFailureDiagnosticsMiddleware
 from placeholder_resolution_guidance import AGENT_RESOLUTION_GUIDANCE
 from vetmanager_client import reset_breakers, reset_shared_http_client
-from web import register_web_routes
+from web import GuestSlashRefusalMiddleware, register_web_routes
 from request_context import RequestContextHeaderMiddleware
 from mcp_transport_observation import MCPTransportObservationMiddleware
 from mcp_bearer_transport import MCPBearerTransportMiddleware
@@ -332,6 +332,11 @@ configure_logging()
 _run_startup_step("configure_error_tracking", configure_error_tracking)
 
 class VetmanagerMCP(FastMCP):
+    def http_app(self, *args, **kwargs):
+        app = super().http_app(*args, **kwargs)
+        app.add_middleware(GuestSlashRefusalMiddleware)
+        return app
+
     async def _list_tools_mcp(self, request: ListToolsRequest) -> ListToolsResult:
         result = await super()._list_tools_mcp(request)
         catalogue = [

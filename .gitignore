@@ -24,3 +24,5 @@ data/
 .claude/scheduled_tasks.lock
 
 /.env.drcloudy
+
+.mcp123-work/

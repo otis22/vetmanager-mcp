@@ -26,6 +26,7 @@ from urllib3.exceptions import (
     TimeoutError as UrllibTimeoutError,
 )
 
+from guest_support_protocol import guest_support_path
 from privacy_utils import REGISTRATION_ADDRESS_PATH, scrub_report_export_path
 from phone_redaction import redact_phone_numbers
 from observability_logging import RUNTIME_LOGGER
@@ -255,12 +256,29 @@ def _is_registration_hint_event(event: dict[str, Any]) -> bool:
     return False
 
 
+def _is_guest_support_event(event: dict[str, Any]) -> bool:
+    transaction = event.get("transaction")
+    if isinstance(transaction, str) and (
+        guest_support_path(transaction.split(" ", 1)[-1]) is not None
+        or transaction.rsplit(".", 1)[-1] in {"guest_help", "guest_submit", "guest_read"}
+    ):
+        return True
+    request = event.get("request")
+    url = request.get("url") if isinstance(request, dict) else None
+    if isinstance(url, str):
+        try:
+            return guest_support_path(urlsplit(url).path) is not None
+        except ValueError:
+            return False
+    return False
+
+
 def _sanitize_transaction(event: dict[str, Any], hint: dict[str, Any] | None) -> dict[str, Any] | None:
-    return None if _is_registration_hint_event(event) else event
+    return None if _is_guest_support_event(event) or _is_registration_hint_event(event) else event
 
 
 def _sanitize_event(event: dict[str, Any], hint: dict[str, Any] | None) -> dict[str, Any] | None:
-    if _is_registration_hint_event(event):
+    if _is_guest_support_event(event) or _is_registration_hint_event(event):
         return None
     tags = event.get("tags")
     if (

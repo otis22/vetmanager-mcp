@@ -3,6 +3,7 @@
 from pathlib import Path
 import json
 import io
+import re
 import secrets
 import subprocess
 import sys
@@ -84,6 +85,37 @@ def test_nginx_candidate_preserves_tls_and_gates_all_routes():
         render_nginx_site("server { location / { return 200; } }", "active")
 
 
+def test_guest_nginx_uses_private_exact_routes_with_independent_cutoffs(tmp_path):
+    gate = tmp_path / "guest-ingress" / ("a" * 40)
+    active = render_nginx_site(PROD_SITE, "active", guest_gate=gate)
+    maintenance = render_nginx_site(PROD_SITE, "maintenance", guest_gate=gate)
+    for rendered in (active, maintenance):
+        http = rendered.rsplit("server {", 1)[1]
+        assert http.index("return 418;") < http.index("return 301 https://$host$request_uri;")
+        alias = re.search(r'location ~ "(.+)" \{', rendered)[1]
+        assert re.fullmatch(alias, "/help/tickets/read//")
+        assert not any(re.fullmatch(alias, path) for path in ("/login/", "/mcp/", "/help/other/"))
+        for path in ("/help", "/help/tickets", "/help/tickets/read"):
+            location = rendered.split(f"location = {path} {{", 1)[1].split("\n    }", 1)[0]
+            assert 'add_header Cache-Control "no-store" always;' in location
+            assert "access_log off;" in location and "error_log /dev/null;" in location
+            if rendered == active:
+                assert f"if (!-f {gate}/read-open) {{ return 404; }}" in location
+                assert ("write-open) { return 503; }" in location) == (path == "/help/tickets")
+                assert "client_max_body_size 8k;" in location
+                assert "proxy_pass http://mcp_backend;" in location
+            else:
+                assert "return 404;" in location and "proxy_pass" not in location
+        assert "location @mcp_guest_https_required {" in http
+    assert stage385_deploy.ACTIVE_LOCATIONS in active
+    assert stage385_deploy.REGISTRATION_PRIVACY_LOCATION in active
+    stage385_deploy._require_guest_gate_closed(gate)
+    gate.mkdir(parents=True)
+    (gate / "write-open").touch()
+    with pytest.raises(RuntimeError, match="RU guest ingress must be closed"):
+        stage385_deploy._require_guest_gate_closed(gate)
+
+
 def test_local_nginx_smoke_rejects_missing_mcp_and_redirect(monkeypatch):
     class Response:
         status = 200
@@ -134,7 +166,8 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
                       site_env_style="equals", previous_privacy=False, site_privacy=None,
                       card_rollback_state="clear", protected=False, resume=False,
                       corrupt_bundle=False, mixed=False, refuse_candidate=False, ingress_check=None,
-                      rollback_dsn_slot=None):
+                      rollback_dsn_slot=None, guest_mode="", guest_drift_slot=None,
+                      previous_guest=False, legacy_bundle=False):
     monkeypatch.delenv("SITE_BASE_URL", raising=False)
     live = tmp_path / "live"
     release = live / "releases" / ("a" * 40)
@@ -150,8 +183,10 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
     site = tmp_path / "site.conf"
     if site_privacy is None:
         site_privacy = previous_privacy
+    previous_gate = live / "guest-ingress" / ("d" * 40) if previous_guest else None
     site.write_text(
-        render_nginx_site(PROD_SITE, "active", registration_privacy=site_privacy) if repeat else PROD_SITE,
+        render_nginx_site(PROD_SITE, "active", registration_privacy=site_privacy, guest_gate=previous_gate)
+        if repeat else PROD_SITE,
     )
     old_image = "sha256:" + "b" * 64
     new_image = "sha256:" + "c" * 64
@@ -165,11 +200,19 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
         previous_state = {"release": str(previous), "image": old_image}
         if previous_privacy:
             previous_state["registration_privacy"] = True
+        if previous_guest:
+            previous_state["guest_ingress_release"] = previous.name
         (state_dir / "current.json").write_text(json.dumps(previous_state))
     events = []
     running_image = old_image
     serving = True
     fail_once = fail_smoke
+    guest_env = {
+        "FEEDBACK_GUEST_MODE": guest_mode,
+        "FEEDBACK_GUEST_RELEASE_SHA": release.name if guest_mode else "",
+        "FEEDBACK_GUEST_SECRET": "e" * 64 if guest_mode else "",
+        "SITE_BASE_URL": site_base_url or DEFAULT_SITE_BASE_URL,
+    }
 
     def current_worker():
         if not serving:
@@ -195,6 +238,12 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
             assert old_image in args
             return "" if protected else "protected"
         if args[:2] == ("docker", "inspect"):
+            if args[3] == "{{json .Config.Env}}":
+                slot = args[-1]
+                events.append(("guest_worker_env", slot))
+                baked = "d" * 40 if slot == guest_drift_slot else release.name
+                return json.dumps([f"{key}={value}" for key, value in guest_env.items()]
+                                  + [f"ERROR_TRACKING_RELEASE={baked}"])
             return old_image if mixed and args[-1] == "mcp3" else running_image
         return ""
 
@@ -235,19 +284,21 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
             return card_rollback_state
         if args == ("config", "--format", "json"):
             token = secrets.token_hex(24)
-            return json.dumps({"services": {"mcp": {"environment": {
-                "METRICS_AUTH_TOKEN": token}}, "availability-probe": {"environment": {
+            services = {slot: {"environment": guest_env | {"METRICS_AUTH_TOKEN": token}}
+                        for slot in stage385_deploy.SLOTS}
+            services["availability-probe"] = {"environment": {
                 "METRICS_AUTH_TOKEN": token, "SITE_BASE_URL":
                 kw.get("site_base_url") if kw.get("site_base_url") is not None else
-                (site_base_url if site_base_url is not None else "")}}}})
+                (site_base_url if site_base_url is not None else "")}}
+            return json.dumps({"services": services})
         return ""
 
     monkeypatch.setattr(stage385_deploy, "_compose", compose)
     monkeypatch.setattr(stage385_deploy, "_backup_pg", lambda project, bundle: (
         events.append(("backup",)) or bundle / "backup"))
     monkeypatch.setattr(stage385_deploy, "_write_site", lambda candidate, path: (
-        events.append(("nginx", "maintenance" if "return 503" in candidate else
-                       "active" if "mcp_session_backend" in candidate else "old")) or
+        events.append(("nginx", "active" if "mcp_session_backend" in candidate else
+                       "maintenance" if "return 503" in candidate else "old")) or
         path.write_text(candidate)))
     def expect_fenced_workers(project, slots):
         assert project == "probe" and slots == tuple(stage385_deploy.SLOTS) and not serving
@@ -290,7 +341,10 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
         assert not (live / "release-state" / "rollback" / release.name).exists()
         assert not any(event[0] in {"nginx", "stop_old", "backup"} for event in events)
         return events, site, old_image
-    if fail_ready or fail_smoke or fail_nginx or fail_preflight or fail_probe or mixed:
+    if guest_drift_slot:
+        with pytest.raises(RuntimeError, match=f"RU guest runtime environment differs in {guest_drift_slot}"):
+            stage385_deploy.deploy(release, live, release.name, site=site, pepper="new")
+    elif fail_ready or fail_smoke or fail_nginx or fail_preflight or fail_probe or mixed:
         with pytest.raises((TimeoutError, RuntimeError),
                            match="slot failed|slot is not stateless|injected internal smoke failure|local nginx route failed|injected availability probe startup failure|mcp3 image disagrees"):
             stage385_deploy.deploy(release, live, release.name, site=site, pepper="new")
@@ -303,6 +357,12 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
 
         assert "return 503" in site.read_text()
         assert not serving
+        if legacy_bundle:
+            metadata = bundle / "metadata.json"
+            legacy = json.loads(metadata.read_text())
+            del legacy["guest_ingress_release"]
+            metadata.write_text(json.dumps(legacy, indent=2))
+            site.write_text(render_nginx_site(PROD_SITE, "maintenance"))
         initial = bundle_contents()
         if corrupt_bundle:
             (bundle / "nginx-before.conf").write_text("unexpected candidate")
@@ -347,7 +407,7 @@ def test_protected_recovery_reuses_bundle_and_checks_unknown_writes(monkeypatch,
     assert events.count(("card_rollback_state",)) == 2
     assert events.count(("fenced_slots",)) == 2
     assert events.count(("nginx", "active")) == 2
-    assert "return 503" not in site.read_text()
+    assert stage385_deploy.ACTIVE_LOCATIONS in site.read_text()
 
 
 def test_protected_recovery_rejects_changed_bundle(monkeypatch, tmp_path):
@@ -383,6 +443,8 @@ def test_compose_up_passes_site_origin_to_subprocess_environment(monkeypatch, tm
     release = tmp_path / "release"
     release.mkdir()
     (release / ".env").write_text("METRICS_AUTH_TOKEN=synthetic\n")
+    for key in stage385_deploy.GUEST_ENV:
+        monkeypatch.setenv(key, "synthetic-shell-value")
     seen = {}
 
     def run(*args, **kwargs):
@@ -395,6 +457,7 @@ def test_compose_up_passes_site_origin_to_subprocess_environment(monkeypatch, tm
                              "up", "-d", "--no-build", "availability-probe",
                              site_base_url="https://old.example")
     assert seen["args"][-4:] == ("up", "-d", "--no-build", "availability-probe")
+    assert set(stage385_deploy.GUEST_ENV).isdisjoint(seen["environment"])
     assert seen["environment"]["SITE_BASE_URL"] == "https://old.example"
 
 
@@ -622,9 +685,46 @@ def test_ru_cutover_persists_privacy_version_after_accepting_expected_nginx(monk
     _, site, _ = _simulate_cutover(monkeypatch, tmp_path, repeat=True, previous_privacy=previous_privacy)
     state = json.loads((tmp_path / "live/release-state/current.json").read_text())
     assert state["registration_privacy"] is True
-    assert site.read_text() == render_nginx_site(PROD_SITE, "active")
+    assert state["guest_ingress_release"] == "a" * 40
+    assert site.read_text() == render_nginx_site(PROD_SITE, "active",
+                                              guest_gate=tmp_path / "live/guest-ingress" / ("a" * 40))
 
 
 def test_ru_cutover_rejects_legacy_nginx_after_privacy_was_deployed(monkeypatch, tmp_path):
     with pytest.raises(RuntimeError, match="disagrees with release state"):
         _simulate_cutover(monkeypatch, tmp_path, repeat=True, previous_privacy=True, site_privacy=False)
+
+
+def test_ru_guest_environment_checked_on_all_slots_before_ingress(monkeypatch, tmp_path):
+    events, _, _ = _simulate_cutover(
+        monkeypatch, tmp_path, guest_mode="enabled", site_base_url=DEFAULT_SITE_BASE_URL,
+    )
+    active = events.index(("nginx", "active"))
+    assert all(events.index(("guest_worker_env", slot)) < active for slot in stage385_deploy.SLOTS)
+
+
+def test_ru_guest_release_mismatch_keeps_maintenance_until_legacy_rollback(monkeypatch, tmp_path):
+    events, site, _ = _simulate_cutover(
+        monkeypatch, tmp_path, guest_mode="enabled", site_base_url=DEFAULT_SITE_BASE_URL,
+        guest_drift_slot="mcp3",
+    )
+    assert ("nginx", "active") not in events
+    assert site.read_text() == PROD_SITE
+
+
+def test_ru_guest_rollback_restores_previously_rendered_active_site(monkeypatch, tmp_path):
+    _, site, _ = _simulate_cutover(
+        monkeypatch, tmp_path, repeat=True, previous_privacy=True, previous_guest=True, fail_smoke=True,
+    )
+    gate = tmp_path / "live/guest-ingress" / ("d" * 40)
+    assert site.read_text() == render_nginx_site(PROD_SITE, "active", guest_gate=gate)
+    assert not (gate / "read-open").exists() and not (gate / "write-open").exists()
+
+
+def test_ru_guest_recovers_from_a_legacy_maintenance_receipt(monkeypatch, tmp_path):
+    _, site, _ = _simulate_cutover(
+        monkeypatch, tmp_path, repeat=True, fail_smoke=True, protected=True, resume=True, legacy_bundle=True,
+    )
+    assert site.read_text() == render_nginx_site(
+        PROD_SITE, "active", guest_gate=tmp_path / "live/guest-ingress" / ("a" * 40),
+    )

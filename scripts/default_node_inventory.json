@@ -980,12 +980,12 @@
     "sha256": "5c147ef82b780d00d442e1ad9ca68d65eceba7112a16428daa2f00134885f7bb"
   },
   "tests/test_stage385_compose_slots.py": {
-    "count": 2,
-    "sha256": "4673f42ab88bb24bd8ed4ee925cd506ba009ed6d663aa161e1b5c7853f7b62f6"
+    "count": 3,
+    "sha256": "5d3bb3bd84e133539598d7ff536bb2efa6817ba973bb7779028c9df806b0c18d"
   },
   "tests/test_stage385_deploy_path.py": {
-    "count": 38,
-    "sha256": "8816f1c50e41b21afb24b6a19d72f18535fbead670f6d451fd4b610b3188646d"
+    "count": 43,
+    "sha256": "8aa09b0121aaeb569afbdda60490553344305d2f19cb79de6b3e71249f44378f"
   },
   "tests/test_stage385_execution_admission.py": {
     "count": 1,
@@ -1684,8 +1684,8 @@
     "sha256": "f33db07e7f5597a7cc530b6cd317a2423b680201954bf2e7ac7b48f3cfa794e7"
   },
   "tests/test_stage564_operator_ru.py": {
-    "count": 44,
-    "sha256": "3c316a1a44605d56c13db772734117f157e4faade829fa2220432cb5d88e8dbf"
+    "count": 45,
+    "sha256": "51c09596c9df01a8f96623d763fe5982eacca6e627878d082fa371ceeac5d885"
   },
   "tests/test_stage564_sale_price_range.py": {
     "count": 63,
@@ -1734,6 +1734,18 @@
   "tests/test_stage580_landing_data_summary.py": {
     "count": 4,
     "sha256": "8b5237b47e21ed652d9a7bd70890250dcdfbe5cb95ed0409dcfce878ad84426e"
+  },
+  "tests/test_stage582_guest_browser.py": {
+    "count": 2,
+    "sha256": "70fa14c6cec6c8a80a91cf943d699140d12d2dab43e96676e44f087b960a40ff"
+  },
+  "tests/test_stage582_guest_storage.py": {
+    "count": 2,
+    "sha256": "5f721388e82e15064523781c5eab8db2abddb58c0a39a6a00b9f6cd2878e920f"
+  },
+  "tests/test_stage582_guest_support.py": {
+    "count": 13,
+    "sha256": "14f2e93cb02f828efd21d3b3a2c896515b4376d49e0e60c5b7ff920d1887b758"
   },
   "tests/test_stage87_post_migration.py": {
     "count": 8,

@@ -83,6 +83,10 @@ def _feedback_timestamp(value: datetime) -> str:
     return value.astimezone(timezone.utc).isoformat()
 
 
+def feedback_public_status(status: str) -> str:
+    return _PUBLIC_FEEDBACK_STATUS.get(status, "received")
+
+
 def _public_feedback(row) -> dict:
     subject = ("Жалоба из кабинета" if row.is_human_web_submission else
                sanitize_text(row.summary, limit=120))
@@ -90,7 +94,7 @@ def _public_feedback(row) -> dict:
         "feedback_id": row.id,
         "submitted_at": _feedback_timestamp(row.created_at),
         "subject": subject,
-        "status": _PUBLIC_FEEDBACK_STATUS.get(row.status, "received"),
+        "status": feedback_public_status(row.status),
         "reply": row.reply,
     }
 
