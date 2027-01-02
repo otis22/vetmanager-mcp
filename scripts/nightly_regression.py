@@ -16,7 +16,7 @@ from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.real_group_gate import configured_manifest
+from scripts.real_group_gate import configured_manifest, latest_attempt_directories
 from scripts.run_isolated_test_suite import resolved_group_environment
 from scripts.offline_gate_manifest import inventory
 
@@ -254,10 +254,12 @@ def confirmed_step_exit(summary, step):
     return None
 
 
-def current_summary(path):
+def current_summary(path, checkout=None):
+    if checkout is None:
+        checkout = os.environ.get("NIGHTLY_CHECKOUT", "")
+
     def checked(summary_path):
         summary = json.loads(summary_path.read_bytes())
-        checkout = os.environ.get("NIGHTLY_CHECKOUT", "")
         if not re.fullmatch(r"[0-9a-f]{40}", checkout) or summary["sha"] != checkout:
             raise ValueError("unverified isolated status")
         return summary
@@ -303,6 +305,10 @@ def read_failure(directory):
     return detail
 
 
+def public_failed_node(failed):
+    return min((node for node in failed if len(node) <= 240 and PUBLIC_NODE.fullmatch(node)), default=None)
+
+
 def public_offline_failure(contour, allowed, failed):
     if not failed:
         return None
@@ -312,19 +318,11 @@ def public_offline_failure(contour, allowed, failed):
 
     verified = observed_report(ROOT / f"scripts/{contour}_node_inventory.json", checked_inventory)[1]
     if verified:
-        return min((node for node in failed if len(node) <= 240 and PUBLIC_NODE.fullmatch(node)), default=None)
+        return public_failed_node(failed)
     return None
 
 
-def observe_read_evidence(directory, allowed, image_id, code):
-    def shard_status(path):
-        shard = json.loads(path.read_bytes())
-        test, cleanup = shard["results"]["test"], shard["results"]["cleanup"]
-        if (shard["group"] != "read" or len(shard["nodes"]) != len(allowed) or set(shard["nodes"]) != allowed
-                or shard["image_id"] != image_id or type(cleanup) is not int or cleanup != 0
-                or type(test) is not int or (test == 0) != (code == 0)):
-            raise ValueError("invalid read shard")
-
+def observe_read_reports(directory, allowed, code):
     def junit_status(path):
         expected = expected_cases(allowed)
         cases = list(ET.parse(path).getroot().iter("testcase"))
@@ -348,12 +346,41 @@ def observe_read_evidence(directory, allowed, image_id, code):
             raise ValueError("invalid read outcome")
         return nodes
 
-    shard = observed_report(directory / "shard.json", shard_status)[0]
     junit, from_junit = observed_report(directory / "read.xml", junit_status)
     outcome, from_outcome = observed_report(directory / "read.outcome.json", outcome_status)
     agreement = "not_checked" if junit != "verified" or outcome != "verified" else (
         "verified" if from_junit == from_outcome else "mismatch")
-    return {"shard": shard, "junit": junit, "outcome": outcome, "agreement": agreement}
+    return {"junit": junit, "outcome": outcome, "agreement": agreement}, (
+        from_junit if agreement == "verified" else {})
+
+
+def observe_read_evidence(directory, allowed, image_id, code):
+    def shard_status(path):
+        shard = json.loads(path.read_bytes())
+        test, cleanup = shard["results"]["test"], shard["results"]["cleanup"]
+        if (shard["group"] != "read" or len(shard["nodes"]) != len(allowed) or set(shard["nodes"]) != allowed
+                or shard["image_id"] != image_id or type(cleanup) is not int or cleanup != 0
+                or type(test) is not int or (test == 0) != (code == 0)):
+            raise ValueError("invalid read shard")
+
+    shard = observed_report(directory / "shard.json", shard_status)[0]
+    reports, _ = observe_read_reports(directory, allowed, code)
+    return {"shard": shard, **reports}
+
+
+def verified_read_failed_node(private, allowed, checkout, code):
+    if not code or private.is_symlink():
+        return None
+    real = private / "real"
+    _, name = observed_report(real / "attempts.jsonl", lambda path: latest_attempt_directories(path.parent)["read"])
+    if name is None or not re.fullmatch(r"read-[0-9a-f]{12}", name):
+        return None
+    directory = real / name
+    summary = current_summary(directory / "summary.json", checkout)
+    if confirmed_step_exit(summary, "real-group") != code:
+        return None
+    _, nodes = observe_read_reports(directory, allowed, code)
+    return public_failed_node(node for node, status in nodes.items() if status == "failed")
 
 
 def run_command(label: str, command: list[str], private: Path, results: dict) -> int:
@@ -539,10 +566,14 @@ def run_regression(private: Path, results: dict, diagnostics: dict) -> int:
                 if group == "read":
                     diagnostics["read_cleanup_exit"] = confirmed_step_exit(summary, "cleanup")
                     if evidence is not None and evidence.parent == group_root and evidence.name.startswith("read-"):
-                        read = observe_read_evidence(evidence, set(groups[group]), image_id, code)
+                        allowed = set(groups[group])
+                        read = observe_read_evidence(evidence, allowed, image_id, code)
                         if (code != 0 and latest.get("group") == "read" and not index.is_symlink()
                                 and re.fullmatch(r"read-[0-9a-f]{12}", latest["directory"])):
                             read.update(read_failure(evidence))
+                            if read.get("failed_step", [None])[0] == "real-group":
+                                read["failed_node"] = verified_read_failed_node(
+                                    private, allowed, os.environ.get("NIGHTLY_CHECKOUT", ""), read["failed_step"][1])
                         diagnostics["read"] = read
             aggregate = run_command("aggregate", [*base, "--aggregate", "--evidence-dir",
                 str(group_root)], private, results)

@@ -270,6 +270,26 @@ jobs:
           import re
           import subprocess
           import sys
+          from tempfile import TemporaryDirectory
+
+          def rechecked_read_node(record, node, code):
+              if not isinstance(node, str) or len(node) > 240:
+                  return None
+              checkout = record["checkout"]
+              private = Path(os.environ["RUNNER_TEMP"]) / f"nightly-{record['run']}-{record['attempt']}"
+              try:
+                  with TemporaryDirectory(prefix="nightly-read-") as source:
+                      archive = subprocess.check_output(["git", "archive", checkout, "scripts"])
+                      subprocess.run(["tar", "-xf", "-", "-C", source], input=archive, check=True)
+                      sys.path.insert(0, source)
+                      from scripts.nightly_regression import MANIFEST, verified_read_failed_node
+
+                      allowed = set(json.loads(MANIFEST.read_bytes())["groups"]["read"])
+                      verified = verified_read_failed_node(private, allowed, checkout, code)
+                      return verified if verified == node else None
+              except (OSError, ValueError, LookupError, TypeError, ImportError, RecursionError,
+                      subprocess.SubprocessError):
+                  return None
 
           def verified_offline_node(contour, node, record):
               if (not isinstance(node, str) or len(node) > 240
@@ -363,6 +383,9 @@ jobs:
                                    or (cleanup_confirmed and failed_step[1] == cleanup_exit))):
                           stopped = failed_step[0]
                           print(f"- read stop: {stopped} (step_failed, exit {failed_step[1]})")
+                          if stopped == "real-group":
+                              node = rechecked_read_node(record, read.get("failed_node"), failed_step[1])
+                              print(f"- read failed node: {f'`{node}`' if node else 'unavailable'}")
                       else:
                           print("- read stop: unavailable")
                       if stopped == "auth":
