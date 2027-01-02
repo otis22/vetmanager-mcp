@@ -291,7 +291,7 @@ def _guest_environment(services: dict, sha: str) -> dict:
 def _require_guest_worker_env(project: str, expected: dict, sha: str) -> None:
     for slot in SLOTS:
         values = json.loads(_run("docker", "inspect", "-f", "{{json .Config.Env}}", _container(project, slot)))
-        environment = dict(item.split("=", 1) for item in values)
+        environment = dict(item.split("=", 1) for item in values if "=" in item)
         if (any((environment.get(key) or "") != value for key, value in expected.items())
                 or environment.get("ERROR_TRACKING_RELEASE") != sha):
             raise RuntimeError(f"RU guest runtime environment differs in {slot}")

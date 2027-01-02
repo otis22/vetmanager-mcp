@@ -167,7 +167,7 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
                       card_rollback_state="clear", protected=False, resume=False,
                       corrupt_bundle=False, mixed=False, refuse_candidate=False, ingress_check=None,
                       rollback_dsn_slot=None, guest_mode="", guest_drift_slot=None,
-                      previous_guest=False, legacy_bundle=False):
+                      previous_guest=False, legacy_bundle=False, guest_env_extras=()):
     monkeypatch.delenv("SITE_BASE_URL", raising=False)
     live = tmp_path / "live"
     release = live / "releases" / ("a" * 40)
@@ -243,7 +243,7 @@ def _simulate_cutover(monkeypatch, tmp_path, *, fail_ready=False, fail_smoke=Fal
                 events.append(("guest_worker_env", slot))
                 baked = "d" * 40 if slot == guest_drift_slot else release.name
                 return json.dumps([f"{key}={value}" for key, value in guest_env.items()]
-                                  + [f"ERROR_TRACKING_RELEASE={baked}"])
+                                  + [f"ERROR_TRACKING_RELEASE={baked}", *guest_env_extras])
             return old_image if mixed and args[-1] == "mcp3" else running_image
         return ""
 
@@ -698,6 +698,7 @@ def test_ru_cutover_rejects_legacy_nginx_after_privacy_was_deployed(monkeypatch,
 def test_ru_guest_environment_checked_on_all_slots_before_ingress(monkeypatch, tmp_path):
     events, _, _ = _simulate_cutover(
         monkeypatch, tmp_path, guest_mode="enabled", site_base_url=DEFAULT_SITE_BASE_URL,
+        guest_env_extras=("ERROR_TRACKING_DSN",),
     )
     active = events.index(("nginx", "active"))
     assert all(events.index(("guest_worker_env", slot)) < active for slot in stage385_deploy.SLOTS)
