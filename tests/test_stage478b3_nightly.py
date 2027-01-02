@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+from shutil import copytree
 import subprocess
 from subprocess import CompletedProcess
 from types import SimpleNamespace
@@ -310,7 +311,8 @@ async def test_prepare_derives_token_and_base_url_before_execution(tmp_path, mon
 
 
 def _postprocess_command(tmp_path, *, fault=None, outcome="success", auth_mode="full",
-                         observation="", diagnostics="", evidence_diagnostics="", default_nodes=(), postgres_nodes=()):
+                         observation="", diagnostics="", evidence_diagnostics="", default_nodes=(), postgres_nodes=(),
+                         read_evidence=None):
     workflow = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
     step = workflow["jobs"]["nightly"]["steps"][-2]
     assert step["name"] == "Publish triage summary"
@@ -318,6 +320,8 @@ def _postprocess_command(tmp_path, *, fault=None, outcome="success", auth_mode="
     evidence = run_root / "nightly-77-2"
     archive = evidence / "artifact"
     archive.mkdir(parents=True)
+    if read_evidence is not None:
+        copytree(read_evidence, evidence / "real")
     job_summary = tmp_path / "job-summary"
     job_output = tmp_path / "job-output"
     scripts = tmp_path / "tracked" / "scripts"
@@ -576,6 +580,8 @@ def _stage539_attempt(tmp_path, monkeypatch, scenario, *, read_stop=None, postgr
                           "deep_after_default", "deep_after_image", "deep_reached"}
     names = ("write-restore", "read") if legacy else tuple(json.loads(nightly.MANIFEST.read_bytes())["groups"])
     groups = {name: [f"tests/test_synthetic.py::test_{name.replace('-', '_')}"] for name in names}
+    if scenario == "read_producer_failure":
+        groups["read"] = json.loads(nightly.MANIFEST.read_bytes())["groups"]["read"]
     manifest.write_text(json.dumps({
         "schema_version": 1, "marker_expression": "real_api or real_browser", "groups": groups,
     }))
@@ -610,8 +616,9 @@ def _stage539_attempt(tmp_path, monkeypatch, scenario, *, read_stop=None, postgr
 
     def reports(directory, label, node, code):
         directory.mkdir()
+        (classname, method), = nightly.expected_cases({node})
         (directory / f"{label}.xml").write_text(
-            f'<testsuite><testcase classname="tests.test_synthetic" name="{node.split("::")[-1]}">'
+            f'<testsuite><testcase classname="{classname}" name="{method}">'
             + ('<failure message="synthetic-private-message"/>' if code else '')
             + '</testcase></testsuite>')
         return directory
@@ -693,7 +700,8 @@ def _stage539_attempt(tmp_path, monkeypatch, scenario, *, read_stop=None, postgr
                 }))
         elif name in groups:
             path = Path(argv[-1])
-            node, = groups[name]
+            nodes = groups[name]
+            node = nodes[0]
             if name == "read" and (read_stop is not None or auth_case is not None):
                 directory = path / "read-0123456789ab"
                 directory.mkdir()
@@ -721,16 +729,27 @@ def _stage539_attempt(tmp_path, monkeypatch, scenario, *, read_stop=None, postgr
                 }) + "\n")
                 return code
             test_code = 0 if name == "read" and scenario in {"cleanup_missing", "cleanup_failed"} else code
-            directory = reports(path / f"{name}-synthetic", name, node, test_code)
+            read_producer_failure = name == "read" and scenario == "read_producer_failure"
+            directory = reports(path / ("read-0123456789ab" if read_producer_failure else f"{name}-synthetic"),
+                                name, node, test_code)
             summary = {"results": {"cleanup": 0, "real-group": test_code},
                        "steps": {"cleanup": 0, "real-group": test_code}}
+            if read_producer_failure:
+                summary["sha"] = "b" * 40
+                raw = directory / "read.xml"
+                tree = ET.parse(raw)
+                for classname, method in nightly.expected_cases(set(nodes[1:])):
+                    ET.SubElement(tree.getroot(), "testcase", classname=classname, name=method)
+                tree.write(raw)
             (directory / "summary.json").write_text(json.dumps(summary))
-            shard = {"group": name, "nodes": [node], "image_id": image,
+            shard = {"group": name, "nodes": nodes, "image_id": image,
                      "results": {"test": test_code, "cleanup": 0}}
             counts = dict.fromkeys(nightly.COUNTS, 0)
             status = "failed" if test_code else "passed"
             counts[status] = 1
-            outcome = {"counts": counts, "nodes": {node: status}, "collected": 1}
+            counts["passed"] += len(nodes) - 1
+            outcome = {"counts": counts, "nodes": {node: status, **dict.fromkeys(nodes[1:], "passed")},
+                       "collected": len(nodes)}
             if name == "read":
                 if scenario in {"evidence_incomplete", "double_guard"}:
                     outcome["collected"] = 0
@@ -776,7 +795,7 @@ def _stage539_attempt(tmp_path, monkeypatch, scenario, *, read_stop=None, postgr
                 (directory / "shard.json").unlink()
             (directory / f"{name}.outcome.json").write_text(json.dumps(outcome))
             with (path / "attempts.jsonl").open("a") as stream:
-                stream.write(json.dumps({"directory": directory.name}) + "\n")
+                stream.write(json.dumps({"group": name, "directory": directory.name}) + "\n")
         return code
 
     original_guard = nightly.offline_cleanup_ok
@@ -1037,7 +1056,13 @@ def test_stage5393_read_report_and_sanitization_evidence(tmp_path, monkeypatch, 
     assert dispatch["outcome"] == 1
     assert len(previous["blocked"]) == (7 if blocked else 0)
     assert previous["reasons"].count(["read", "artifact_sanitize_failed"]) == len(rejected)
-    assert json.loads(outputs["evidence_diagnostics"])["read"] == {
+    read = json.loads(outputs["evidence_diagnostics"])["read"]
+    if scenario == "read_producer_failure":
+        outcome = tmp_path / "evidence" / "real" / "read-0123456789ab" / "read.outcome.json"
+        failed, = (node for node, status in json.loads(outcome.read_bytes())["nodes"].items() if status == "failed")
+        assert read.pop("failed_node") == failed
+        assert read.pop("failed_step") == ["real-group", 1]
+    assert read == {
         **dict(zip(parts, checks)), "cleanup_exit": 0, "sanitize_failed": rejected,
     }
     result, publication, summary, _ = _postprocess_command(
@@ -1068,6 +1093,33 @@ def test_stage5393_publisher_rechecks_public_node(tmp_path, monkeypatch, substit
     assert result.returncode == 0 and publication == "artifact_ready=false\n"
     assert "default JUnit: verified" in summary and "default failed node: unavailable" in summary
     assert substitution not in summary
+
+
+@pytest.mark.parametrize("substitute_passed", [False, True], ids=["verified", "passed-substitution"])
+def test_stage5394_publisher_recomputes_read_failed_node(tmp_path, monkeypatch, substitute_passed):
+    dispatch, outputs = _stage539_attempt(tmp_path, monkeypatch, "read_producer_failure")
+    group_root = tmp_path / "evidence" / "real"
+    attempt = group_root / "read-0123456789ab"
+    statuses = json.loads((attempt / "read.outcome.json").read_bytes())["nodes"]
+    failed, = (node for node, status in statuses.items() if status == "failed")
+    passed = next(node for node, status in statuses.items() if status == "passed")
+    extension = json.loads(outputs["evidence_diagnostics"])
+    forwarded = extension["read"].get("failed_node")
+    extension["read"]["failed_node"] = passed if substitute_passed else failed
+    result, publication, summary, _ = _postprocess_command(
+        tmp_path / "publish", outcome="failure", observation=outputs["observation"],
+        diagnostics=outputs["diagnostics"], evidence_diagnostics=json.dumps(extension, separators=(",", ":")),
+        read_evidence=group_root,
+    )
+    expected = "unavailable" if substitute_passed else f"`{failed}`"
+    assert f"- read failed node: {expected}\n" in summary
+    assert forwarded == failed
+    assert dispatch["outcome"] == 1
+    assert len(json.loads(outputs["diagnostics"])["blocked"]) == 7
+    assert result.returncode == 0 and result.stderr == b"" and publication == "artifact_ready=false\n"
+    assert "- Guard observation (read): evidence_incomplete\n" in summary
+    assert "- read agreement: verified\n" in summary
+    assert passed not in summary and "synthetic-private-message" not in summary
 
 
 @pytest.mark.parametrize("case", [
